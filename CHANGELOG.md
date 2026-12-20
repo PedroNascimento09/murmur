@@ -10,7 +10,6 @@ All notable changes to Murmur are documented here. The format follows [Keep a Ch
 - Catalog validation in CI for `catalog/models.json`, `catalog/hashes.json` and manifests.
 - CodeQL static analysis for Rust and Python.
 - YAML issue forms for bug reports and feature requests.
-- GitHub Pages docs site from `docs/`.
 - Release provenance attestations for the installer and the update archive.
 - Demo GIF in the README.
 - `clippy::pedantic` in the workspace lint configuration.
