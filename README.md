@@ -25,6 +25,10 @@
   <a href="#build-from-source">Build from source</a>
 </p>
 
+<img src="docs/images/how-it-works.png" alt="How it works: 1. Speak. 2. Murmur hears on your PC. 3. Text lands in any app.">
+
+<img src="docs/images/features.png" alt="What Murmur does: Dictate, Cleanup, AI Writer, Co-Pilot.">
+
 <img src="docs/images/screenshot-home.png" alt="Murmur Home: one big Dictate control, Murmur shortcut, quick note and recent dictations">
 
 <details>
@@ -57,6 +61,8 @@
 | --- | --- |
 | ![Dictation page](docs/images/screenshot-dictation.png) | ![Murmur co-pilot page](docs/images/screenshot-murmur.png) |
 | ![AI Writer page](docs/images/screenshot-ai-writer.png) | ![Cleanup page](docs/images/screenshot-cleanup.png) |
+
+![History](docs/images/screenshot-history.png)
 
 <p align="center">
   <img src="docs/images/island-options.png" height="72" alt="Murmur island: Start, language, mode and settings, shown without taking focus">
@@ -179,6 +185,17 @@ Speech recognition is bring-your-own too: the Python sidecar (`engines/cascade`,
 └───────────────────┘  └────────────────────┘  └───────────────────────┘
 Local data: %APPDATA%\murmur (settings, history, notes, task.json, models)
 ```
+
+## Screenshots
+
+| Page | What you see |
+| --- | --- |
+| ![Home](docs/images/screenshot-home.png) | One Dictate control, Murmur shortcut, quick note, recent dictations. |
+| ![Dictation](docs/images/screenshot-dictation.png) | Voice model, language, insert method. |
+| ![Cleanup](docs/images/screenshot-cleanup.png) | Fillers, grammar, tone, vocabulary, snippets. |
+| ![AI Writer](docs/images/screenshot-ai-writer.png) | Provider, try-it box, insert at cursor. |
+| ![Murmur](docs/images/screenshot-murmur.png) | Co-pilot dot, position, task memory. |
+| ![History](docs/images/screenshot-history.png) | Past dictations with app and latency. |
 
 ## Build from source
 
