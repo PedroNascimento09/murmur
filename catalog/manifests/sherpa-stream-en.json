@@ -1,0 +1,93 @@
+{
+  "manifest_version": 1,
+  "id": "sherpa-stream-en",
+  "name": "Streaming zipformer English 2023-06-26 (int8)",
+  "version": "2023-06-26",
+  "task": "asr",
+  "state": "external",
+  "evidence": "documented",
+  "origin": "k2-fsa/sherpa-onnx",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26",
+  "checksum": "sha256:563fde436d16cf7607cf408cd6b30909819d03162652ef389c2450ced3f45ac1",
+  "files": [
+    {
+      "name": "stream/en/encoder.int8.onnx",
+      "sha256": "563fde436d16cf7607cf408cd6b30909819d03162652ef389c2450ced3f45ac1",
+      "bytes": 71083163
+    },
+    {
+      "name": "stream/en/decoder.int8.onnx",
+      "sha256": "98da299f471e38bb4e1a8df579b8cc9122d6039576a77e357b3c60f17dd83b02",
+      "bytes": 1307236
+    },
+    {
+      "name": "stream/en/joiner.int8.onnx",
+      "sha256": "d944208d660d67c8d72cd2acaeac971fa5ceb8c80e76c1968148846fedd6e297",
+      "bytes": 259335
+    },
+    {
+      "name": "stream/en/tokens.txt",
+      "sha256": "49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb",
+      "bytes": 5048
+    }
+  ],
+  "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_verified": true,
+    "attribution": "Streaming zipformer English, Apache-2.0, exported by k2-fsa/sherpa-onnx",
+    "data": null
+  },
+  "languages": {
+    "declared": [
+      "en"
+    ],
+    "validated": []
+  },
+  "runtime": {
+    "engine": "sherpa-onnx",
+    "min_version": "1.10.30",
+    "formats": [
+      "onnx-int8"
+    ]
+  },
+  "platforms": {
+    "os": [
+      "windows",
+      "macos",
+      "linux"
+    ],
+    "arch": [
+      "x86_64",
+      "arm64"
+    ],
+    "backends": [
+      "cpu"
+    ]
+  },
+  "resources": {
+    "ram_gb": 0.4,
+    "disk_gb": 0.08,
+    "vram_gb": 0,
+    "quantization": "int8"
+  },
+  "api": {
+    "min_schema": 1,
+    "max_schema": 1
+  },
+  "capabilities": {
+    "streaming": true,
+    "timestamps": true,
+    "language_detection": false,
+    "cloning": false,
+    "watermark": false,
+    "provenance_metadata": false
+  },
+  "limits": [
+    "English only: no Portuguese streaming weights exist upstream",
+    "quality not measured by this project",
+    "partials are revised, so the text of a phrase can change before it is finished"
+  ],
+  "benchmarks": {},
+  "maintenance": "active"
+}

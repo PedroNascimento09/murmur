@@ -1,0 +1,184 @@
+{
+  "manifest_version": 1,
+  "id": "sherpa-whisper-tiny",
+  "name": "Whisper tiny int8 for sherpa-onnx",
+  "version": "tiny",
+  "task": "asr",
+  "state": "external",
+  "evidence": "documented",
+  "origin": "k2-fsa/sherpa-onnx",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny",
+  "checksum": "sha256:d24fb083ae3b1041fc24e97971d60e280c9342201fbb67b0ab428a8b4a51a434",
+  "files": [
+    {
+      "name": "stream/whisper-tiny/tiny-encoder.int8.onnx",
+      "sha256": "d24fb083ae3b1041fc24e97971d60e280c9342201fbb67b0ab428a8b4a51a434",
+      "bytes": 12937772
+    },
+    {
+      "name": "stream/whisper-tiny/tiny-decoder.int8.onnx",
+      "sha256": "d2fece8dd42771f1df975c6c0445770d0c292bf7547c2cae04a6c0cc57540925",
+      "bytes": 89855401
+    },
+    {
+      "name": "stream/whisper-tiny/tokens.txt",
+      "sha256": "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126",
+      "bytes": 816730
+    }
+  ],
+  "license": {
+    "code": "MIT",
+    "weights": "MIT",
+    "weights_verified": true,
+    "attribution": "Whisper tiny, MIT, exported to int8 by k2-fsa/sherpa-onnx",
+    "data": null
+  },
+  "languages": {
+    "declared": [
+      "en",
+      "zh",
+      "de",
+      "es",
+      "ru",
+      "ko",
+      "fr",
+      "ja",
+      "pt",
+      "tr",
+      "pl",
+      "ca",
+      "nl",
+      "ar",
+      "sv",
+      "it",
+      "id",
+      "hi",
+      "fi",
+      "vi",
+      "he",
+      "uk",
+      "el",
+      "ms",
+      "cs",
+      "ro",
+      "da",
+      "hu",
+      "ta",
+      "no",
+      "th",
+      "ur",
+      "hr",
+      "bg",
+      "lt",
+      "la",
+      "mi",
+      "ml",
+      "cy",
+      "sk",
+      "te",
+      "fa",
+      "lv",
+      "bn",
+      "sr",
+      "az",
+      "sl",
+      "kn",
+      "et",
+      "mk",
+      "br",
+      "eu",
+      "is",
+      "hy",
+      "ne",
+      "mn",
+      "bs",
+      "kk",
+      "sq",
+      "sw",
+      "gl",
+      "mr",
+      "pa",
+      "si",
+      "km",
+      "sn",
+      "yo",
+      "so",
+      "af",
+      "oc",
+      "ka",
+      "be",
+      "tg",
+      "sd",
+      "gu",
+      "am",
+      "yi",
+      "lo",
+      "uz",
+      "fo",
+      "ht",
+      "ps",
+      "tk",
+      "nn",
+      "mt",
+      "sa",
+      "lb",
+      "my",
+      "bo",
+      "tl",
+      "mg",
+      "as",
+      "tt",
+      "haw",
+      "ln",
+      "ha",
+      "ba",
+      "jw",
+      "su"
+    ],
+    "validated": []
+  },
+  "runtime": {
+    "engine": "sherpa-onnx",
+    "min_version": "1.10.30",
+    "formats": [
+      "onnx-int8"
+    ]
+  },
+  "platforms": {
+    "os": [
+      "windows",
+      "macos",
+      "linux"
+    ],
+    "arch": [
+      "x86_64",
+      "arm64"
+    ],
+    "backends": [
+      "cpu"
+    ]
+  },
+  "resources": {
+    "ram_gb": 1.0,
+    "disk_gb": 0.11,
+    "vram_gb": 0,
+    "quantization": "int8"
+  },
+  "api": {
+    "min_schema": 1,
+    "max_schema": 1
+  },
+  "capabilities": {
+    "streaming": false,
+    "timestamps": false,
+    "language_detection": false,
+    "cloning": false,
+    "watermark": false,
+    "provenance_metadata": false
+  },
+  "limits": [
+    "quality not measured by this project"
+  ],
+  "benchmarks": {},
+  "maintenance": "active"
+}

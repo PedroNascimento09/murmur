@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-surface-hit"
+description = "Enables the surface_hit command without any pre-configured scope."
+commands.allow = ["surface_hit"]
+
+[[permission]]
+identifier = "deny-surface-hit"
+description = "Denies the surface_hit command without any pre-configured scope."
+commands.deny = ["surface_hit"]

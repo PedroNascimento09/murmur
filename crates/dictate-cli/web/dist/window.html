@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0e0e0d" />
+    <meta name="dictate-version" content="__DICTATE_VERSION__" />
+    <title>Murmur</title>
+    <link rel="icon" href="data:," />
+    <link rel="preload" as="image" href="/assets/logo.png" />
+    <link rel="stylesheet" href="/app.css?v=c8d48d03" />
+    <script src="/boot.js?v=c8d48d03"></script>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1Z" /></symbol>
+        <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></symbol>
+        <symbol id="i-waves" viewBox="0 0 24 24"><path d="M3 12h2M7 8.5v7M11 5.5v13M15 9.5v5M19 7.5v9M21 12h-1" /></symbol>
+        <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4.5 19.5 15.6 8.4a2.1 2.1 0 0 1 3 3L7.5 22.5H3.5v-4Z" transform="translate(0 -2)" /><path d="m14 7.5 2.7 2.7" /></symbol>
+        <symbol id="i-blob" viewBox="0 0 24 24"><path d="M4.5 11.5C4.5 7 8 4 12 4s7.5 3 7.5 7.5v2.2c0 3-2 5.1-5.2 5.5-.5 2-1.9 3.4-4.1 4.1 1-1.3 1.4-2.8 1.4-4.1-4.1-.3-7.1-2.6-7.1-5.5Z" /><path d="M9.7 10.4v2.6M14.3 10.4v2.6" /></symbol>
+        <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 3.5V16H6.5A2.5 2.5 0 0 1 4 13.5Z" /></symbol>
+        <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></symbol>
+        <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 8h9M17 8h3M4 16h3M11 16h9" /><circle cx="15" cy="8" r="2" /><circle cx="9" cy="16" r="2" /></symbol>
+        <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" /><path d="M3.5 12h17M12 3.5c2.2 2.3 3.3 5.3 3.3 8.5S14.2 18.2 12 20.5C9.8 18.2 8.7 15.2 8.7 12S9.8 5.8 12 3.5Z" /></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7" /></symbol>
+        <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+        <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2.4" /></symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+        <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14" /></symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M15 6.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h.5" /></symbol>
+        <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V5h5v2M6.5 7l1 12.5h9L17.5 7" /></symbol>
+        <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 4 2.4 5.1 5.6.7-4.1 3.9 1 5.6-4.9-2.7-4.9 2.7 1-5.6L4 9.8l5.6-.7Z" /></symbol>
+        <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13M13 7l5 5-5 5" /></symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6" /></symbol>
+        <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.2 4.2" /></symbol>
+        <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.6-5.4M19 4.5V9h-4.5" /></symbol>
+        <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="11" rx="2" /><path d="M7 10h.5M11.5 10h.5M16 10h1M7 13.5h10" /></symbol>
+        <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4" /></symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 7 7 0 1 0 20 14.5Z" /></symbol>
+        <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z" /></symbol>
+      </defs>
+    </svg>
+    <header class="titlebar">
+      <div class="titlebar-drag">
+        <div class="titlebar-left">
+          <span class="titlebar-brand">
+            <img class="brand-mark" src="/assets/logo.png" width="21" height="21" alt="" aria-hidden="true" />
+            <span class="titlebar-mark">murmur</span>
+          </span>
+          <button type="button" class="title-command" id="open-commands" aria-label="Search and commands" title="Search and commands">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search" /></svg>
+            <kbd>Ctrl K</kbd>
+          </button>
+        </div>
+      </div>
+      <div class="titlebar-tools">
+        <button type="button" class="title-tool" data-title-act="dictate" aria-label="Start dictation" title="Start dictation"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic" /></svg></button>
+        <button type="button" class="title-tool" data-title-act="notes" aria-label="Notes" title="Notes"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chat" /></svg></button>
+        <div class="titlebar-controls">
+          <button class="titlebar-btn" data-act="tb-min" aria-label="Minimize" title="Minimize"><svg viewBox="0 0 24 24"><path d="M6 12h12" /></svg></button>
+          <button class="titlebar-btn" data-act="tb-max" aria-label="Maximize" title="Maximize"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1" /></svg></button>
+          <button class="titlebar-btn titlebar-close" data-act="tb-close" aria-label="Close" title="Close"><svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17" /></svg></button>
+        </div>
+      </div>
+    </header>
+    <div class="app">
+      <nav class="rail" id="rail" aria-label="Main"></nav>
+      <main class="page" id="page" tabindex="-1"></main>
+    </div>
+    <script src="/window.js?v=c8d48d03" defer></script>
+  </body>
+</html>

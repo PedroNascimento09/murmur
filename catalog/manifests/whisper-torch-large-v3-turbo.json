@@ -1,0 +1,108 @@
+{
+  "manifest_version": 1,
+  "id": "whisper-torch-large-v3-turbo",
+  "name": "Whisper large-v3 Turbo (PyTorch)",
+  "version": "turbo",
+  "task": "asr",
+  "state": "compatible",
+  "evidence": "validated",
+  "origin": "OpenAI",
+  "url": "https://huggingface.co/openai/whisper-large-v3-turbo",
+  "checksum": "sha256:542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1",
+  "files": [
+    {
+      "name": "model.safetensors",
+      "sha256": "542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1",
+      "bytes": 1617824864
+    },
+    {
+      "name": "config.json",
+      "sha256": "c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a",
+      "bytes": 1256
+    },
+    {
+      "name": "preprocessor_config.json",
+      "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+      "bytes": 340
+    },
+    {
+      "name": "tokenizer.json",
+      "sha256": "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd",
+      "bytes": 2710337
+    }
+  ],
+  "license": {
+    "code": "MIT",
+    "weights": "MIT",
+    "weights_verified": true,
+    "attribution": "Whisper large-v3 Turbo, weights licensed MIT",
+    "data": null
+  },
+  "languages": {
+    "declared": [
+      "en",
+      "pt",
+      "es",
+      "fr",
+      "de",
+      "it",
+      "ja",
+      "zh",
+      "ru",
+      "ko",
+      "ar",
+      "hi",
+      "nl",
+      "pl",
+      "tr",
+      "uk"
+    ],
+    "validated": []
+  },
+  "runtime": {
+    "engine": "transformers",
+    "min_version": "4.38",
+    "formats": [
+      "safetensors"
+    ]
+  },
+  "platforms": {
+    "os": [
+      "windows",
+      "macos",
+      "linux"
+    ],
+    "arch": [
+      "x86_64",
+      "arm64"
+    ],
+    "backends": [
+      "cpu",
+      "cuda"
+    ]
+  },
+  "resources": {
+    "ram_gb": 4.0,
+    "disk_gb": 1.7,
+    "vram_gb": 2.0,
+    "quantization": "float16 on a GPU"
+  },
+  "api": {
+    "min_schema": 1,
+    "max_schema": 1
+  },
+  "capabilities": {
+    "streaming": false,
+    "timestamps": true,
+    "language_detection": false,
+    "cloning": false,
+    "watermark": false,
+    "provenance_metadata": false
+  },
+  "limits": [
+    "no word error measured in this build",
+    "the weights load only through transformers",
+    "reprocesses audio in blocks instead of native streaming"
+  ],
+  "maintenance": "active"
+}

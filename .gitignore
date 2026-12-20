@@ -1,0 +1,64 @@
+# Rust build output
+/target/
+target/
+
+# Release staging
+/release/
+crates/dictate-app/runtime/
+engines/cascade/build/
+engines/cascade/dist/
+
+# Node and web build tooling
+node_modules/
+**/node_modules/
+
+# Python environments and caches
+.venv/
+engines/cascade/.venv/
+**/__pycache__/
+.pytest_cache/
+**/.pytest_cache/
+*.pyc
+
+# Local models and downloaded runtimes
+*.gguf
+*.gguf.part
+*.ggml
+*.safetensors
+*.onnx
+models/
+engines/cascade/models/
+
+# Recordings and test fixtures (keep committed WAV fixtures)
+*.wav
+!engines/cascade/tests/fixtures/**/*.wav
+
+# Local app data and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+config.json
+secrets.json
+task.json
+history.json
+history.jsonl
+notes.json
+reminders.json
+activity.json
+vocabulary.json
+file_undo.json
+sessions.jsonl
+address.json
+
+# Local tool state, logs and temporary files
+.freebuff/
+.cloud-attachments/
+.skills/
+*.log
+*.tmp
+.DS_Store
+Thumbs.db

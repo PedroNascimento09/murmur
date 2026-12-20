@@ -1,0 +1,1744 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+mod context;
+pub use context::*;
+pub mod provider;
+mod tasks;
+pub use tasks::*;
+mod tools;
+pub use tools::*;
+pub(crate) mod web;
+
+const MAX_STEPS: usize = 16;
+const MAX_ACTIONS: usize = 8;
+const MAX_NAVIGATION: usize = 12;
+const MAX_WAIT: f64 = 20.0;
+
+pub enum Turn {
+    Answer(String),
+    Done { text: String, action: &'static str },
+    Confirm(String),
+    Error(String),
+}
+
+struct Gate {
+    held: String,
+    open: bool,
+}
+
+impl Gate {
+    fn new() -> Self {
+        Self {
+            held: String::new(),
+            open: false,
+        }
+    }
+
+    fn push(&mut self, token: &str, emit: &mut dyn FnMut(&str)) {
+        if self.open {
+            emit(token);
+            return;
+        }
+        self.held.push_str(token);
+        let trimmed = self.held.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('{') || trimmed.starts_with('[') {
+            return;
+        }
+        self.open = true;
+        emit(&self.held);
+    }
+
+    fn looks_like_tool(&self) -> bool {
+        if self.open {
+            return false;
+        }
+        let trimmed = self.held.trim_start();
+        trimmed.starts_with('{') || trimmed.starts_with('[')
+    }
+}
+
+pub trait Hooks {
+    fn token(&mut self, _token: &str) {}
+    fn step(&mut self, _step: &str) {}
+    fn plan(&mut self, _steps: &[String]) {}
+    fn action(&mut self, _target: &str, _action: &str, _result: &str, _ok: bool) {}
+    fn annotation(&mut self, _scene: serde_json::Value) {}
+    fn clear_annotations(&mut self) {}
+}
+
+pub fn write_run(
+    request: &str,
+    context: &Context,
+    keep_going: &dyn Fn() -> bool,
+    hooks: &mut dyn Hooks,
+    mut chat: impl FnMut(&str, &[(&str, &str)], &mut dyn FnMut(&str)) -> Result<String, String>,
+    mut execute: impl FnMut(&Call, &mut RunState, &dyn Fn() -> bool) -> Outcome,
+) -> Result<Turn, String> {
+    run(request, context, keep_going, hooks, &mut chat, &mut execute)
+}
+
+fn fast_click_intent(request: &str) -> Option<Call> {
+    if crate::desktop::negated(request) {
+        return None;
+    }
+    let text = crate::desktop::normalize(request);
+    let mut words: Vec<&str> = text.split(' ').filter(|word| !word.is_empty()).collect();
+    if words.len() < 3 || words.len() > 14 {
+        return None;
+    }
+    const PREFIX: &[&str] = &[
+        "por",
+        "favor",
+        "please",
+        "quero",
+        "que",
+        "podes",
+        "pode",
+        "podias",
+        "consegues",
+    ];
+    while words.len() > 3 && PREFIX.contains(&words[0]) {
+        words.remove(0);
+    }
+    if words.len() < 3 || words.len() > 10 {
+        return None;
+    }
+    let mut count = 1;
+    if words.len() >= 2
+        && ((words[0] == "duplo" && words[1] == "clique")
+            || (words[0] == "double" && (words[1] == "click" || words[1] == "clique")))
+    {
+        count = 2;
+        words.remove(0);
+    }
+    const VERBS: &[&str] = &[
+        "clica",
+        "clicar",
+        "clique",
+        "cliques",
+        "click",
+        "toca",
+        "tocar",
+        "carrega",
+        "carregar",
+        "premir",
+        "pressiona",
+    ];
+    if !VERBS.contains(&words[0]) {
+        return None;
+    }
+    if words.len() > 10 || words.iter().any(|word| *word == "e" || *word == "and") {
+        return None;
+    }
+    if words
+        .iter()
+        .any(|word| ["duas", "vezes", "twice", "double", "duplo"].contains(word))
+    {
+        count = 2;
+    }
+    let mut coords = Vec::new();
+    for word in &words[1..] {
+        if let Ok(value) = word.parse::<i32>() {
+            coords.push(value);
+        } else if !coords.is_empty() {
+            return None;
+        }
+    }
+    if coords.len() != 2 || coords.iter().any(|value| *value < 0) {
+        return None;
+    }
+    let right = words.iter().any(|word| ["direito", "right"].contains(word));
+    let mut args = serde_json::json!({ "x": coords[0], "y": coords[1] });
+    if count == 2 {
+        args["count"] = serde_json::json!(2);
+    }
+    if right {
+        args["button"] = serde_json::json!("right");
+    }
+    Some(Call {
+        tool: Tool::ClickAt,
+        args,
+    })
+}
+
+fn is_open_verb(word: &str) -> bool {
+    [
+        "abre",
+        "abres",
+        "abra",
+        "abras",
+        "abrir",
+        "abriste",
+        "abriu",
+        "open",
+        "opens",
+        "opened",
+        "inicia",
+        "iniciar",
+        "iniciares",
+        "lanca",
+        "lancar",
+        "start",
+    ]
+    .contains(&word)
+}
+
+fn is_close_verb(word: &str) -> bool {
+    [
+        "fecha", "fechas", "feche", "feches", "fechar", "fechaste", "fechou", "close", "closes",
+        "closed", "quit", "exit", "sai", "sair", "encerra", "encerres", "encerrar", "encerrou",
+    ]
+    .contains(&word)
+}
+
+fn request_verb(words: &[&str]) -> Option<(usize, bool)> {
+    const PREFIX: &[&str] = &[
+        "por",
+        "favor",
+        "please",
+        "quero",
+        "queria",
+        "que",
+        "podes",
+        "pode",
+        "podias",
+        "consegues",
+        "consegue",
+        "preciso",
+        "gostava",
+        "agora",
+        "ja",
+        "vai",
+        "va",
+    ];
+    for (index, word) in words.iter().enumerate().take(5) {
+        if is_open_verb(word) {
+            return Some((index, true));
+        }
+        if is_close_verb(word) {
+            return Some((index, false));
+        }
+        if !PREFIX.contains(word) {
+            return None;
+        }
+    }
+    None
+}
+
+fn past_question(request: &str, words: &[&str]) -> bool {
+    request.contains('?')
+        && words.iter().take(5).any(|word| {
+            ["abriste", "abriu", "opened", "fechaste", "fechou", "closed"].contains(word)
+        })
+}
+
+fn fast_intent(request: &str) -> Option<Call> {
+    let text = crate::desktop::normalize(request);
+    let mut words: Vec<&str> = text.split(' ').filter(|word| !word.is_empty()).collect();
+    if words.len() < 2 || words.len() > 12 {
+        return None;
+    }
+    if past_question(request, &words) {
+        return None;
+    }
+    if words.first() == Some(&"nao")
+        && words
+            .get(1)
+            .is_some_and(|word| ["abriste", "abriu", "opened"].contains(word))
+    {
+        words.remove(0);
+    }
+    let (verb_at, opening) = request_verb(&words)?;
+    const JOINERS: &[&str] = &[
+        "e", "and", "then", "depois", "after", "apos", "tambem", "also", "mas", "but", "ou", "or",
+        "com", "with",
+    ];
+    const ARTICLES: &[&str] = &[
+        "o", "a", "os", "as", "um", "uma", "the", "my", "meu", "minha", "no", "na", "em", "in",
+        "do", "da",
+    ];
+    const GENERIC: &[&str] = &[
+        "isto", "esta", "este", "it", "janela", "window", "current", "atual", "tudo", "isso",
+        "essa", "esse",
+    ];
+    const TRAILING: &[&str] = &[
+        "por", "favor", "please", "para", "mim", "me", "for", "obrigado", "obrigada", "agora", "ja",
+    ];
+    let mut target_words: Vec<&str> = words[verb_at + 1..]
+        .iter()
+        .copied()
+        .skip_while(|word| ARTICLES.contains(word))
+        .collect();
+    while target_words
+        .last()
+        .is_some_and(|word| TRAILING.contains(word))
+    {
+        target_words.pop();
+    }
+    if target_words.len() > 8 {
+        return None;
+    }
+    if opening {
+        if target_words.is_empty()
+            || target_words
+                .iter()
+                .any(|word| JOINERS.contains(word) || GENERIC.contains(word))
+        {
+            return None;
+        }
+        let target = target_words.join(" ");
+        let prepared = crate::desktop::prepare_open(Some(&target), None, None).ok()?;
+        const SEARCH_STOP: &[&str] = &[
+            "poema",
+            "texto",
+            "carta",
+            "email",
+            "mensagem",
+            "historia",
+            "resumo",
+            "lista",
+            "codigo",
+            "filme",
+            "video",
+            "musica",
+            "jogo",
+            "imagem",
+            "foto",
+            "desenho",
+            "documento",
+            "ficheiro",
+            "file",
+            "pasta",
+            "folder",
+            "conta",
+            "pagina",
+            "site",
+            "sobre",
+            "para",
+            "com",
+            "que",
+            "de",
+            "do",
+            "da",
+            "no",
+            "na",
+            "em",
+            "por",
+            "programa",
+            "aplicacao",
+            "app",
+            "novo",
+            "nova",
+            "meu",
+            "minha",
+            "google",
+            "youtube",
+            "gmail",
+            "github",
+            "facebook",
+            "instagram",
+            "twitter",
+            "tiktok",
+            "whatsapp",
+            "website",
+            "www",
+            "http",
+            "https",
+            "com",
+            "net",
+            "org",
+        ];
+        if matches!(&prepared.launch, crate::desktop::Launch::Search(_))
+            && (target_words.len() > 3
+                || target_words.iter().any(|word| SEARCH_STOP.contains(word)))
+        {
+            return None;
+        }
+        return Some(Call {
+            tool: Tool::Open,
+            args: serde_json::json!({ "app": target }),
+        });
+    }
+    if target_words.iter().any(|word| JOINERS.contains(word)) {
+        return None;
+    }
+    if target_words.is_empty() || target_words.iter().all(|word| GENERIC.contains(word)) {
+        return Some(Call {
+            tool: Tool::CloseWindow,
+            args: serde_json::json!({}),
+        });
+    }
+    const WINDOW_WORDS: &[&str] = &[
+        "janela",
+        "janelas",
+        "window",
+        "windows",
+        "aba",
+        "abas",
+        "tab",
+        "tabs",
+        "app",
+        "apps",
+        "aplicacao",
+        "aplicacoes",
+        "programa",
+        "programas",
+        "browser",
+        "navegador",
+        "ecra",
+        "tela",
+    ];
+    let target = target_words.join(" ");
+    let explicit = target_words.iter().any(|word| WINDOW_WORDS.contains(word))
+        || crate::desktop::names_app(&target)
+        || crate::desktop::list()
+            .is_ok_and(|open| crate::desktop::pick_close_window(&open, &target).is_ok());
+    if !explicit {
+        return None;
+    }
+    Some(Call {
+        tool: Tool::CloseWindow,
+        args: serde_json::json!({ "name": target }),
+    })
+}
+
+fn fast_web_intent(request: &str) -> Option<Call> {
+    if crate::desktop::negated(request) {
+        return None;
+    }
+    let words: Vec<&str> = request
+        .split_whitespace()
+        .map(|word| word.trim_matches(|ch: char| ch.is_ascii_punctuation() || "¿¡«»".contains(ch)))
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.len() < 2 || words.len() > 16 {
+        return None;
+    }
+    let plain: Vec<String> = words
+        .iter()
+        .map(|word| crate::desktop::normalize(word))
+        .collect();
+    const VERBS: &[&str] = &[
+        "pesquisa",
+        "pesquisar",
+        "pesquise",
+        "procura",
+        "procurar",
+        "procure",
+        "busca",
+        "buscar",
+        "busque",
+        "search",
+    ];
+    const CONNECTORS: &[&str] = &[
+        "e", "and", "then", "depois", "apos", "mas", "but", "ou", "or",
+    ];
+    let google = plain.iter().position(|word| word == "google")?;
+    let verb = plain
+        .iter()
+        .position(|word| VERBS.contains(&word.as_str()))?;
+    if plain[verb + 1..]
+        .iter()
+        .any(|word| CONNECTORS.contains(&word.as_str()))
+    {
+        return None;
+    }
+    let mut query: Vec<&str> = Vec::new();
+    for (index, word) in words.iter().enumerate() {
+        if index <= verb || index == google {
+            continue;
+        }
+        if (index + 1 == google || index == google + 1)
+            && ["no", "na", "em", "on"].contains(&plain[index].as_str())
+        {
+            continue;
+        }
+        query.push(*word);
+    }
+    while let Some(first) = query.first() {
+        let plain_first = crate::desktop::normalize(first);
+        if plain_first == "por" || plain_first == "for" {
+            query.remove(0);
+        } else {
+            break;
+        }
+    }
+    if query.is_empty() {
+        return None;
+    }
+    let text = query.join(" ");
+    if text.chars().count() > 120 {
+        return None;
+    }
+    Some(Call {
+        tool: Tool::Open,
+        args: serde_json::json!({ "url": crate::desktop::search_url(&text) }),
+    })
+}
+
+fn action_request(request: &str) -> bool {
+    let text = crate::desktop::normalize(request);
+    let words: Vec<&str> = text.split(' ').filter(|word| !word.is_empty()).collect();
+    if words.is_empty() || words.len() > 24 || past_question(request, &words) {
+        return false;
+    }
+    const SCREEN_ACTIONS: &[&str] = &["write", "show", "put", "escreve", "mostra", "poe", "coloca"];
+    const SCREEN_PLACES: &[&str] = &["on screen", "on the screen", "no ecra", "na tela"];
+    let asks_screen = SCREEN_ACTIONS
+        .iter()
+        .any(|verb| words.iter().take(4).any(|word| *word == *verb))
+        && SCREEN_PLACES.iter().any(|place| text.contains(place));
+    const LIST_ASKS: &[&str] = &[
+        "show me a list",
+        "show me the list",
+        "mostra me uma lista",
+        "mostra me a lista",
+    ];
+    if asks_screen || LIST_ASKS.iter().any(|phrase| text.contains(phrase)) {
+        return true;
+    }
+    const PREFIX: &[&str] = &[
+        "por",
+        "favor",
+        "please",
+        "quero",
+        "queria",
+        "que",
+        "podes",
+        "pode",
+        "podias",
+        "consegues",
+        "consegue",
+        "preciso",
+        "gostava",
+        "agora",
+        "ja",
+    ];
+    const VERBS: &[&str] = &[
+        "abre",
+        "abres",
+        "abra",
+        "abras",
+        "abrir",
+        "abriste",
+        "abriu",
+        "open",
+        "opens",
+        "opened",
+        "inicia",
+        "iniciar",
+        "lanca",
+        "lancar",
+        "start",
+        "fecha",
+        "fechas",
+        "feche",
+        "feches",
+        "fechar",
+        "fechaste",
+        "fechou",
+        "close",
+        "closes",
+        "closed",
+        "quit",
+        "exit",
+        "sai",
+        "sair",
+        "encerra",
+        "encerrar",
+        "encerrou",
+        "clica",
+        "clicar",
+        "clique",
+        "cliques",
+        "click",
+        "toca",
+        "tocar",
+        "carrega",
+        "carregar",
+        "premir",
+        "pressiona",
+        "pressionar",
+        "pesquisa",
+        "pesquisar",
+        "pesquise",
+        "procura",
+        "procurar",
+        "procure",
+        "busca",
+        "buscar",
+        "search",
+        "scroll",
+        "desliza",
+        "arrasta",
+        "arrastar",
+        "drag",
+        "navega",
+        "entra",
+        "entrar",
+        "go",
+        "vai",
+        "va",
+        "annotate",
+        "annotates",
+        "circle",
+        "circles",
+        "highlight",
+        "highlights",
+        "draw",
+        "draws",
+        "point",
+    ];
+    for word in words.iter().take(6) {
+        if VERBS.contains(word) {
+            return true;
+        }
+        if !PREFIX.contains(word) {
+            return false;
+        }
+    }
+    false
+}
+
+fn simple_action_request(request: &str) -> bool {
+    let text = crate::desktop::normalize(request);
+    let words: Vec<&str> = text.split(' ').filter(|word| !word.is_empty()).collect();
+    if words.is_empty() || words.len() > 7 {
+        return false;
+    }
+    const CONNECTORS: &[&str] = &[
+        "e", "and", "then", "after", "depois", "seguida", "apos", "tambem", "also", "com", "with",
+        "para", "porque", "que", "favor", "please", "se", "if", "when", "quando", "enquanto",
+        "while", "mas", "but", "ou", "or",
+    ];
+    !words.iter().any(|word| CONNECTORS.contains(word))
+}
+
+/// True when the request asks for text to be written at the cursor. Questions
+/// and app actions are excluded so they never land in the focused field.
+pub fn writes_at_cursor(request: &str) -> bool {
+    let raw = request.to_lowercase();
+    if crate::desktop::negated(request)
+        || raw.contains("don't")
+        || raw.contains("do not")
+        || action_request(request)
+    {
+        return false;
+    }
+    let text = crate::desktop::normalize(request);
+    let words: Vec<&str> = text
+        .split(' ')
+        .map(|word| word.trim_matches(|ch: char| !ch.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.is_empty() {
+        return false;
+    }
+    const QUESTION: &[&str] = &[
+        "what", "why", "how", "when", "where", "who", "which", "did", "do", "does", "is", "are",
+        "o", "que", "qual", "quais", "como", "quando", "onde", "quem", "porque", "sera",
+    ];
+    if QUESTION.contains(&words[0]) {
+        return false;
+    }
+    const VERBS: &[&str] = &[
+        "write",
+        "rewrite",
+        "rephrase",
+        "reword",
+        "reply",
+        "respond",
+        "draft",
+        "compose",
+        "translate",
+        "summarize",
+        "summarise",
+        "correct",
+        "fix",
+        "improve",
+        "polish",
+        "edit",
+        "complete",
+        "expand",
+        "shorten",
+        "generate",
+        "transform",
+        "adapt",
+        "escreve",
+        "escrever",
+        "escreva",
+        "redige",
+        "redigir",
+        "redija",
+        "reescreve",
+        "reescrever",
+        "reescreva",
+        "responde",
+        "responder",
+        "responda",
+        "traduz",
+        "traduzir",
+        "traduza",
+        "corrige",
+        "corrigir",
+        "corrija",
+        "melhora",
+        "melhorar",
+        "melhore",
+        "resume",
+        "resumir",
+        "resuma",
+        "continua",
+        "continuar",
+        "continue",
+        "completa",
+        "completar",
+        "complete",
+        "expande",
+        "expandir",
+        "encurta",
+        "transforma",
+        "transformar",
+        "transforme",
+        "adapta",
+        "adaptar",
+        "adapte",
+        "repara",
+        "reparar",
+        "gera",
+        "gerar",
+        "gere",
+        "cria",
+        "criar",
+        "crie",
+        "escribe",
+        "redacta",
+        "redactar",
+        "traduce",
+        "traducir",
+        "mejora",
+        "mejorar",
+        "ecris",
+        "ecrire",
+        "reponds",
+        "repondre",
+        "traduis",
+        "traduire",
+        "corrige",
+        "ameliorer",
+    ];
+    if words.iter().take(6).any(|word| VERBS.contains(word)) {
+        return true;
+    }
+    const MAKE: &[&str] = &[
+        "make", "faz", "faca", "fazer", "create", "cria", "crie", "gera", "gere",
+    ];
+    const WRITING_NOUNS: &[&str] = &[
+        "poem",
+        "poema",
+        "text",
+        "texto",
+        "email",
+        "mail",
+        "letter",
+        "carta",
+        "message",
+        "mensagem",
+        "reply",
+        "resposta",
+        "summary",
+        "resumo",
+        "list",
+        "lista",
+        "story",
+        "historia",
+        "article",
+        "artigo",
+        "post",
+        "paragraph",
+        "paragrafo",
+        "sentence",
+        "frase",
+        "code",
+        "codigo",
+        "caption",
+        "legenda",
+        "description",
+        "descricao",
+        "title",
+        "titulo",
+        "essay",
+        "ensaio",
+        "script",
+        "roteiro",
+    ];
+    words.iter().take(5).any(|word| MAKE.contains(word))
+        && words
+            .iter()
+            .skip(1)
+            .any(|word| WRITING_NOUNS.contains(word))
+}
+
+fn finish(output: String, acted: bool, worked: bool, failed: Option<String>) -> Turn {
+    if !acted {
+        return Turn::Answer(output);
+    }
+    if !worked {
+        if let Some(error) = failed {
+            return Turn::Error(error);
+        }
+    }
+    let text = if output.trim().is_empty() {
+        "Done.".to_string()
+    } else {
+        output
+    };
+    Turn::Done {
+        text,
+        action: "acted",
+    }
+}
+
+#[cfg(test)]
+struct Callbacks<'a> {
+    on_token: &'a mut dyn FnMut(&str),
+    on_step: &'a mut dyn FnMut(&str),
+}
+
+#[cfg(test)]
+impl Hooks for Callbacks<'_> {
+    fn token(&mut self, token: &str) {
+        (self.on_token)(token);
+    }
+
+    fn step(&mut self, step: &str) {
+        (self.on_step)(step);
+    }
+}
+
+#[cfg(test)]
+fn write_with(
+    request: &str,
+    context: &Context,
+    keep_going: &dyn Fn() -> bool,
+    mut on_token: impl FnMut(&str),
+    mut on_step: impl FnMut(&str),
+    mut chat: impl FnMut(&str, &[(&str, &str)], &mut dyn FnMut(&str)) -> Result<String, String>,
+) -> Result<Turn, String> {
+    let mut hooks = Callbacks {
+        on_token: &mut on_token,
+        on_step: &mut on_step,
+    };
+    run(
+        request,
+        context,
+        keep_going,
+        &mut hooks,
+        &mut chat,
+        &mut |call, state, keep| call.execute(state, keep),
+    )
+}
+
+type ChatFn<'a> =
+    dyn FnMut(&str, &[(&str, &str)], &mut dyn FnMut(&str)) -> Result<String, String> + 'a;
+type ExecuteFn<'a> = dyn FnMut(&Call, &mut RunState, &dyn Fn() -> bool) -> Outcome + 'a;
+
+fn run(
+    request: &str,
+    context: &Context,
+    keep_going: &dyn Fn() -> bool,
+    hooks: &mut dyn Hooks,
+    chat: &mut ChatFn<'_>,
+    execute: &mut ExecuteFn<'_>,
+) -> Result<Turn, String> {
+    let mut fast_failure: Option<String> = None;
+    if let Some(call) = fast_intent(request)
+        .or_else(|| fast_web_intent(request))
+        .or_else(|| fast_click_intent(request))
+    {
+        if !keep_going() {
+            return Err("The writer stopped.".to_string());
+        }
+        let mut fast_state = RunState::new(context.window, request);
+        hooks.step(&call.label());
+        match execute(&call, &mut fast_state, keep_going) {
+            Outcome::Reply(result) => {
+                hooks.action(&call.target(), call.action_name(), &result, true);
+                return Ok(Turn::Done {
+                    text: result,
+                    action: call.action_name(),
+                });
+            }
+            Outcome::Failed(error) => {
+                hooks.action(&call.target(), call.action_name(), &error, false);
+                fast_failure = Some(error);
+            }
+            Outcome::Confirm(text) => return Ok(Turn::Confirm(text)),
+            _ => {}
+        }
+    }
+    let task = detect(request);
+    let budget = provider::budget_for(context.context_window);
+    let mut live = context.clone();
+    let mut system = system_prompt(task, &live, true);
+    let mut turns: Vec<(String, String)> = vec![("user".to_string(), request.to_string())];
+    if let Some(error) = fast_failure {
+        turns.push((
+            "user".to_string(),
+            format!(
+                "A direct attempt failed: {error}. If a different tool can still do the task, use it; otherwise answer briefly."
+            ),
+        ));
+    }
+    let mut state = RunState::new(context.window, request);
+    let mut actions = 0usize;
+    let mut navigation = 0usize;
+    let mut waited = 0.0f64;
+    let mut acted = false;
+    let mut worked = false;
+    let mut failed: Option<String> = None;
+    let mut last_call: Option<String> = None;
+    let mut repeats = 0usize;
+    let mut retried = false;
+    for _ in 0..MAX_STEPS {
+        if !keep_going() {
+            return Err("The writer stopped.".to_string());
+        }
+        let (output, calls) = {
+            let turn_refs = refs(&turns, budget.turn_budget, budget.keep_turns);
+            if acted {
+                let out = chat(&system, &turn_refs, &mut |_: &str| {})?;
+                match Call::parse_many(&out) {
+                    Some(calls) => (out, calls),
+                    None => return Ok(finish(out, true, worked, failed)),
+                }
+            } else {
+                let wants_action = action_request(request);
+                let mut gate = Gate::new();
+                let mut out = chat(&system, &turn_refs, &mut |token| {
+                    if wants_action {
+                        gate.push(token, &mut |_: &str| {});
+                    } else {
+                        gate.push(token, &mut |text| hooks.token(text));
+                    }
+                })?;
+                if !gate.looks_like_tool() {
+                    if wants_action && !retried {
+                        retried = true;
+                        let mut retry_turns = turns.clone();
+                        retry_turns.push(("assistant".to_string(), out.clone()));
+                        retry_turns.push((
+                            "user".to_string(),
+                            "Do the task with one tool call. Reply with one valid JSON tool call and nothing else."
+                                .to_string(),
+                        ));
+                        let retry_refs = refs(&retry_turns, budget.turn_budget, budget.keep_turns);
+                        let mut retry_gate = Gate::new();
+                        let second = chat(&system, &retry_refs, &mut |token| {
+                            retry_gate.push(token, &mut |_: &str| {});
+                        })?;
+                        if !retry_gate.looks_like_tool() {
+                            return Ok(Turn::Answer(second));
+                        }
+                        out = second;
+                        gate = retry_gate;
+                    } else {
+                        return Ok(Turn::Answer(out));
+                    }
+                }
+                let mut calls = Call::parse_many(&out);
+                if calls.is_none() && !retried {
+                    retried = true;
+                    let mut retry_turns = turns.clone();
+                    retry_turns.push(("assistant".to_string(), out.clone()));
+                    retry_turns.push((
+                        "user".to_string(),
+                        "That was not valid JSON. Reply with one valid JSON tool call and nothing else."
+                            .to_string(),
+                    ));
+                    let retry_refs = refs(&retry_turns, budget.turn_budget, budget.keep_turns);
+                    let mut retry_gate = Gate::new();
+                    let second = chat(&system, &retry_refs, &mut |token| {
+                        if wants_action {
+                            retry_gate.push(token, &mut |_: &str| {});
+                        } else {
+                            retry_gate.push(token, &mut |text| hooks.token(text));
+                        }
+                    })?;
+                    if !retry_gate.looks_like_tool() {
+                        return Ok(Turn::Answer(second));
+                    }
+                    out = second;
+                    calls = Call::parse_many(&out);
+                    gate = retry_gate;
+                }
+                match calls {
+                    Some(calls) => (out, calls),
+                    None => {
+                        if !gate.held.is_empty() && !wants_action {
+                            let held = gate.held.clone();
+                            hooks.token(&held);
+                        }
+                        return Ok(Turn::Answer(out));
+                    }
+                }
+            }
+        };
+        let signature = output.trim().to_string();
+        if last_call.as_deref() == Some(signature.as_str()) {
+            repeats += 1;
+            turns.push(("assistant".to_string(), signature));
+            if repeats >= 2 {
+                turns.push((
+                    "user".to_string(),
+                    "Tool result:\nYou repeated the same tool call without progress. Stop using tools and answer the person with what you have.".to_string(),
+                ));
+                break;
+            }
+            turns.push((
+                "user".to_string(),
+                "Tool result:\nYou already ran that exact tool call. Run a different tool or answer the person.".to_string(),
+            ));
+            continue;
+        }
+        last_call = Some(signature);
+        repeats = 0;
+        let asked_actions: usize = calls.iter().map(Call::action_count).sum();
+        let asked_navigation: usize = calls.iter().map(Call::navigation_count).sum();
+        let over_actions = actions + asked_actions > MAX_ACTIONS;
+        let over_navigation = navigation + asked_navigation > MAX_NAVIGATION;
+        if over_actions || over_navigation {
+            let limit = if over_actions {
+                format!(
+                    "Murmur reached the limit of {MAX_ACTIONS} click, type or key actions in this request; it cannot do more."
+                )
+            } else {
+                format!(
+                    "Murmur reached the limit of {MAX_NAVIGATION} scroll, open or window switches in this request; it cannot do more."
+                )
+            };
+            turns.push(("assistant".to_string(), output));
+            turns.push((
+                "user".to_string(),
+                format!(
+                    "Tool result:\n{limit} Do not act again. Answer the person's request with what you have."
+                ),
+            ));
+            break;
+        }
+        let fast_ok = calls.len() == 1
+            && simple_action_request(request)
+            && matches!(calls[0].tool, Tool::Open | Tool::CloseWindow);
+        let mut results: Vec<String> = Vec::new();
+        let mut screen_moved = false;
+        let mut opened_page = false;
+        let mut pending_done: Option<(String, &'static str)> = None;
+        for call in calls {
+            if !keep_going() {
+                return Err("The writer stopped.".to_string());
+            }
+            let wait = call.wait_seconds();
+            if wait > 0.0 && waited + wait > MAX_WAIT {
+                results.push(format!(
+                    "Murmur reached the {MAX_WAIT:.0}-second wait limit in this request; it did not wait again."
+                ));
+                continue;
+            }
+            waited += wait;
+            actions += call.action_count();
+            navigation += call.navigation_count();
+            if call.is_acting() {
+                acted = true;
+            }
+            if call.is_mutation() || call.is_navigation() {
+                screen_moved = true;
+            }
+            if call.tool == Tool::Open {
+                opened_page = true;
+            }
+            hooks.step(&call.label());
+            match execute(&call, &mut state, keep_going) {
+                Outcome::Done { text, action } => {
+                    pending_done = Some((text, action));
+                }
+                Outcome::Confirm(text) => return Ok(Turn::Confirm(text)),
+                Outcome::Plan(steps) => {
+                    hooks.plan(&steps);
+                    results.push(format!(
+                        "Plan recorded ({} steps): {}",
+                        steps.len(),
+                        steps.join("; ")
+                    ));
+                }
+                Outcome::Reply(result) => {
+                    if call.is_action() {
+                        hooks.action(&call.target(), call.action_name(), &result, true);
+                        worked = true;
+                    }
+                    if call.clears_annotations() {
+                        hooks.clear_annotations();
+                    }
+                    if fast_ok {
+                        return Ok(Turn::Done {
+                            text: result,
+                            action: call.action_name(),
+                        });
+                    }
+                    results.push(result);
+                }
+                Outcome::Annotate(scene) => {
+                    hooks.annotation(scene);
+                    results.push("Shown on the screen. Nothing was pressed.".to_string());
+                }
+                Outcome::Cleared => {
+                    hooks.clear_annotations();
+                    results.push("Highlights and notes cleared.".to_string());
+                }
+                Outcome::Failed(result) => {
+                    if call.is_action() {
+                        hooks.action(&call.target(), call.action_name(), &result, false);
+                        if failed.is_none() {
+                            failed = Some(result.clone());
+                        }
+                    }
+                    results.push(result);
+                }
+            }
+            if !keep_going() {
+                return Err("The writer stopped.".to_string());
+            }
+        }
+        if let Some((text, action)) = pending_done {
+            return Ok(Turn::Done { text, action });
+        }
+        if screen_moved {
+            live.window = state.window;
+            if live.window.is_some() {
+                let settle = if opened_page { 250 } else { 35 };
+                std::thread::sleep(std::time::Duration::from_millis(settle));
+            }
+            let fresh = live
+                .window
+                .and_then(crate::screen::summary)
+                .unwrap_or_default();
+            if fresh != live.screen {
+                live.screen = fresh;
+                system = system_prompt(task, &live, true);
+            }
+        }
+        let result = clip(&results.join("\n"), budget.result_limit);
+        turns.push(("assistant".to_string(), output));
+        turns.push((
+            "user".to_string(),
+            format!(
+                "Tool result:\n{result}\n\nUse another tool only if the task still needs it. Otherwise answer the person's request with one short sentence about what happened."
+            ),
+        ));
+    }
+    if !keep_going() {
+        return Err("The writer stopped.".to_string());
+    }
+    let plain = system_prompt(task, &live, false);
+    let refs = refs(&turns, budget.turn_budget, budget.keep_turns);
+    let answer = if acted {
+        chat(&plain, &refs, &mut |_: &str| {})?
+    } else {
+        chat(&plain, &refs, &mut |token: &str| hooks.token(token))?
+    };
+    Ok(finish(answer, acted, worked, failed))
+}
+
+fn refs(turns: &[(String, String)], turn_budget: usize, keep_turns: usize) -> Vec<(&str, &str)> {
+    let mut chosen: Vec<usize> = Vec::new();
+    let mut total = 0usize;
+    for index in (1..turns.len()).rev() {
+        let len = turns[index].1.chars().count();
+        if chosen.len() >= keep_turns {
+            break;
+        }
+        if !chosen.is_empty() && total + len > turn_budget {
+            break;
+        }
+        chosen.push(index);
+        total += len;
+    }
+    chosen.sort_unstable();
+    let mut out: Vec<(&str, &str)> = Vec::new();
+    if let Some((role, text)) = turns.first() {
+        out.push((role.as_str(), text.as_str()));
+    }
+    for index in chosen {
+        let (role, text) = &turns[index];
+        out.push((role.as_str(), text.as_str()));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        action_request, fast_click_intent, fast_intent, fast_web_intent, write_with,
+        writes_at_cursor, Gate, Tool, Turn, MAX_ACTIONS, MAX_STEPS,
+    };
+    use crate::writer::Context;
+
+    fn feed(gate: &mut Gate, emissions: &mut Vec<String>, token: &str) {
+        let mut emit = |text: &str| emissions.push(text.to_string());
+        gate.push(token, &mut emit);
+    }
+
+    #[test]
+    fn plain_words_stream_as_soon_as_they_are_not_a_tool() {
+        let mut gate = Gate::new();
+        let mut emitted: Vec<String> = Vec::new();
+        feed(&mut gate, &mut emitted, "Ol");
+        assert_eq!(emitted.concat(), "Ol");
+        feed(&mut gate, &mut emitted, "a");
+        assert_eq!(emitted.concat(), "Ola");
+        feed(&mut gate, &mut emitted, " mundo");
+        assert_eq!(emitted.concat(), "Ola mundo");
+        assert!(!gate.looks_like_tool());
+    }
+
+    #[test]
+    fn a_leading_brace_is_held_until_the_call_is_known() {
+        let mut gate = Gate::new();
+        let mut emitted: Vec<String> = Vec::new();
+        feed(&mut gate, &mut emitted, "  ");
+        feed(&mut gate, &mut emitted, "{\"tool\":\"copy\",");
+        feed(&mut gate, &mut emitted, "\"args\":{\"text\":\"hi\"}}");
+        assert!(emitted.is_empty());
+        assert!(gate.looks_like_tool());
+        assert_eq!(gate.held.trim(), r#"{"tool":"copy","args":{"text":"hi"}}"#);
+    }
+
+    #[test]
+    fn a_tool_result_goes_back_to_the_model_and_the_final_text_streams() {
+        let mut calls = 0;
+        let mut emitted = String::new();
+        let turn = write_with(
+            "what is on the screen?",
+            &Context::default(),
+            &|| true,
+            |text| emitted.push_str(text),
+            |_| {},
+            |_system, turns, emit| {
+                calls += 1;
+                if calls == 1 {
+                    emit(r#"{"tool":"read_screen","args":{}}"#);
+                    Ok(r#"{"tool":"read_screen","args":{}}"#.to_string())
+                } else {
+                    assert!(turns
+                        .iter()
+                        .any(|(role, text)| *role == "user" && text.contains("Tool result")));
+                    emit("The window is empty.");
+                    Ok("The window is empty.".to_string())
+                }
+            },
+        )
+        .unwrap();
+        assert!(matches!(turn, Turn::Answer(text) if text == "The window is empty."));
+        assert_eq!(emitted, "The window is empty.");
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn the_tool_loop_stops_after_the_step_limit_and_asks_for_a_plain_answer() {
+        let mut calls = 0;
+        let turn = write_with(
+            "look at the screen",
+            &Context::default(),
+            &|| true,
+            |_| {},
+            |_| {},
+            |_system, _turns, emit| {
+                calls += 1;
+                if calls <= MAX_STEPS {
+                    let call =
+                        serde_json::json!({"tool": "recent_dictations", "args": {"limit": calls}})
+                            .to_string();
+                    emit(&call);
+                    Ok(call)
+                } else {
+                    emit("I could not read the screen.");
+                    Ok("I could not read the screen.".to_string())
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, MAX_STEPS + 1);
+        assert!(matches!(turn, Turn::Answer(text) if text.contains("could not")));
+    }
+
+    #[test]
+    fn two_calls_in_one_answer_run_in_order_and_report_together() {
+        let mut calls = 0;
+        let mut seen = String::new();
+        let turn = write_with(
+            "look twice",
+            &Context::default(),
+            &|| true,
+            |_| {},
+            |_| {},
+            |_system, turns, emit| {
+                calls += 1;
+                if calls == 1 {
+                    emit(r#"{"tool":"read_screen","args":{}},{"tool":"read_screen","args":{}}"#);
+                    Ok(
+                        r#"{"tool":"read_screen","args":{}},{"tool":"read_screen","args":{}}"#
+                            .to_string(),
+                    )
+                } else {
+                    seen = turns
+                        .iter()
+                        .filter(|(role, _)| *role == "user")
+                        .map(|(_, text)| *text)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    emit("Done.");
+                    Ok("Done.".to_string())
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, 2);
+        assert_eq!(seen.matches("no window").count(), 2);
+        assert!(matches!(turn, Turn::Answer(text) if text == "Done."));
+    }
+
+    #[test]
+    fn the_action_budget_stops_a_third_action_and_asks_for_the_answer() {
+        let mut calls = 0;
+        let mut seen: Vec<String> = Vec::new();
+        let turn = write_with(
+            "press things",
+            &Context::default(),
+            &|| true,
+            |_| {},
+            |_| {},
+            |_system, turns, emit| {
+                calls += 1;
+                if calls <= MAX_ACTIONS + 1 {
+                    let call =
+                        format!(r#"{{"tool":"click_control","args":{{"name":"Reply {calls}"}}}}"#);
+                    emit(&call);
+                    Ok(call)
+                } else {
+                    seen = turns.iter().map(|(_, text)| text.to_string()).collect();
+                    emit("Stopped.");
+                    Ok("Stopped.".to_string())
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, MAX_ACTIONS + 2);
+        assert!(seen.iter().any(|text| text.contains("limit")));
+        assert!(matches!(turn, Turn::Error(text) if !text.is_empty()));
+    }
+
+    #[test]
+    fn a_repeated_tool_call_is_not_run_forever() {
+        let mut calls = 0;
+        let mut seen: Vec<String> = Vec::new();
+        let turn = write_with(
+            "look at the screen",
+            &Context::default(),
+            &|| true,
+            |_| {},
+            |_| {},
+            |_system, turns, emit| {
+                calls += 1;
+                if calls <= 3 {
+                    emit(r#"{"tool":"read_screen","args":{}}"#);
+                    Ok(r#"{"tool":"read_screen","args":{}}"#.to_string())
+                } else {
+                    seen = turns.iter().map(|(_, text)| text.to_string()).collect();
+                    emit("The window is empty.");
+                    Ok("The window is empty.".to_string())
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, 4);
+        assert!(seen.iter().any(|text| text.contains("same tool call")));
+        assert!(matches!(turn, Turn::Answer(text) if text == "The window is empty."));
+    }
+
+    #[test]
+    fn a_failed_action_is_reported_as_an_error_instead_of_done() {
+        let mut calls = 0;
+        let mut emitted = String::new();
+        let turn = write_with(
+            "press reply",
+            &Context::default(),
+            &|| true,
+            |text| emitted.push_str(text),
+            |_| {},
+            |_system, _turns, emit| {
+                calls += 1;
+                if calls == 1 {
+                    let call = r#"{"tool":"click_control","args":{"name":"Reply"}}"#;
+                    emit(call);
+                    Ok(call.to_string())
+                } else {
+                    Ok("I could not press Reply.".to_string())
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, 2);
+        assert!(emitted.is_empty());
+        assert!(matches!(turn, Turn::Error(text) if !text.is_empty()));
+    }
+
+    #[test]
+    fn invalid_json_that_starts_with_a_brace_is_retried_once() {
+        let mut calls = 0;
+        let mut emitted = String::new();
+        let mut saw_retry = false;
+        let turn = write_with(
+            "what is on the screen?",
+            &Context::default(),
+            &|| true,
+            |text| emitted.push_str(text),
+            |_| {},
+            |_system, turns, emit| {
+                calls += 1;
+                if calls == 1 {
+                    let bad = r#"{"tool":"read_screen","args":"#;
+                    emit(bad);
+                    Ok(bad.to_string())
+                } else {
+                    saw_retry = turns
+                        .iter()
+                        .any(|(role, text)| *role == "user" && text.contains("not valid JSON"));
+                    emit("I could not read the screen.");
+                    Ok("I could not read the screen.".to_string())
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, 2);
+        assert!(saw_retry);
+        assert_eq!(emitted, "I could not read the screen.");
+        assert!(matches!(turn, Turn::Answer(text) if text == "I could not read the screen."));
+    }
+
+    #[test]
+    fn simple_open_close_requests_skip_the_model() {
+        let open = fast_intent("Abre o bloco de notas").expect("open intent");
+        assert_eq!(open.tool, Tool::Open);
+        assert_eq!(open.args["app"], "bloco de notas");
+        let close = fast_intent("Fecha o bloco de notas").expect("close intent");
+        assert_eq!(close.tool, Tool::CloseWindow);
+        assert_eq!(close.args["name"], "bloco de notas");
+        let generic = fast_intent("fecha isto").expect("close front intent");
+        assert_eq!(generic.tool, Tool::CloseWindow);
+        assert!(generic.args.get("name").is_none());
+        assert!(fast_intent("Abre o bloco de notas e escreve olá").is_none());
+        assert!(fast_intent("fecha a porta").is_none());
+        assert!(fast_intent("fecha a aba do browser").is_some());
+        assert!(fast_intent("Abre um poema sobre o mar").is_none());
+        assert!(fast_intent("open a poem about the sea").is_none());
+        assert!(fast_intent("what is on the screen?").is_none());
+        let click = fast_click_intent("Clica no ponto 200, 200").expect("click intent");
+        assert_eq!(click.tool, Tool::ClickAt);
+        assert_eq!(click.args["x"], 200);
+        assert_eq!(click.args["y"], 200);
+        assert!(click.args.get("count").is_none());
+        let double = fast_click_intent("Duplo clique em 300 400").expect("double click");
+        assert_eq!(double.args["x"], 300);
+        assert_eq!(double.args["count"], 2);
+        let right = fast_click_intent("Clica com o botão direito em 100 200").expect("right click");
+        assert_eq!(right.args["button"], "right");
+        assert!(fast_click_intent("Abre o bloco de notas").is_none());
+        assert!(fast_intent("Não abre o bloco de notas").is_none());
+        assert!(fast_intent("do not open notepad").is_none());
+        assert!(fast_intent("Abriste o bloco de notas?").is_none());
+        assert!(fast_intent("Fechaste o bloco de notas?").is_none());
+        assert!(fast_intent("Executa ipconfig").is_none());
+        assert!(fast_intent("run ipconfig").is_none());
+        assert!(fast_intent("Abre o website").is_none());
+        assert!(fast_click_intent("Não clica em 200, 200").is_none());
+        assert!(fast_web_intent("Não pesquisa gatos no google").is_none());
+        assert!(!action_request("Abriste o bloco de notas?"));
+    }
+
+    #[test]
+    fn polite_requests_and_google_searches_skip_the_model() {
+        let polite = fast_intent("Quero que abras o bloco de notas.").expect("polite open");
+        assert_eq!(polite.tool, Tool::Open);
+        assert_eq!(polite.args["app"], "bloco de notas");
+        let fix = fast_intent("Não abriste o bloco de notas.").expect("open after complaint");
+        assert_eq!(fix.tool, Tool::Open);
+        assert_eq!(fix.args["app"], "bloco de notas");
+        let please = fast_intent("Podes abrir a calculadora, por favor?").expect("please open");
+        assert_eq!(please.args["app"], "calculadora");
+        let search =
+            fast_web_intent("Vai ao Google e pesquisa paisagens portuguesas.").expect("web open");
+        assert_eq!(search.tool, Tool::Open);
+        assert_eq!(
+            search.args["url"],
+            "https://www.google.com/search?q=paisagens+portuguesas"
+        );
+        let with_google = fast_web_intent("Pesquisa notícias de hoje no Google").expect("search");
+        assert_eq!(
+            with_google.args["url"],
+            "https://www.google.com/search?q=not%C3%ADcias+de+hoje"
+        );
+        let leading = fast_web_intent("Procura no google gatos fofos").expect("search first");
+        assert_eq!(
+            leading.args["url"],
+            "https://www.google.com/search?q=gatos+fofos"
+        );
+        assert!(fast_web_intent("Abre o bloco de notas e escreve olá").is_none());
+        assert!(fast_web_intent("pesquisa gatos no google e abre o bloco de notas").is_none());
+        let click = fast_click_intent("Por favor clica em 200, 200").expect("polite click");
+        assert_eq!(click.tool, Tool::ClickAt);
+        assert!(action_request(
+            "Vai ao Google e pesquisa paisagens portuguesas."
+        ));
+        assert!(!action_request("what is on the screen?"));
+    }
+
+    #[test]
+    fn a_failed_fast_action_falls_back_to_the_model() {
+        struct Quiet;
+        impl super::Hooks for Quiet {}
+        let mut hooks = Quiet;
+        let mut calls = 0usize;
+        let mut chat = |_system: &str, _turns: &[(&str, &str)], _emit: &mut dyn FnMut(&str)| {
+            calls += 1;
+            Ok("I could not open the calculator.".to_string())
+        };
+        let mut execute =
+            |_call: &super::Call, _state: &mut super::RunState, _keep: &dyn Fn() -> bool| {
+                super::Outcome::Failed("no shortcut".to_string())
+            };
+        let turn = super::write_run(
+            "Abre o bloco de notas",
+            &Context::default(),
+            &|| true,
+            &mut hooks,
+            &mut chat,
+            &mut execute,
+        )
+        .unwrap();
+        assert!(calls >= 1);
+        assert!(matches!(turn, Turn::Answer(text) if text.contains("could not open")));
+    }
+
+    #[test]
+    fn the_wait_budget_refuses_extra_waits_and_tells_the_model() {
+        struct Quiet;
+        impl super::Hooks for Quiet {}
+        let mut hooks = Quiet;
+        let mut calls = 0usize;
+        let mut saw_limit = false;
+        let mut chat = |_system: &str, turns: &[(&str, &str)], emit: &mut dyn FnMut(&str)| {
+            calls += 1;
+            if calls == 1 {
+                let call = r#"{"tool":"batch","actions":[{"tool":"wait","seconds":5},{"tool":"wait","seconds":5},{"tool":"wait","seconds":5},{"tool":"wait","seconds":5},{"tool":"wait","seconds":5}]}"#;
+                emit(call);
+                Ok(call.to_string())
+            } else {
+                saw_limit = turns
+                    .iter()
+                    .any(|(_, text)| text.contains("20-second wait limit"));
+                Ok("I did not wait.".to_string())
+            }
+        };
+        let mut executed = 0usize;
+        let mut execute =
+            |_call: &super::Call, _state: &mut super::RunState, _keep: &dyn Fn() -> bool| {
+                executed += 1;
+                super::Outcome::Reply("Waited.".to_string())
+            };
+        let turn = super::write_run(
+            "wait a long time",
+            &Context::default(),
+            &|| true,
+            &mut hooks,
+            &mut chat,
+            &mut execute,
+        )
+        .unwrap();
+        assert_eq!(executed, 0);
+        assert!(saw_limit);
+        assert_eq!(calls, 2);
+        assert!(matches!(turn, Turn::Answer(text) if text == "I did not wait."));
+    }
+
+    #[test]
+    fn a_done_result_mid_batch_still_runs_the_remaining_calls() {
+        struct Quiet;
+        impl super::Hooks for Quiet {}
+        let mut hooks = Quiet;
+        let mut calls = 0usize;
+        let mut chat = |_system: &str, _turns: &[(&str, &str)], emit: &mut dyn FnMut(&str)| {
+            calls += 1;
+            let call = r#"{"tool":"read_screen","args":{}},{"tool":"read_screen","args":{}}"#;
+            emit(call);
+            Ok(call.to_string())
+        };
+        let mut executed = 0usize;
+        let mut execute =
+            |_call: &super::Call, _state: &mut super::RunState, _keep: &dyn Fn() -> bool| {
+                executed += 1;
+                if executed == 1 {
+                    super::Outcome::Done {
+                        text: "Saved to notes.".to_string(),
+                        action: "note",
+                    }
+                } else {
+                    super::Outcome::Reply("second ran".to_string())
+                }
+            };
+        let turn = super::write_run(
+            "save this",
+            &Context::default(),
+            &|| true,
+            &mut hooks,
+            &mut chat,
+            &mut execute,
+        )
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(executed, 2);
+        assert!(matches!(turn, Turn::Done { text, .. } if text == "Saved to notes."));
+    }
+
+    #[test]
+    fn a_plain_answer_to_an_action_request_is_retried_once() {
+        let mut calls = 0;
+        let mut emitted = String::new();
+        let mut guided = false;
+        let turn = write_with(
+            "Quero que abras o bloco de notas e escrevas olá",
+            &Context::default(),
+            &|| true,
+            |text| emitted.push_str(text),
+            |_| {},
+            |_system, turns, _emit| {
+                calls += 1;
+                if calls == 1 {
+                    Ok("Done.".to_string())
+                } else {
+                    guided = turns
+                        .iter()
+                        .any(|(role, text)| *role == "user" && text.contains("one tool call"));
+                    Ok("I could not open it.".to_string())
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, 2);
+        assert!(guided);
+        assert!(emitted.is_empty());
+        assert!(matches!(turn, Turn::Answer(text) if text == "I could not open it."));
+    }
+
+    #[test]
+    fn short_unknown_app_names_open_without_the_model() {
+        let figma = fast_intent("Abre o figma").expect("unknown short app");
+        assert_eq!(figma.tool, Tool::Open);
+        assert_eq!(figma.args["app"], "figma");
+        let code = fast_intent("abre o visual studio code").expect("three word app");
+        assert_eq!(code.tool, Tool::Open);
+        assert!(fast_intent("Abre o poema").is_none());
+        assert!(fast_intent("abre uma historia").is_none());
+        assert!(fast_intent("Abre um poema sobre o mar").is_none());
+    }
+
+    #[test]
+    fn the_screen_block_is_refreshed_in_the_prompt_after_an_action() {
+        struct Quiet;
+        impl super::Hooks for Quiet {}
+        let context = Context {
+            window: None,
+            screen: "Window: Old\nControls:\n#1 btn \"Gone\"".to_string(),
+            ..Context::default()
+        };
+        let mut systems: Vec<String> = Vec::new();
+        let mut calls = 0usize;
+        let mut hooks = Quiet;
+        let mut chat = |system: &str, _turns: &[(&str, &str)], emit: &mut dyn FnMut(&str)| {
+            calls += 1;
+            systems.push(system.to_string());
+            if calls == 1 {
+                let call = r#"{"tool":"open","app":"notepad"}"#;
+                emit(call);
+                Ok(call.to_string())
+            } else {
+                Ok("Finished.".to_string())
+            }
+        };
+        let mut execute =
+            |_call: &super::Call, state: &mut super::RunState, _keep: &dyn Fn() -> bool| {
+                state.window = None;
+                super::Outcome::Reply("Opened Notepad.".to_string())
+            };
+        let turn = super::write_run(
+            "Open notepad and type hello",
+            &context,
+            &|| true,
+            &mut hooks,
+            &mut chat,
+            &mut execute,
+        )
+        .unwrap();
+        assert_eq!(systems.len(), 2);
+        assert!(systems[0].contains("Gone"));
+        assert!(
+            !systems[1].contains("Gone"),
+            "stale screen stayed in prompt"
+        );
+        assert!(matches!(turn, Turn::Done { text, .. } if text == "Finished."));
+    }
+
+    #[test]
+    fn writing_requests_land_at_the_cursor_but_questions_and_actions_do_not() {
+        for request in [
+            "Write a poem about the sea",
+            "rewrite this in a formal tone",
+            "Translate this to English",
+            "Reply to this email",
+            "Responde a este email",
+            "Reescreve isto",
+            "Traduz para ingles",
+            "faz um resumo",
+            "Can you write a short letter?",
+        ] {
+            assert!(writes_at_cursor(request), "{request}");
+        }
+        for request in [
+            "What is on my screen?",
+            "O que escrevi ontem?",
+            "Open notepad",
+            "Open notepad and write a poem",
+            "Don't write anything",
+            "nao escrevas nada",
+            "How are you?",
+            "Write on screen: buy milk",
+            "Escreve no ecra uma nota",
+        ] {
+            assert!(!writes_at_cursor(request), "{request}");
+        }
+    }
+
+    #[test]
+    fn annotation_and_screen_note_requests_are_actions_in_english_and_portuguese() {
+        for request in [
+            "Circle the Save button",
+            "Highlight the search box",
+            "Write on screen: the meeting starts at ten",
+            "Write a short note on screen",
+            "Show me a list of recent dictations",
+            "Escreve no ecra uma nota",
+            "Mostra-me uma lista de tarefas",
+        ] {
+            assert!(action_request(request), "{request}");
+        }
+        assert!(!action_request("What is on the screen?"));
+    }
+}

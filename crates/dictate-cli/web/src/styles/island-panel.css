@@ -1,0 +1,288 @@
+.island-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  inline-size: 100%;
+  max-block-size: 456px;
+  padding: 10px 8px 10px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--line);
+}
+
+.island-panel-head,
+.island-panel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-block-size: 26px;
+  padding-inline: 2px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.island-panel-title {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.island-panel .chip-tag {
+  margin: 0;
+}
+
+.island-clear {
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.island-tones {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.island-tone {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-inline-size: 0;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-2);
+  color: var(--ink);
+  text-align: left;
+}
+
+.island-tone strong {
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.island-tone span {
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.island-tone em {
+  inline-size: 100%;
+  margin-block-start: auto;
+  padding: 5px 6px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11px;
+  font-style: normal;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.island-tone[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+.island-writer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-block-start: 2px;
+  padding-block-start: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.island-sheet {
+  margin-block-start: 6px;
+  max-block-size: 132px;
+  overflow-y: auto;
+}
+
+.island-row .island-chip {
+  block-size: 28px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+
+.island-sheet.downloading .island-row:not(:has(.island-spin)) {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.island-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 2px;
+}
+
+.island-row-text {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.island-row-text strong {
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.island-row-text span {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+.island-sheet-note {
+  margin: 4px 2px 2px;
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.island-ask {
+  display: flex;
+  gap: 6px;
+  margin-block-start: 8px;
+}
+
+.island-ask-input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  block-size: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.island-ask-input::placeholder {
+  color: var(--ink-3);
+}
+
+.island-ask-input:focus {
+  outline: 2px solid var(--ink);
+  outline-offset: -1px;
+}
+
+.island-ask-go {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  inline-size: 34px;
+  block-size: 34px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.island-live-text {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 310px;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.island-live-text:empty {
+  display: inline;
+  color: var(--ink-2);
+}
+
+.island-live-text:empty::before {
+  content: "Listening…";
+}
+
+.island-wave {
+  flex: 0 0 auto;
+  inline-size: 60px;
+  block-size: 22px;
+}
+
+.island-job,
+.island-done {
+  padding-inline: 14px;
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.island-done {
+  gap: 8px;
+}
+
+.island-done > svg {
+  color: var(--live);
+}
+
+.island-done-text {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 290px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.island-job {
+  gap: 8px;
+}
+
+.island-spin {
+  flex: 0 0 auto;
+  inline-size: 15px;
+  block-size: 15px;
+  border: 2px solid var(--line-2);
+  border-block-start-color: var(--live);
+  border-radius: 50%;
+  animation: island-spin 700ms linear infinite;
+}
+
+@keyframes island-spin {
+  to { transform: rotate(360deg); }
+}
+
+.island-confirm {
+  gap: 8px;
+  padding-inline: 14px 8px;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.island-confirm-text {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.island-error {
+  gap: 8px;
+  padding-inline: 14px;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.island-error-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

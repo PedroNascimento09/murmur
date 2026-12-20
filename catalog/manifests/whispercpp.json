@@ -1,0 +1,94 @@
+{
+  "manifest_version": 1,
+  "id": "whispercpp",
+  "name": "whisper.cpp base",
+  "version": "base",
+  "task": "asr",
+  "state": "compatible",
+  "evidence": "validated",
+  "origin": "ggml-org",
+  "url": "https://github.com/ggml-org/whisper.cpp",
+  "checksum": "sha256:60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+  "files": [
+    {
+      "name": "ggml-base.bin",
+      "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+      "bytes": 147951465
+    },
+    {
+      "name": "whisper-bin-x64.zip",
+      "sha256": "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b",
+      "bytes": 9168428
+    }
+  ],
+  "license": {
+    "code": "MIT",
+    "weights": "MIT",
+    "weights_verified": true,
+    "attribution": "Whisper base, MIT weights; whisper.cpp, MIT runtime",
+    "data": null
+  },
+  "languages": {
+    "declared": [
+      "en",
+      "pt",
+      "es",
+      "fr",
+      "de",
+      "it",
+      "ja",
+      "zh",
+      "ru",
+      "ko",
+      "ar",
+      "hi",
+      "nl",
+      "pl",
+      "tr",
+      "uk"
+    ],
+    "validated": []
+  },
+  "runtime": {
+    "engine": "whisper.cpp",
+    "min_version": "1.9.6",
+    "formats": [
+      "ggml"
+    ]
+  },
+  "platforms": {
+    "os": [
+      "windows"
+    ],
+    "arch": [
+      "x86_64"
+    ],
+    "backends": [
+      "cpu"
+    ]
+  },
+  "resources": {
+    "ram_gb": 1.0,
+    "disk_gb": 0.16,
+    "vram_gb": 0,
+    "quantization": "float16"
+  },
+  "api": {
+    "min_schema": 1,
+    "max_schema": 1
+  },
+  "capabilities": {
+    "streaming": false,
+    "timestamps": false,
+    "language_detection": true,
+    "cloning": false,
+    "watermark": false,
+    "provenance_metadata": false
+  },
+  "limits": [
+    "the download is a Windows x64 binary",
+    "no word timestamps",
+    "no word error measured in this build"
+  ],
+  "maintenance": "active"
+}

@@ -1,0 +1,5 @@
+# wrong=right, applied to the transcript and to the translation
+Palo=Dictate
+Parolo=Dictate
+Paul's=Dictate's
+Pauls=Dictates

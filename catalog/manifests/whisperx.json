@@ -1,0 +1,99 @@
+{
+  "manifest_version": 1,
+  "id": "whisperx",
+  "name": "WhisperX base with English alignment",
+  "version": "base",
+  "task": "asr",
+  "state": "compatible",
+  "evidence": "validated",
+  "origin": "m-bain",
+  "url": "https://github.com/m-bain/whisperX",
+  "checksum": "sha256:6144f8464c6aaa220dd57c5a2ad4039b5710dcf8ee6e67057675f76597c19875",
+  "files": [
+    {
+      "name": "model.safetensors",
+      "sha256": "6144f8464c6aaa220dd57c5a2ad4039b5710dcf8ee6e67057675f76597c19875",
+      "bytes": 1261942732
+    },
+    {
+      "name": "config.json",
+      "sha256": "ffcc5c417fe11433447975d5053b2279fbeafd6bca03dd2753082e72ad2d36b7",
+      "bytes": 1531
+    },
+    {
+      "name": "preprocessor_config.json",
+      "sha256": "ca5999a45e98bb76ea87a461ba28a23ad32a5bb9f733b8e0f6546ff38b6c612d",
+      "bytes": 262
+    },
+    {
+      "name": "vocab.json",
+      "sha256": "1ec5eeced764da0e4a4d2e95c1c3470c3235222db0182088beac3e7c67eda8ff",
+      "bytes": 300
+    },
+    {
+      "name": "special_tokens_map.json",
+      "sha256": "bb7068de1150661a10b55f9e4b12a0e77af8bf91f5e45e1b58afaf1d0e17f675",
+      "bytes": 85
+    }
+  ],
+  "license": {
+    "code": "BSD-2-Clause",
+    "weights": "MIT",
+    "weights_verified": true,
+    "attribution": "WhisperX, MIT code; Whisper base, MIT weights; wav2vec2 alignment, Apache-2.0",
+    "data": null
+  },
+  "languages": {
+    "declared": [
+      "en"
+    ],
+    "validated": []
+  },
+  "runtime": {
+    "engine": "whisperx",
+    "min_version": "3.1",
+    "formats": [
+      "safetensors",
+      "ctranslate2"
+    ]
+  },
+  "platforms": {
+    "os": [
+      "windows",
+      "macos",
+      "linux"
+    ],
+    "arch": [
+      "x86_64",
+      "arm64"
+    ],
+    "backends": [
+      "cpu",
+      "cuda"
+    ]
+  },
+  "resources": {
+    "ram_gb": 4.0,
+    "disk_gb": 1.4,
+    "vram_gb": 2.0,
+    "quantization": "float16 on a GPU"
+  },
+  "api": {
+    "min_schema": 1,
+    "max_schema": 1
+  },
+  "capabilities": {
+    "streaming": false,
+    "timestamps": true,
+    "language_detection": false,
+    "cloning": false,
+    "watermark": false,
+    "provenance_metadata": false
+  },
+  "limits": [
+    "English alignment only in this build",
+    "the whisperx package is installed separately",
+    "no word error measured in this build"
+  ],
+  "maintenance": "active"
+}

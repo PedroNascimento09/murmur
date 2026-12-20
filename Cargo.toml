@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = ["crates/dictate-core", "crates/dictate-cli", "crates/dictate-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "AGPL-3.0-only"
+authors = ["Dictate contributors"]
+repository = "https://github.com/PedroNascimento09/Dictate"
+
+[workspace.dependencies]
+dictate-core = { path = "crates/dictate-core" }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace.lints.clippy]
+all = "warn"

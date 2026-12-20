@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "entries": [
+    { "word": "Dictate", "respell": "PAR-loh", "ipa": "ˈpɑːrloʊ", "cmu": "P AA1 R L OW0", "by_language": {"pt": "Dictate"} },
+    { "word": "Piper", "respell": "PY-per", "ipa": "ˈpaɪpər", "cmu": "P AY1 P ER0", "by_language": {"pt": "Páiper"} },
+    { "word": "Parakeet", "respell": "PAIR-a-keet", "ipa": "ˈpærəkiːt", "cmu": "P EH1 R AH0 K IY2 T", "by_language": {"pt": "Páraquit"} },
+    { "word": "Whisper", "respell": "WISS-per", "ipa": "ˈwɪspər", "cmu": "W IH1 S P ER0", "by_language": {"pt": "Uísper"} },
+    { "word": "Kokoro", "respell": "ko-KO-roh", "ipa": "koʊˈkoʊroʊ", "cmu": "K OW0 K OW1 R OW0", "by_language": {"pt": "Kocoro"} },
+    { "word": "Ollama", "respell": "oh-LAH-mah", "ipa": "oʊˈlɑːmə", "cmu": "OW0 L AA1 M AH0", "by_language": {"pt": "Oláma"} },
+    { "word": "espeak", "respell": "EE-speek", "ipa": "ˈiːspiːk", "cmu": "IY1 S P IY1 K", "by_language": {"pt": "Ispique"} },
+    { "word": "JSON", "respell": "JAY-son", "ipa": "ˈdʒeɪsən", "cmu": "JH EY1 S AH0 N", "by_language": {"pt": "Jêison"} },
+    { "word": "YAML", "respell": "YAM-mel", "ipa": "ˈjæməl", "cmu": "Y AE1 M AH0 L", "by_language": {"pt": "Iámel"} },
+    { "word": "SQLite", "respell": "ess-cue-LYTE", "ipa": "ˌɛskjuːˈlaɪt", "cmu": "EH2 S K Y UW1 L AY1 T", "by_language": {"pt": "Siqueláite"} },
+    { "word": "GUI", "respell": "GOO-ee", "ipa": "ˈɡuːi", "cmu": "G UW1 IY0", "by_language": {"pt": "Gui"} },
+    { "word": "API", "respell": "ay-pee-EYE", "ipa": "ˌeɪpiːˈaɪ", "cmu": "EY2 P IY1 AY1", "by_language": {"pt": "Ápi"} },
+    { "word": "WAV", "respell": "wave", "ipa": "weɪv", "cmu": "W EY1 V", "by_language": {"pt": "Uáve"} },
+    { "word": "ASCII", "respell": "ASS-kee", "ipa": "ˈæski", "cmu": "AE1 S K IY0", "by_language": {"pt": "Ásqui"} },
+    { "word": "NLLB", "respell": "en-el-el-BEE", "ipa": "ˌɛnɛlɛlˈbiː", "cmu": "EH2 N EH2 L EH2 L B IY1", "by_language": {"pt": "Enelébê"} }
+  ]
+}

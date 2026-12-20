@@ -1,0 +1,119 @@
+html,
+body {
+  margin: 0;
+  background: #111315;
+}
+
+body {
+  min-height: 100vh;
+  color: #f2efe8;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-size: 13.5px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+.failed {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: 20px;
+  box-sizing: border-box;
+}
+
+.panel {
+  display: grid;
+  justify-items: start;
+  gap: 9px;
+  inline-size: min(440px, 100%);
+  padding: 24px 24px 20px;
+  border: 1px solid #24242a;
+  border-radius: 12px;
+  background: #121215;
+  box-sizing: border-box;
+}
+
+.mark {
+  inline-size: 46px;
+  block-size: 46px;
+  margin-block-end: 2px;
+}
+
+.brand {
+  margin: 0;
+  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  color: #f2efe8;
+}
+
+.brand span {
+  color: #ffc531;
+}
+
+h1 {
+  margin: 4px 0 0;
+  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  font-size: 1.45rem;
+  font-weight: 750;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+p {
+  margin: 0;
+  color: #a29e95;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block-start: 8px;
+}
+
+button {
+  block-size: 34px;
+  padding: 0 14px;
+  border: 1px solid #2e2e35;
+  border-radius: 8px;
+  background: #17171b;
+  color: #f2efe8;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+button:hover {
+  border-color: #6f6b63;
+  background: #202026;
+}
+
+button.primary {
+  border-color: #f2efe8;
+  background: #f2efe8;
+  color: #0b0b0d;
+}
+
+button.primary:hover {
+  border-color: #f2efe8;
+  background: #e4e0d7;
+}
+
+button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px #0b0b0d, 0 0 0 4px rgb(255 90 82 / 0.72);
+}
+
+.note {
+  margin-block-start: 6px;
+  padding-block-start: 10px;
+  border-block-start: 1px solid #1f1f24;
+  font-family: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  font-size: 0.68rem;
+  line-height: 1.55;
+  color: #6f6b63;
+}

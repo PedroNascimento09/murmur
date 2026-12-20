@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "runtime/dictate.exe": "dictate.exe",
+      "runtime/dictate-engine/": "dictate-engine/"
+    }
+  }
+}

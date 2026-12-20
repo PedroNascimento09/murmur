@@ -1,0 +1,10 @@
+Dictate
+Copyright 2026 Dictate contributors
+
+Licensed under the GNU Affero General Public License, version 3 only
+(AGPL-3.0-only). Running a modified Dictate as a network service counts
+as distribution under this licence, and the source has to be offered to
+the users of that service.
+
+The receipt-sequenced paste in crates/dictate-cli/src/clipboard/receipts.rs
+is adapted from Handy (https://github.com/cjpais/Handy), MIT licensed.

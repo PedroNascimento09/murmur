@@ -1,0 +1,596 @@
+# Murmur Command Guide
+
+This guide lists the voice commands, tools and provider setup that Murmur 0.1.0 supports on Windows 10 and 11 (x64). It follows the source code in `crates/dictate-cli/src/reflex.rs`, `writer/tools.rs`, `coordinator.rs`, `writer/provider.rs` and the web client in `crates/dictate-cli/web/src/parts/`.
+
+Murmur has three working modes:
+
+| Mode | Entry point | Purpose |
+| --- | --- | --- |
+| Dictate & Post-Processing | Dictate shortcut (`Ctrl+Alt+D`) or hands-free shortcut (`Ctrl+Alt+Shift+D`) | Turn speech into text, clean it, and insert it into the focused app. |
+| AI Writer | Murmur shortcut (`Ctrl+Alt+M`) with a text request, or the AI Writer page | Write, rewrite, translate, summarize or reply at the cursor. |
+| Murmur Desktop Co-Pilot | Murmur shortcut (`Ctrl+Alt+M`) with a task request | Read the screen, annotate, click, type, use files, run PowerShell, search the web and keep task memory. |
+
+All three modes are separate from each other. Dictation never triggers agent actions, and AI Writer and Murmur share the same listening shortcut and the same configured model provider.
+
+## 1. Quick Start Cheatsheet (Top 10 Commands)
+
+Use these commands first. They cover the main surfaces in about one minute.
+
+| # | Command or shortcut | What happens | Mode |
+| --- | --- | --- | --- |
+| 1 | Hold `Ctrl+Alt+D`, say “Good morning, thanks for the update.”, then release | Dictates while you hold the shortcut and inserts the cleaned text into the focused app. | Dictate |
+| 2 | Press `Ctrl+Alt+Shift+D`, speak, then press it again | Hands-free dictation: starts recording without holding keys and transcribes when you stop. | Dictate |
+| 3 | With Murmur listening, say “Write a short reply to this email.” | AI Writer drafts the reply and inserts it at the cursor, or shows a draft for confirmation. | AI Writer |
+| 4 | Say “Rewrite this in a formal tone.” | Rewrites the selected text or nearby context and inserts the result at the cursor. | AI Writer |
+| 5 | Say “Translate this to English.” | Translates the selected text or request content into English and inserts the result. | AI Writer |
+| 6 | Say “Circle the Save button.” | Draws a circle annotation around the named control in the front window. | Co-Pilot |
+| 7 | Say “Write on screen: the meeting starts at ten.” | Shows a floating, click-through note over the app. | Co-Pilot |
+| 8 | Say “Open Notepad and type hello.” | Opens Notepad, places the request in its text field and types the text. | Co-Pilot |
+| 9 | Say “Where is the Save button?” | Checks the screen and returns the target location using the accessibility tree, vision or OCR. | Co-Pilot |
+| 10 | During a task, say “Pause”, “Clear” or “Stop”; after a pause, say “Continue” | Fires a local voice reflex without calling the model. Say “Stop listening” to end the companion session. | Reflexes |
+
+## 2. Mode 1: Dictate & Post-Processing
+
+### Push-to-talk and the Dictate island
+
+The default shortcuts are:
+
+| Action | Default shortcut | Config field |
+| --- | --- | --- |
+| Dictate (push-to-talk or tap) | `Ctrl+Alt+D` | `shortcut` |
+| Hands-free dictation | `Ctrl+Alt+Shift+D` | `hands_free` |
+| Undo last dictation | `Ctrl+Alt+Z` | `undo` |
+| Copy last dictation | unset by default | `copy_shortcut` |
+| Murmur / AI Writer listening | `Ctrl+Alt+M` | `command` |
+
+All shortcuts can be changed on the Shortcuts page or in `config.json`.
+
+Push-to-talk works like this:
+
+- Hold `Ctrl+Alt+D` for at least the hold threshold (250 ms by default, set by `hold_threshold_ms`). The island shows the live audio level while recording. Release the shortcut to stop and transcribe.
+- A tap shorter than the threshold opens the Dictate options panel instead: **Start**, spoken language, tone, **Cleanup**, and **Press Enter twice**.
+- If **Tap records** (`tap_records`) is on, a short press starts recording at once. Press the shortcut again to stop and transcribe.
+- The microphone records 16 kHz mono PCM. Dictation accepts recordings up to 1800 seconds at a time, and long audio can be processed in blocks (`chunk`, 6 seconds by default).
+- `Esc` dismisses the island. The island **Undo** button calls the same undo path as `dictate undo` (or `Ctrl+Alt+Z`). Pressing Undo twice within 1.8 seconds undoes two recent dictations if both exist.
+
+The text is delivered by the selected **Insert method** on the Dictation page:
+
+- **Paste** (`paste`): fastest; pastes the text and restores the clipboard afterwards.
+- **Type** (`type`): types the text; useful where paste is blocked.
+- **Clipboard** (`clipboard`): copies the text so you can press `Ctrl+V` yourself.
+
+Other output switches are **Trailing space** (`trailing_space`), **Press Enter when done** (`submit`), and **Type while speaking** (`live_type`). With live typing, the island updates the partial text at the cursor through `/live/captions` and `/insert` every 800 ms, then replaces the live text with the final sentence.
+
+Language settings:
+
+- `from` is the spoken language code. Its default is `en`. The Dictation page calls it **Spoken language**, and the island language menu posts `{ "from": "<code>" }` to `/settings`.
+- **Detect spoken language** (`auto_language`) guesses the language from the audio. When the language list is empty, Murmur tries all languages it can tell apart with `from` first. If `languages` is set, only that list is used, with its first entry as the fallback.
+- The detected or chosen language drives cleanup, casing and punctuation rules. After detection, the session returns to the configured default language.
+
+### Hands-free dictation and the 700 ms auto-commit
+
+- Dictate’s own hands-free mode (`Ctrl+Alt+Shift+D`) toggles a recording: press once to start, press again to stop, transcribe and insert. It does not wait for silence by itself.
+- The **700 ms auto-commit** belongs to Murmur’s continuous microphone loop in `companion.js`. That loop keeps the microphone open, keeps about 350 ms of pre-roll audio, and commits an utterance automatically after **700 ms of silence**.
+- The continuous loop caps one utterance at **25 seconds while listening** and **12 seconds while a task is busy**. Voice activity below 90 ms is ignored.
+- In continuous mode, the final transcript is sent to `/dictate` with cleanup headers off (`x-dictate-clean: off`) and passed to the agent or AI Writer. Dictate’s normal cleanup pipeline is used by the island and hands-free Dictate path instead.
+
+### Cleanup pipeline
+
+A finished dictation passes through cleanup before it lands in the app:
+
+1. The speech engine transcribes the audio. Selecting **Cleanup** off on the island sends `x-dictate-clean: off`, which forces the **Keep the words** strength for that request.
+2. The speech sidecar applies cleanup strength, vocabulary replacements and, when enabled, a model-backed smart rewrite.
+3. The Rust route applies saved phrases, tone, local deterministic cleanup and an optional cleanup hook.
+
+The deterministic cleanup rules on the **Cleanup → Rules** tab are:
+
+| Setting | Config field | Default | Effect |
+| --- | --- | --- | --- |
+| Remove filler words | `remove_fillers` | on | Drops built-in hesitations (`uh`, `uhm`, `umm`, `erm`, `hmm`; plus `um` and `er` when the base language is English) and your extra filler list. |
+| Fix punctuation & casing | `apply_corrections` | on | Fixes English stutters, lower-case “i” to “I”, repeated spaces, spaces before punctuation, sentence casing and final punctuation. |
+| Preserve code & technical terms | `preserve_technical` | off | Leaves shouting/casing alone so identifiers, commands and file names stay intact. |
+| Extra filler words | `fillers` | empty | Additional words or short phrases (up to 40 characters each) to drop. |
+
+Two more deterministic helpers always run with punctuation repair: spoken ordinals become numbered lists (`first, buy milk, second, eggs` becomes `1. Buy milk\n2. Eggs`; Portuguese `primeiro`/`segundo` also works), and French keeps its space before `?`.
+
+#### Tone rules
+
+The tone picker is on the Cleanup → Rules live preview and in the island options. It is stored as `style` and posted to `/style`.
+
+| Tone | Stored value | Text change |
+| --- | --- | --- |
+| As spoken | empty | No tone shaping. |
+| Formal | `formal` | Capitalizes sentence starts and adds a final full stop. |
+| Casual | `casual` | Lowercases the first character (except a starting “I”) and removes a final full stop. |
+| Excited | `excited` | Replaces a final full stop with an exclamation mark. |
+
+For a single dictation, the island also sends `x-dictate-style: formal|casual|excited`; this overrides the saved tone for that request. AI Writer also receives the saved tone as **Preferred tone for this app** in its prompt.
+
+#### Smart rewrite
+
+The **Cleanup → Smart rewrite** tab adds an optional model pass:
+
+- **Mode**: `off`, `auto`, `local` (**On this computer**) or `cloud` (`intelligence.mode`).
+- **Strength**: `original` (**Keep the words**), `light` (**Light touch**) or `intelligent` (**Rewrite fully**) (`intelligence.clean`).
+- **Model** enables or disables the model pass (`intelligence.cleanup_llm`). **Cloud** allows cloud providers (`intelligence.allow_cloud`).
+- Provider, model, base URL, local server URL, local model and prompt are stored in `intelligence.provider`, `intelligence.model`, `intelligence.base_url`, `intelligence.local_url`, `intelligence.local_model` and `intelligence.prompt`; the cleanup API key controls sit on the Cleanup page.
+- A model edit is checked before it is kept: it must stay within length limits, keep every number, add no new names and contain no commentary. If the check or request fails, Murmur keeps the deterministic text and records the fallback reason.
+
+A developer hook can also run on cleaned text. Set `DICTATE_CLEAN_HOOK` to a stdin/stdout command, or place an executable script at `<data folder>/hooks/transcription`. The hook has a 30-second timeout and falls back to the previous text if it fails or returns nothing.
+
+### Snippets (Saved phrases)
+
+Saved phrases replace a cue with full text after transcription, before tone and cleanup.
+
+- Open **Cleanup → Words → Saved phrases**, enter a cue such as `my address`, enter the text to type, then press **Add** and **Save phrases**.
+- The Cleanup page keeps up to 200 saved phrases. There, a cue is at most 60 characters and its text is 1–2000 characters. The `dictate snippet add` command accepts cues up to 120 characters and text up to 2000 characters.
+- Matching is case-insensitive and word-based. Cues are tried longest first, and punctuation at the edge of words is ignored. A dictation that is only the cue (“My address.”) becomes the full saved text.
+- Terminal equivalent:
+
+```powershell
+dictate snippet add "my address" "12 Example Street, Lisbon"
+dictate snippet list
+dictate snippet remove "my address"
+```
+
+Saved phrases are stored in `snippets` inside `config.json`. They do not expand `{{date}}`, `{{time}}` or `{{name}}` placeholders; those placeholders belong to Vocabulary short phrases below.
+
+### Vocabulary
+
+**Cleanup → Words → Vocabulary** stores names and terms the way you want them written. It has three groups:
+
+- **Terms**: for example, heard as `jason`, written as `JSON`.
+- **Abbreviations**: for example, heard as `a p i`, written as `API`.
+- **Short phrases**: for example, heard as `on my way`, written as `On my way, be there in five.`
+
+Vocabulary lives in `vocabulary.json` in the Murmur data folder. Replacements are case-insensitive whole-word matches and keep the casing style of the spoken text. Short phrases also expand placeholders: `{{date}}` (for example `20 December 2026`), `{{time}}` (24-hour time) and `{{name}}` (the `name` value in `config.json`). Vocabulary is applied by the cleanup engine after deterministic cleanup. AI Writer also receives up to 16 terms and 8 vocabulary or saved phrases as preferred spellings and phrases in its prompt.
+
+### Dictation undo and history
+
+- `dictate undo`, `Ctrl+Alt+Z`, the island **Undo** button, and `POST /undo` remove what the last dictation wrote. They do not undo files changed by Murmur; file undo is on the AI Writer page and is described in Mode 3.
+- Finished dictations are stored in the local history (`history_days` and `history_keep` control retention; `0` keeps all within the other limit). History is local to the Murmur data folder.
+
+## 3. Mode 2: AI Writer (Writing at the Cursor)
+
+### Requirements and start
+
+1. Open **AI Writer** and turn on **Turn AI Writer & Murmur on** (`writer`).
+2. Configure a provider under **Engine & connection** (see section 6) and pick or install a model. The status banner shows **AI Writer is ready** when the provider is usable.
+3. Turn on **Show me the draft before it lands** (`writer_review`) if you want to approve every text draft in the companion card before insertion.
+4. Keep **Let Murmur click and type in your apps** (`writer_actions`) off for pure writing; turn it on only when you also want desktop control and annotations.
+5. Press `Ctrl+Alt+M` in any app to start Murmur listening, then say your writing request and pause. You can also test requests on the AI Writer page under **Try it**, with **Insert at cursor** and **Copy**.
+
+The AI Writer context includes the active app name, selected text (up to 1800 characters), clipboard text (up to 800 characters when different from the selection), the last three dictations, preferred terms and phrases, the active window’s accessibility summary (when app actions are on), preferred tone, the request language, the usual writing language, and saved task memory when resuming a task.
+
+### How a text result lands
+
+- Only writing requests are inserted at the cursor. `writes_at_cursor` keeps questions, commands and screen-note requests out of automatic insertion.
+- If **Show me the draft before it lands** is on, or if the focused window changed while the model was writing, the draft stays in the companion card and asks **“Insert this draft at the cursor?”**. Press **Confirm** to insert it or **Decline** to keep it out of the app.
+- If the window is still focused and review is off, the result is delivered to the original field using the dictation delivery mode (`paste`, `type` or `clipboard`).
+- If the request needs clicks, typing into another app, files, notes on screen or commands, Murmur routes it to the Desktop Co-Pilot instead and does not insert it as plain text. For example, “Write on screen: buy milk” is a screen note, not cursor text.
+- The response follows the language of the request. A translation request uses the language named in the request; when no language is named, it falls back to the usual writing language (or English when no usual language is set).
+
+### Task modes in AI Writer
+
+Murmur recognises these task intents from cues in many languages: **Translate**, **Shorten**, **Summarize**, **Formal**, **Casual**, **Expand**, **Reply**, **Email**, **List**, **Fix**, **Continue**, **Ideas** and **Rewrite**. Requests without a cue are free-form and still follow the general instruction to do exactly what was asked.
+
+| Example request | Task | Result |
+| --- | --- | --- |
+| “Write a short poem about the sea.” | Free-form | A short poem, inserted at the cursor. |
+| “Reply to this email.” | Reply | A reply in the message’s language and register, using the selected or visible message. |
+| “Rewrite this in a formal tone.” | Formal | A formal rewrite that keeps every fact, name, number and the language. |
+| “Make it shorter.” | Shorten | A shorter version that keeps every fact, name, number and the language. |
+| “Translate this to English.” | Translate | Only the translation, in the language named in the request. |
+| “Translate this into French.” | Translate | Only the French translation. |
+| “Summarize this in three points.” | Summarize | A short summary in the language of the content, with no invented facts. |
+| “Draft a letter to the landlord.” | Email | An email or letter in the language of the request with greeting, short body and sign-off. |
+| “List the steps.” | List | A clear list with one item per line, keeping every fact, name and number. |
+| “Proofread this paragraph.” | Fix | Spelling, grammar and punctuation only; the person’s words, order and tone stay. |
+| “Continue the text.” | Continue | Continues from where the text stops, matching tone, language and subject without repeating. |
+| “Brainstorm names for a cafe.” | Ideas | Short, practical ideas in the language of the request. |
+
+## 4. Mode 3: Murmur Desktop Co-Pilot
+
+### Start and safety switches
+
+- Press `Ctrl+Alt+M` (or use **Open Murmur** on Home / **Show Dot** on the Murmur Co-Pilot page). The companion dot shows **Listening**, **Generating**, **Acting** and **Needs a look**.
+- Turn on **Let Murmur click and type in your apps** (`writer_actions`) to let Murmur read the accessibility tree, annotate controls, click, type, open apps and files, and run commands. Without it, acting tools (click, type, key, scroll, annotate, open/close windows, files and commands) fail with the screen-actions-off message. That message calls the switch “Let Murmur act in the app window”; the switch label on the AI Writer page is **Let Murmur click and type in your apps**.
+- Turn on **Remember notes** (`manage_memory`) to keep notes between requests.
+- Say **“stop listening”**, **“stop murmur”**, **“desliga o murmur”**, **“desliga murmur”** or **“desliga a escuta”** to close the companion session. You can also double-click the dot or press `Esc` twice to dismiss Murmur, the island and overlay. A single `Esc` closes the companion card when it is open.
+- A task finishes or stops and returns control instead of leaving the coordinator busy.
+
+Murmur calls one JSON tool per step (or a short array/batch). The tool result goes back to the model, the screen block is refreshed, and Murmur continues until it can answer in one short sentence. Limits per request are **16 steps**, **8 mutating actions** (click, type, key, click-at, drag, close window, write file, command) and **12 navigation actions** (scroll, open, focus window). A batch accepts at most **8** quick actions, and one model step can contain at most **4** calls.
+
+### Screen Annotations
+
+Annotations appear in a separate overlay window. It is click-through, never takes keyboard focus and never blocks your work.
+
+| Voice example | Tool | What it does |
+| --- | --- | --- |
+| “Circle the Save button.” | `annotate` with `name`/`id` and `shape: "circle"` | Locates the control in the front window and draws a circle around it. |
+| “Highlight the search box.” | `annotate` with `label` | Marks the named control or rectangle. The default shape is a box; `shape: "circle"` draws a circle. |
+| “Point to the Send button.” | `annotate` | Highlights the control with a short label. The prompt routes “circle”, “highlight” and “point to” to `annotate`. |
+| “Write on screen: the meeting starts at ten.” | `screen_note` | Shows a floating, click-through note with that title or lines. |
+| “Put a note on screen: buy milk.” | `screen_note` | Same note overlay. With `persist: true` it stays up to 30 minutes. |
+| “Show me a list of recent dictations.” | `screen_note` (after reading the list) | Shows the list as a click-through note. |
+| “Clear annotations.” / “Clear.” / “Hide.” | `clear_annotations` or voice reflex | Clears circles, highlights and notes. |
+
+Notes on annotation limits:
+
+- `annotate` takes a control `name` or `id` (for example `#1`), or a rectangle with `x`, `y`, `width` and `height`. Width and height must be 1–10,000 pixels. Labels are shortened to six words and 48 characters.
+- `screen_note` needs a `title` or at least one line. The title is up to 80 characters; it accepts up to 12 lines of 220 characters each. Without `persist`, a note fades after `annotation_seconds` (default 8 seconds, selectable as 4, 8, 15 or 30 on the AI Writer page and clamped to 2–60 seconds). With `persist: true`, the default is 900 seconds and the maximum is 1800 seconds.
+- Opening an app, switching windows or scrolling clears annotations automatically, as do the clear commands and `clear_annotations`.
+- `annotate` requires the app actions switch and a front window with readable controls. `screen_note` does not require the app actions switch.
+
+### Desktop & Browser Control
+
+Browser content uses the same Windows accessibility tree as desktop apps. Murmur does not install a browser extension or inject page scripts. It reads controls, windows and web content through UI Automation, clicks them, types into focused fields and reads pages with vision or OCR when needed.
+
+| Tool | Arguments | Behavior and limits | Voice example |
+| --- | --- | --- | --- |
+| `open` | `app`, `url`, `folder` or `query` | Opens an app, web address or folder, or searches the web through a browser. If the target was not clearly named in the request, Murmur asks for confirmation first. | “Open Notepad.” / “Open the Downloads folder.” / “Open https://example.com.” |
+| `focus_window` | `name` | Switches to a matching open window and reads its controls. | “Switch to Excel.” |
+| `close_window` | `name` (optional) | Closes the named window, or the front window when no name is given. It asks for confirmation unless your request names the window to close. | “Close Notepad.” |
+| `list_windows` | none | Lists open windows (up to 12 shown). | “List the open windows.” |
+| `read_screen` | none | Reads the accessibility tree of the front window: title, focused control, text, scroll position and numbered controls like `#1 btn "Save"` or `#2 inp "Subject" val="Hi"`. | “Read this window.” |
+| `click_control` | `name` or `id` | Presses a button, link, tab or menu item by name or `#number`. Destructive names (Send, Submit, Delete, Pay, Buy, Close, Confirm, etc.) ask for confirmation first. | “Click Save.” / “Click Delete.” (asks first) |
+| `type_text` | `text` | Types up to 20 lines and 4,000 characters into the focused editable field. It refuses password fields and non-text focus. | “Type the meeting notes.” |
+| `press_key` | `keys` | Presses Tab, Shift+Tab, arrow keys, Page Up, Page Down, Home, End or Backspace. It never presses Enter, Delete or keyboard shortcuts. Use voice reflexes for Enter, Delete, Escape and page keys when a task is active. | “Press Tab.” |
+| `click_at` | `x`, `y`, `button` (`left`/`right`), `count` (`1`/`2`) | Clicks a screen pixel point. It asks for confirmation unless the request explicitly asks to click there. | “Double-click at 500, 320.” |
+| `drag` | `x1`, `y1`, `x2`, `y2` | Drags between two screen points. It asks for confirmation unless the request explicitly asks for a drag. | “Drag from 200, 300 to 600, 300.” |
+| `scroll` | `direction` (`up`/`down`/`left`/`right`), `amount` 1–10 (default 3) | Scrolls the front window; amounts of 5 or more scroll one large page. | “Scroll down the page to the pricing section.” |
+| `batch` | `actions` array | Runs up to 8 quick actions in order: `click_control`, `type_text`, `press_key`, `click_at`, `drag`, `scroll`, `wait`, `focus_window`. It stops on a stop signal, an action failure, or an unexpected foreground window change. Nested batches are rejected. | “In the form, click Name, type Ana, click Email, type ana@example.com, and click Save.” |
+| `wait` | `seconds` 0.5–5 | Waits briefly, waking every 50 ms to check for a stop. | “Wait a moment.” |
+| `plan` | `steps` | Stores a short plan of up to 8 steps in task memory. | “Plan the steps first.” |
+
+#### Screen inspection: `inspect_screen` and OCR
+
+Use `inspect_screen(question)` when the accessibility tree is not enough: images, icons, charts, dialogs rendered on screen, or “where is…” questions.
+
+- If the active provider supports vision, Murmur sends a screenshot with the question. The vision prompt asks for the target description and its centre in screen `(x, y)` pixels, in the language of the question.
+- If the model is text-only (or `writer_vision` is `off`), Murmur uses Windows OCR and returns lines like `#ocr1 "Play" @(420, 680) rect x,y,w,h`, followed by an instruction to use `click_at(x,y)` or `annotate` with the rectangle. OCR reads text only; it cannot see pictures or colours.
+- If a vision request fails, Murmur falls back to OCR and prefixes the answer with the vision error.
+- Example: “Where is the Save button?” returns the control location or OCR coordinates; “What does this dialog say?” returns the visible text. Answers appear in the companion card and are not typed at the cursor.
+
+#### Files with undo
+
+All file tools work on the local computer and are available when app actions are on.
+
+| Tool | Behavior | Voice example |
+| --- | --- | --- |
+| `list_folder` | Lists a folder, up to 40 entries. Omit `path` for the home folder. Home aliases such as `desktop`, `documents`, `downloads`, `pictures`, `music` and `videos` resolve to the user’s folders. | “List the files in Downloads.” |
+| `search_files` | Searches file names and text. It skips noise folders, looks up to 6 folders deep and stops after 15 matches or about 1.5 seconds. Query text is limited to 100 characters. | “Find files with budget in Documents.” |
+| `read_file` | Reads a text file, up to 64 KiB from disk, and returns up to 1,200 characters to the model. | “Read notes.txt from Documents.” |
+| `write_file` | Writes or appends text, up to 50,000 characters. If you did not name the file or its path in the request, Murmur asks for confirmation first. | “Write these notes to meeting-notes.txt in Documents.” |
+
+File writes are backed up so they can be undone:
+
+- Before overwriting or appending to an existing file of up to 20 MiB, Murmur copies the old file to its backup folder. New files are tracked too.
+- The last **10** file changes are kept in `file_undo.json`.
+- To undo, open **AI Writer → Computer activity** and press **Undo last file change** (or call `POST /activity/undo`). This restores an overwritten or appended file, or removes a file that was newly created. If the old file was larger than 20 MiB, no backup was kept and the undo is refused with an explanation.
+- File undo is separate from `dictate undo` / `Ctrl+Alt+Z`, which only undoes the last dictation insertion.
+
+#### PowerShell: `run_command`
+
+`run_command(command, timeout?)` runs one Windows PowerShell command.
+
+- It runs `powershell.exe -NoProfile -NonInteractive -Command` from your home folder with UTF-8 output, then returns `Exit code N.` plus stdout/stderr, clipped to 1,400 characters.
+- The command must be one line and at most 1,000 characters. The timeout defaults to 15 seconds and is clamped to 1–20 seconds. When time runs out or you stop the task, Murmur kills the process tree.
+- Murmur asks for confirmation unless the command was explicitly named in your request. Destructive commands always wait for confirmation, even if named: for example `Remove-Item`, `rm`, `del`, `Set-Content`, `Out-File`, `Add-Content`, `taskkill`, `Stop-Process`, `shutdown`, `reg`, `sc`, `schtasks`, `netsh`, `Invoke-Expression`/`iex`, nested shells and any command containing `>` redirection. The full list is in `crates/dictate-cli/src/pc.rs`.
+- Example: “Run Get-Date in PowerShell.” names the command, so it can run directly. A request such as “Run a PowerShell command that lists the files here.” does not name the command; Murmur pauses the task and asks you to confirm or decline before running `Get-ChildItem`.
+
+#### Web research: `web_search` and `read_url`
+
+- `web_search(query, limit?)` searches DuckDuckGo’s HTML/Lite endpoints. `limit` defaults to 5 and is clamped to 1–8 results. Each result includes title, URL and snippet.
+- `read_url(url, query?)` fetches a public web page (body limit 2 MiB) and extracts clean text, up to 8,000 characters. When `query` is given, the result includes a focused excerpt around the query.
+- The prompt tells the model to search first, read the useful pages, and cite links in the answer; it opens a browser only when asked. These tools make network requests only when the model calls them for your request.
+- Example: “Search the web for the latest Node.js LTS release and give me the link.” Follow with “Read the second result.” if needed.
+
+#### Notes, clipboard, history and reminders
+
+| Tool | Limits | Example |
+| --- | --- | --- |
+| `save_note` | Text up to 4,000 characters; stored locally. | “Save a note: call the supplier tomorrow.” |
+| `copy` | Text up to 20,000 characters; kept on the clipboard. | “Copy this paragraph.” |
+| `search_dictations` | Query clipped to 200 characters; returns matching history entries. | “Find my dictation about the budget.” |
+| `recent_dictations` | `limit` 1–10, default 5. | “Show my last three dictations.” |
+| `remind` | `seconds` or `minutes` plus `text`; delay from 5 seconds to 24 hours, text up to 200 characters, up to 50 pending reminders. | “Remind me in 20 minutes to call Ana.” |
+
+Reminders are listed on the AI Writer page and can be cancelled there. Notes and history are local; `manage_memory` controls keeping notes between requests.
+
+### Instant Interruption and Resume with New Rules
+
+Murmur watches your input and the task while it works. You can take control at any moment, by mouse, keyboard or voice.
+
+#### Touching the mouse or keyboard
+
+- Low-level Windows hooks in `input_watch.rs` ignore input that Murmur injects itself, so Murmur does not pause because of its own clicks or typing. Tiny mouse jitter (under 6 pixels), a single wheel notch and input inside Murmur’s own windows are ignored. There is a 90 ms grace period after injected input.
+- While Murmur is **Acting**, a human click outside Murmur’s windows, a key press, a right/middle click or a significant scroll (two wheel notches) pauses the task through `/agent/pause`. A click on a highlighted annotation also records “Person clicked the highlighted target” in task memory.
+- The coordinator also runs a watcher every 450 ms. It checks whether the target window is still open, the foreground window, and the last user input tick. A change cuts the current turn. Mouse movement changes that input tick, so moving the mouse can cut a generating turn even without a click. After an action, the watcher holds still and then suppresses its own screen changes for 30 seconds so Murmur’s own actions do not look like user input.
+- When a turn is cut, the coordinator waits up to **700 ms** for a voice reflex or new rule to arrive, then pauses the task and saves a checkpoint. If the window changed, the checkpoint says **“The window changed. Check it before continuing.”** Otherwise the task is paused with its current state.
+- On pause, the companion dot shows **Needs a look** and says **“Paused. Say continue or give a new rule.”** Press **Continue** or say **“Continue”** / **“Resume”** to pick the task back up.
+
+#### Speaking during a task
+
+While a task is running or paused, the companion keeps listening with voice activity detection and sends recognized speech to `/reflex`:
+
+1. First it tries `commit: false`, which only returns an instant reflex (`pause`, `stop`, `resume`, `clear_annotations`, a key or `none`).
+2. If the phrase is not a reflex, it must last at least 450 ms and contain at least two words (or start with `rule`, `regra` or `lembra`). Murmur then commits it with `commit: true`.
+3. With an active task, a non-reflex phrase becomes a **session rule**. The coordinator adds the rule, saves a checkpoint **“Paused for a new rule.”**, pauses the running task and resumes it. The old task goal, steps, rules, checkpoint, done steps and action log stay in task memory.
+4. The next turn uses `collect_resume`: it finds the current foreground window and app, reloads the task memory, and refreshes the screen context while keeping the session rules.
+
+Examples:
+
+- While Murmur is working, say **“Wait”** or **“Pause”**. The task pauses; say **“Continue”** or **“Resume”** to continue.
+- Say **“Use gray instead of blue.”** during the task. It is not a reflex, so it is saved as a rule; the task resumes with that rule in memory.
+- Say **“Stop using blue, use gray instead and continue.”** This is a compound sentence, not a reflex. It becomes a rule and the task resumes automatically.
+- Say **“Stop”** or **“Halt”** to stop the task. The task status becomes stopped, which clears the busy coordinator; the next request starts fresh.
+- Press **Confirm** or **Decline** on the companion card when a destructive action, file write, command or unnamed window close asks for approval. Confirm runs the pending action and completes the task; Decline records the refusal and stops the task. A task waiting for confirmation is paused with the checkpoint **“Waiting for confirmation.”**
+
+When you start a new request while a task is paused, the coordinator also recognizes resume phrases: `continue`, `continua`, `continuar`, `continues`, `resume`, `resumes`, `go on`, `keep going`, `carry on`, `segue`, `prossiga`, `pode continuar`, `finish`, `termina` and `acaba`. If the request contains both a rule and a resume phrase, `rule_from_request` removes continuation tails (such as “and continue”, “and resume”, “e continua”, “segue”) and leading fillers (`ok`, `okay`, `please`, `por favor`, `agora`) before saving the rule.
+
+## 5. Instant Voice Reflexes (< 150 ms)
+
+Reflexes are local string checks. They do not call a model, which keeps the local path fast. The API measures the `/reflex` latency and reports the last 500 samples at `GET /reflex/stats` as `samples`, `p50_ms`, `p95_ms` and `last_ms`; use that endpoint to confirm the under-150 ms target on your computer.
+
+### Complete reflex table
+
+| Reflex action | English commands | Portuguese commands |
+| --- | --- | --- |
+| Pause | `pause`, `wait` | `para`, `pausa` |
+| Stop | `stop`, `halt` | — (Portuguese `para` maps to Pause) |
+| Resume | `continue`, `resume`, `go on`, `keep going` | `continua`, `segue` |
+| Clear annotations and overlay | `clear`, `clear screen`, `clear the screen`, `clear annotations`, `clear overlay`, `hide`, `hide annotations` | `limpa`, `apaga anotações` |
+| Key: Left | `left` | `esquerda` |
+| Key: Right | `right` | `direita` |
+| Key: Up | `up` | `cima`, `sobe` |
+| Key: Down | `down` | `baixo`, `desce` |
+| Key: Page Up | `scroll up`, `page up` | — |
+| Key: Page Down | `scroll down`, `page down` | — |
+| Key: Backspace | `backspace` | `apaga` |
+| Key: Delete | `delete` | — |
+| Key: Enter | `enter` | `enter` |
+| Key: Escape | `escape`, `esc` | `esc` |
+
+### How the router separates reflexes from compound phrases
+
+`reflex::normalise` prepares the text before `classify` compares it with the table:
+
+1. Trim surrounding whitespace and punctuation (`. , ! ? ; : - — –`).
+2. Lowercase all characters.
+3. Fold accents to plain letters (`á à â ã ä` → `a`, `é è ê ë` → `e`, `í ì î ï` → `i`, `ó ò ô õ ö` → `o`, `ú ù û ü` → `u`, `ç` → `c`, `ñ` → `n`).
+4. Collapse whitespace to single spaces.
+
+`classify` then requires an **exact full-string match**. It never searches for a command inside a longer sentence. Anything extra produces `None`:
+
+- “stop using blue, use gray instead and continue” → not a reflex.
+- “clear the notes and write a summary” → not a reflex.
+- “keep going and open the file” → not a reflex.
+- “scroll down and read the next item” → not a reflex.
+- “clear the background and use grey” → not a reflex.
+- “apaga tudo” → not a reflex.
+
+What happens to `None` depends on where the phrase arrived:
+
+- **While a companion task is running or paused**: the companion only commits phrases that meet the voice-duration and word rules. A committed non-reflex phrase goes to `/reflex` with `commit: true`, becomes a session rule, and resumes the task (see Mode 3). With `commit: false`, `/reflex` returns `{"ok":true,"action":"none"}` for non-reflex text.
+- **While the companion is idle**: speech goes to `/write` as an AI Writer request, not to the reflex router.
+- **When a reflex matches**:
+  - `pause` (and Portuguese `para`/`pausa`) pauses the active task and keeps its memory. Without an active task, `/agent/pause` is harmless.
+  - `stop`/`halt` stops the task and hides the pointer.
+  - `clear` / `hide` clears the overlay through `clear_annotations`.
+  - `resume` resumes a paused active task. If there is no paused active task, `/reflex` returns `409 Conflict` with `{"ok":false,"error":"there is no paused task to resume"}`.
+  - Key reflexes need a front window or the captured target window; otherwise they return `409 Conflict` with “There is no window in front to send the key to.” Enter uses the Enter key path; Delete, Page Up and Page Down send their Windows virtual keys (`0x2E`, `0x21`, `0x22`).
+- A non-reflex `/reflex` call with `commit: true` returns `409 Conflict` when there is no active task: “there is no task yet” when no task exists, or “there is no active task for that rule” after a finished or stopped task. An empty text returns `400 Bad Request`; missing or wrong API token returns `401 Unauthorized`.
+
+## 6. BYOM Setup Guide (Bring Your Own Model)
+
+Bring your own model (BYOM) means every AI Writer and Murmur request uses the same provider contract, `AgentProvider`, whether the model is a local GGUF served by `llama-server`, a local OpenAI-compatible server, a cloud API or an external CLI agent.
+
+### Where to configure it
+
+Use **AI Writer → Engine & connection → Provider** in the app:
+
+1. Pick a **Provider**.
+2. Fill the fields that the provider needs: **Server address**, **Model**, **API key**, **CLI command**, **Context window** and **Vision**.
+3. Press **Save engine**, then **Start AI Writer** / **Check again**.
+
+The equivalent fields in `%APPDATA%\murmur\config.json` (or the file named by `DICTATE_CONFIG`) are:
+
+| Field | Meaning |
+| --- | --- |
+| `writer` | Turns AI Writer and Murmur on. |
+| `writer_actions` | Allows clicking, typing, screen reading, annotations, files and commands. |
+| `writer_review` | Shows text drafts in the companion card and waits for **Confirm** before inserting. |
+| `writer_provider` | Provider name. Empty means `local`. |
+| `writer_base_url` | Optional server address; empty uses the provider default. Must start with `https://`, or `http://` only for a server on this computer (loopback). |
+| `writer_model` | Model name for API, server and custom providers. |
+| `writer_api_key` | API key typed in the app; kept per provider in Windows Credential Manager and removed from `config.json` when stored. |
+| `writer_command` | CLI command for `cli` (for example `claude` or a full quoted path). |
+| `writer_vision` | `auto`, `on` or `off`. Auto guesses support from the provider and model; On sends screenshots; Off uses Windows OCR. |
+| `writer_context_window` | `0` picks 4096 tokens for local models or 8192 for external providers. A value from 4096 to 1,000,000 overrides it. |
+
+Each provider name in `PROVIDERS` is valid: `local`, `openai`, `openrouter`, `groq`, `together`, `deepseek`, `mistral`, `xai`, `moonshot`, `cerebras`, `fireworks`, `anthropic`, `gemini`, `ollama`, `lmstudio`, `localai`, `custom` and `cli`.
+
+API keys entered in the app are stored per provider in Windows Credential Manager. The config file keeps the key field empty. Prefer the AI Writer page for keys; if you edit `config.json`, close Murmur first and do not share the file or paste real keys into issues or commits.
+
+### Local models
+
+#### Built-in `llama-server` with GGUF models
+
+The `local` provider uses the app-managed `llama-server` runtime on `127.0.0.1:8177` and a catalogue of 12 GGUF models:
+
+- Qwen3 4B (the default `writer` model), Qwen3 0.6B, Qwen3 1.7B, Qwen3 8B
+- Gemma 3 1B, Gemma 3 4B, Gemma 4 E4B
+- Llama 3.2 1B, Llama 3.2 3B, Llama 3.1 8B
+- Mistral 7B Instruct, Phi-4 mini
+
+Setup on the AI Writer page:
+
+1. Set **Provider** to **Local llama-server** (`local`).
+2. In the **Model** list, press **Install** for a model. Murmur downloads the pinned GGUF and the pinned `llama-server` runtime, verifies SHA-256 checksums and starts the server on loopback.
+3. Press **Start AI Writer** (or **Check again**). The server is started with `-m <model> -c <context> -ngl <layers> --host 127.0.0.1 --port 8177`; `auto` GPU layers is the default. `DICTATE_WRITER_GPU` can set `auto`, `0` for CPU or a layer count. `writer_device` selects a named graphics card from the app.
+4. An idle local server unloads after 600 seconds. Vision models also use their projector (`--mmproj`) when `writer_vision` is `auto` or `on`.
+
+Minimal config for the built-in local provider (install the models in the app; config alone does not download them):
+
+```json
+{
+  "writer": true,
+  "writer_provider": "local",
+  "writer_actions": true,
+  "writer_review": false,
+  "writer_context_window": 0,
+  "writer_vision": "auto"
+}
+```
+
+#### Your own GGUF with `llama-server`
+
+The built-in `local` provider only runs the app-owned catalogue. To use your own GGUF file, start `llama-server` yourself and connect Murmur as to an OpenAI-compatible server:
+
+```powershell
+llama-server -m C:\models\my-model.gguf --host 127.0.0.1 --port 8080 -c 8192
+```
+
+1. Confirm the server answers, for example at `http://127.0.0.1:8080/v1/models`.
+2. In **AI Writer → Engine & connection**, pick **OpenAI-compatible** (`custom`).
+3. Set **Server address** to `http://127.0.0.1:8080/v1` and **Model** to the model name shown by the server (or the alias you started it with). **Server address** is required for `custom`. Leave **API key** empty for a loopback server.
+4. Press **Save engine**.
+
+Minimal config:
+
+```json
+{
+  "writer": true,
+  "writer_provider": "custom",
+  "writer_base_url": "http://127.0.0.1:8080/v1",
+  "writer_model": "my-model"
+}
+```
+
+Keep `llama-server` on loopback (`127.0.0.1` or `localhost`) so requests never leave this computer.
+
+#### Ollama
+
+```powershell
+ollama serve
+ollama pull qwen2.5:7b
+```
+
+1. On **AI Writer → Engine & connection**, press **Search again** under **AI on this computer**. Murmur probes Ollama at `http://127.0.0.1:11434`.
+2. Press **Use qwen2.5:7b** (or your pulled model) in the discovered list. Murmur saves `writer: true`, `writer_provider: "ollama"` and the model name.
+3. Or select **Provider → Ollama**, enter **Model** `qwen2.5:7b`, leave **Server address** blank to use the default `http://127.0.0.1:11434/v1`, leave **API key** blank, and press **Save engine**.
+
+Minimal config:
+
+```json
+{
+  "writer": true,
+  "writer_provider": "ollama",
+  "writer_base_url": "",
+  "writer_model": "qwen2.5:7b",
+  "writer_context_window": 0
+}
+```
+
+#### LM Studio
+
+1. Start the LM Studio local server (default port 1234) and load a model.
+2. On **AI Writer → Engine & connection**, press **Search again**. Murmur probes `http://127.0.0.1:1234`.
+3. Press **Use <model>** in the discovered LM Studio list, or select **Provider → LM Studio**, enter the exact model name that LM Studio shows, leave **Server address** blank for `http://127.0.0.1:1234/v1`, leave **API key** blank and press **Save engine**.
+
+Minimal config:
+
+```json
+{
+  "writer": true,
+  "writer_provider": "lmstudio",
+  "writer_base_url": "",
+  "writer_model": "your-loaded-model",
+  "writer_context_window": 0
+}
+```
+
+LocalAI is also built in as provider `localai` with default `http://127.0.0.1:8080/v1`. Any other OpenAI-compatible server can use provider `custom` with its server address.
+
+### Cloud APIs
+
+Cloud providers are opt-in: a request goes to a cloud provider only when you configure that provider and use it. The context described in Mode 2 (selection, clipboard, window summary and task context as applicable) is sent to the provider you chose.
+
+| Provider (UI label) | Config `writer_provider` | Default server address | Example models from the built-in list |
+| --- | --- | --- | --- |
+| OpenAI | `openai` | `https://api.openai.com/v1` | `gpt-4o-mini`, `gpt-4o`, `gpt-4.1-mini`, `o4-mini` |
+| Anthropic | `anthropic` | `https://api.anthropic.com` | `claude-sonnet-4-5`, `claude-haiku-4-5`, `claude-opus-4-1` |
+| Google Gemini | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-2.5-flash-lite` |
+| OpenRouter | `openrouter` | `https://openrouter.ai/api/v1` | `openai/gpt-4o-mini`, `anthropic/claude-sonnet-4`, `google/gemini-2.5-flash`, `meta-llama/llama-3.3-70b-instruct` |
+
+Setup for each cloud provider:
+
+1. In **AI Writer → Engine & connection**, choose the **Provider**.
+2. Leave **Server address** blank to use the default shown above. (For Anthropic the driver calls `/v1/messages`; Gemini uses `/v1beta/models/<model>:streamGenerateContent` or `:generateContent`; OpenRouter uses the OpenAI-compatible chat endpoint.)
+3. Enter a **Model** name that your account can use.
+4. Paste the **API key** into the **API key** field and press **Save engine**. The key is stored in Windows Credential Manager for the selected provider.
+5. Press **Start AI Writer** / **Check again**. The status banner shows **Connected** when ready.
+
+Example config for OpenAI (add the key in the app, never in this file):
+
+```json
+{
+  "writer": true,
+  "writer_provider": "openai",
+  "writer_model": "gpt-4o-mini",
+  "writer_base_url": "",
+  "writer_context_window": 0,
+  "writer_vision": "auto"
+}
+```
+
+The same pattern works for Anthropic (`"writer_provider": "anthropic"`, `"writer_base_url": ""`), Gemini (`"writer_provider": "gemini"`) and OpenRouter (`"writer_provider": "openrouter"`, for example `"writer_model": "openai/gpt-4o-mini"`).
+
+Vision support with cloud APIs is guessed from the model name when `writer_vision` is `auto` (for example names containing `gpt-4o`, `gpt-4.1`, `claude-sonnet`, `claude-opus`, `gemini`, `llava`, `pixtral` or `vision`). Use `on` or `off` to override. The built-in provider list also includes Groq, Together AI, DeepSeek, Mistral, xAI Grok, Moonshot Kimi, Cerebras and Fireworks AI; choose them in the same Provider menu and enter their API key in the same way.
+
+### CLI agents
+
+Murmur can hand the request to a CLI tool installed on this computer instead of calling an HTTP API. The five detected tools are `claude`, `codex`, `opencode`, `kilocode` and `gemini`.
+
+| Tool | `writer_command` | Arguments used when the command has no arguments | Notes |
+| --- | --- | --- | --- |
+| Claude | `claude` | `-p --output-format text` | Read from stdin and stdout. |
+| Codex | `codex` | `exec --skip-git-repo-check -` | Read from stdin and stdout. |
+| opencode | `opencode` | `run` | Read from stdin and stdout. |
+| kilocode | `kilocode` | `run` | Read from stdin and stdout. |
+| Gemini | `gemini` | none | Read from stdin and stdout. |
+
+Setup:
+
+1. Install and sign in to the CLI tool using its own instructions, and make sure its command is on `PATH`.
+2. On **AI Writer → Engine & connection**, press **Search again** under **AI on this computer**. Installed tools appear as **Use claude**, **Use codex**, **Use opencode**, **Use kilocode** and **Use gemini**.
+3. Press one to save `writer: true`, `writer_provider: "cli"` and `writer_command: "<tool>"`.
+4. Or choose **Provider → CLI agent**, enter the **CLI command** (for example `claude`, or a full quoted path if it is not on `PATH`), and press **Save engine**.
+
+Minimal config:
+
+```json
+{
+  "writer": true,
+  "writer_provider": "cli",
+  "writer_command": "claude"
+}
+```
+
+How Murmur invokes the tool:
+
+- The command is parsed with quotes supported (for example `"C:\Tools\my cli.exe" --flag`); an open quote is an error. A command can be up to 400 characters. If the program is not found, the error says it was not found on this computer and suggests installing it or typing its full path in the CLI command.
+- For the five known tools, Murmur sends a transcript on stdin: the system prompt, the conversation so far, and “Reply with the assistant message only.” If you give your own arguments after the known program name, those arguments are used instead of the preset arguments.
+- For a custom command that is not one of the five known tools, stdin receives a JSON envelope with `system`, `messages`, `tool_protocol` and, for vision requests, `image_path`. stdout may be plain text or a JSON object with a `text` field.
+- stdout is limited to 4 MiB. A non-zero exit is reported as an error with the tail of stderr as the detail. The process is stopped if the task is cancelled.
+- `writer_vision: "auto"` treats the five known CLI tools as vision-capable. For a screenshot question, Murmur saves a temporary JPEG, adds its path to the prompt and asks the CLI to open it, then removes the temporary file.
+- CLI tools run with your Windows account permissions and may have their own tool, network and file permissions. Review each tool’s settings before using it on sensitive data.
+
+### Config file location and portable mode
+
+- Normal data folder: `%APPDATA%\murmur`, with settings in `config.json`, dictation history (`history.jsonl`), notes (`notes.json`), task memory (`task.json`), `vocabulary.json`, reminders (`reminders.json`), computer activity (`activity.json`), file undo (`file_undo.json`) and downloaded models.
+- `DICTATE_CONFIG` overrides the config file path. `DICTATE_DATA_DIR` overrides the data folder.
+- If a file named `dictate.portable` sits next to the executable, Murmur stores data in a `dictate-data` folder beside the executable instead.
+- Writer API keys typed in the app are stored per provider in Windows Credential Manager under names like `murmur.writer_api_key.<provider>` (the Hugging Face token uses `murmur.hf_token`). When the credential store accepts them, Murmur blanks them before writing `config.json`; if the credential store fails, the key stays in the config file. A key is sent only to the provider you chose.
+- Cleanup’s **Smart rewrite** on the Cleanup page has its own provider, model, endpoint and key controls; they are separate from the AI Writer/Murmur `writer_*` settings above.

@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "island-drag",
+  "description": "The dictation island and the annotation overlay can be moved, shown and hidden from the pages the engine serves on loopback.",
+  "windows": ["island", "overlay"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*", "http://localhost:*"]
+  },
+  "permissions": [
+    "core:default",
+    "core:window:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-hide",
+    "core:window:allow-set-size",
+    "core:window:allow-set-position",
+    "allow-open-settings",
+    "allow-overlay-show",
+    "allow-overlay-clear",
+    "allow-overlay-ready",
+    "allow-island-focus",
+    "allow-hide-island",
+    "allow-play-tone",
+    "allow-surface-hit"
+  ]
+}

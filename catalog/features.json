@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "features": [
+    {
+      "name": "Dictation",
+      "proof": "crates/dictate-cli/src/serve/routes/dictate.rs"
+    },
+    {
+      "name": "Post-processing",
+      "proof": "crates/dictate-cli/src/cleanup/rewrite.rs"
+    },
+    {
+      "name": "AI writer",
+      "proof": "crates/dictate-cli/src/writer/context.rs"
+    },
+    {
+      "name": "History",
+      "proof": "crates/dictate-cli/src/serve/routes/history.rs"
+    },
+    {
+      "name": "Vocabulary",
+      "proof": "crates/dictate-cli/src/serve/routes/vocabulary.rs"
+    },
+    {
+      "name": "Models",
+      "proof": "crates/dictate-cli/src/serve/routes/models.rs"
+    },
+    {
+      "name": "Settings",
+      "proof": "crates/dictate-cli/src/serve/routes/settings.rs"
+    }
+  ]
+}

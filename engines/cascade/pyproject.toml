@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dictate-cascade"
+version = "0.1.0"
+description = "Local speech recognition engine for Dictate"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "faster-whisper==1.2.1",
+    "sherpa-onnx==2.0.1",
+    "numpy==2.5.4",
+    "truststore==0.10.5",
+    "psutil==7.2.2",
+]
+
+[tool.setuptools]
+packages = ["dictate_cascade"]

@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "companion-window",
+  "description": "The floating companion can open the hub and start dictation from the page the engine serves on loopback.",
+  "windows": ["companion"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*", "http://localhost:*"]
+  },
+  "permissions": [
+    "core:default",
+    "core:window:default",
+    "allow-open-settings",
+    "allow-show-island",
+    "allow-hide-companion",
+    "allow-companion-size",
+    "allow-overlay-show",
+    "allow-overlay-clear",
+    "allow-surface-hit"
+  ]
+}

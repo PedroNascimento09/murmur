@@ -1,0 +1,92 @@
+{
+  "manifest_version": 1,
+  "id": "sherpa-stream-zh",
+  "name": "Streaming zipformer Chinese (int8)",
+  "version": "2023-02-23",
+  "task": "asr",
+  "state": "external",
+  "evidence": "documented",
+  "origin": "k2-fsa/sherpa-onnx",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23",
+  "checksum": "sha256:1c556ea57cec304e55ec4b72e52c1cc098bb01476ed7d90f3de939fe126487b1",
+  "files": [
+    {
+      "name": "stream/zh/encoder.int8.onnx",
+      "sha256": "1c556ea57cec304e55ec4b72e52c1cc098bb01476ed7d90f3de939fe126487b1",
+      "bytes": 21621684
+    },
+    {
+      "name": "stream/zh/decoder.int8.onnx",
+      "sha256": "22f123bb8cba9b38974b3df18a3f45e7081f4985ebb2e075d9f21f618c468bbf",
+      "bytes": 1888682
+    },
+    {
+      "name": "stream/zh/joiner.int8.onnx",
+      "sha256": "a7cf9d82757bdcf786059454495a9ca95e4bd7347f72473fc08d794475c36169",
+      "bytes": 1795562
+    },
+    {
+      "name": "stream/zh/tokens.txt",
+      "sha256": "8b294db9045d6e5f94647f4c1eec1af4da143a75053c399611444b378ff966ac",
+      "bytes": 48697
+    }
+  ],
+  "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_verified": true,
+    "attribution": "Streaming Chinese zipformer, Apache-2.0, exported by k2-fsa/sherpa-onnx",
+    "data": null
+  },
+  "languages": {
+    "declared": [
+      "zh"
+    ],
+    "validated": []
+  },
+  "runtime": {
+    "engine": "sherpa-onnx",
+    "min_version": "1.10.30",
+    "formats": [
+      "onnx-int8"
+    ]
+  },
+  "platforms": {
+    "os": [
+      "windows",
+      "macos",
+      "linux"
+    ],
+    "arch": [
+      "x86_64",
+      "arm64"
+    ],
+    "backends": [
+      "cpu"
+    ]
+  },
+  "resources": {
+    "ram_gb": 0.5,
+    "disk_gb": 0.03,
+    "vram_gb": 0,
+    "quantization": "int8"
+  },
+  "api": {
+    "min_schema": 1,
+    "max_schema": 1
+  },
+  "capabilities": {
+    "streaming": true,
+    "timestamps": true,
+    "language_detection": false,
+    "cloning": false,
+    "watermark": false,
+    "provenance_metadata": false
+  },
+  "limits": [
+    "Chinese only",
+    "quality not measured by this project"
+  ],
+  "benchmarks": {},
+  "maintenance": "active"
+}

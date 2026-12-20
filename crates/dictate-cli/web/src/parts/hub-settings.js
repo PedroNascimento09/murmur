@@ -1,0 +1,243 @@
+  async function bootSettings() {
+    var page = document.getElementById("page");
+    var results = await Promise.allSettled([
+      hubLoadSettings(true),
+      api("/api/diagnostics")
+    ]);
+    if (!hub.settings) throw results[0].reason;
+    hub.diagnostics = results[1].status === "fulfilled" ? results[1].value : null;
+    paintSettings(page);
+  }
+
+  function selectField(label, key, options, current) {
+    return (
+      '<label class="field"><span>' + esc(label) + '</span><select class="input select" data-setting-select="' + esc(key) + '">' +
+      options.map(function (pair) { return '<option value="' + esc(pair[0]) + '"' + (pair[0] === current ? " selected" : "") + ">" + esc(pair[1]) + "</option>"; }).join("") +
+      "</select></label>"
+    );
+  }
+
+  function numberField(label, key, value) {
+    return '<label class="field"><span>' + esc(label) + '</span><input class="input" type="number" data-setting-number="' + esc(key) + '" value="' + esc(value == null ? "" : value) + '" /></label>';
+  }
+
+  function aboutRow(label, value) {
+    return "<div><dt>" + esc(label) + "</dt><dd>" + esc(value || "—") + "</dd></div>";
+  }
+
+  function micRow(settings) {
+    return (
+      '<div class="row"><div class="row-text"><strong>Microphone</strong><span>Used for the next dictation. Device names appear after Murmur has microphone permission.</span></div>' +
+      '<select class="input select" id="settings-mic" aria-label="Microphone"><option value="">System default</option>' +
+      (settings.microphone ? '<option value="' + esc(settings.microphone) + '" selected>' + esc(settings.microphone) + "</option>" : "") + "</select></div>"
+    );
+  }
+
+  async function fillMicOptions(page) {
+    var select = page.querySelector("#settings-mic");
+    if (!select || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+    try {
+      var devices = (await navigator.mediaDevices.enumerateDevices()).filter(function (device) { return device.kind === "audioinput"; });
+      var current = (hub.settings && hub.settings.microphone) || "";
+      var list = devices.filter(function (device) { return device.deviceId; });
+      var options = '<option value="">System default</option>' + list.map(function (device, index) {
+        var name = device.label || "Microphone " + (index + 1);
+        return '<option value="' + esc(device.deviceId) + '"' + (device.deviceId === current ? " selected" : "") + ">" + esc(name) + "</option>";
+      }).join("");
+      if (current && !list.some(function (device) { return device.deviceId === current; })) options += '<option value="' + esc(current) + '" selected>' + esc(current) + "</option>";
+      select.innerHTML = options;
+    } catch (error) {
+      void error;
+    }
+  }
+
+  function settingsEngineHtml(settings) {
+    return (
+      '<div class="section-pad"><div class="field-grid">' +
+      selectField("Inference", "inference", [["auto", "Auto"], ["cuda", "CUDA"], ["directml", "DirectML"], ["vulkan", "Vulkan"], ["cpu", "CPU"]], settings.inference || "auto") +
+      selectField("Voice activity", "vad", [["silero", "Silero"], ["energy", "Energy"], ["off", "Off"]], settings.vad || "silero") +
+      selectField("Compute", "compute", [["auto", "Auto"], ["cpu", "CPU only"]], settings.compute || "auto") +
+      "</div>" +
+      '<div class="field-grid">' +
+      numberField("Unload after (seconds idle)", "unload", settings.unload) +
+      numberField("Block seconds (long audio)", "chunk", settings.chunk) +
+      numberField("Quiet threshold (dB)", "silence_db", settings.silence_db) +
+      numberField("Hold threshold (ms)", "hold_threshold_ms", settings.hold_threshold_ms) +
+      numberField("Keep history for (days)", "history_days", settings.history_days) +
+      numberField("Keep at most (0 keeps all)", "history_keep", settings.history_keep) +
+      '</div><div class="actions-row settings-save"><button type="button" class="btn btn-sm btn-primary" id="settings-advanced-save">Save engine settings</button><span class="row-val" id="settings-engine-state"></span></div></div>'
+    );
+  }
+
+  function settingsStorageHtml(settings, modelsDir) {
+    return (
+      '<div class="row"><div class="row-text"><strong>Models folder</strong><span class="row-val">' + esc(modelsDir || "Not known yet") + '</span></div><div class="row-end">' +
+      '<button type="button" class="btn btn-sm" id="settings-reveal">' + icon("folder", 12) + " Reveal</button></div></div>" +
+      '<div class="row"><div class="row-text"><strong>Hugging Face read token</strong><span>' + (settings.hf_token_set ? "A token is stored on this computer." : "Needed only for gated model downloads.") + '</span></div><div class="row-end">' +
+      '<input class="input input-sm settings-token" type="password" id="settings-hf" placeholder="' + (settings.hf_token_set ? "A token is stored" : "hf_…") + '" autocomplete="off" aria-label="Hugging Face read token" />' +
+      '<button type="button" class="btn btn-sm" id="settings-hf-save">Save</button><span class="row-val" id="settings-hf-state"></span></div></div>'
+    );
+  }
+
+  function settingsAboutHtml(settings, diag) {
+    return (
+      '<div class="row"><div class="row-text"><strong>First-time setup</strong><span>Walk through the microphone, voice model and Murmur steps again.</span></div><div class="row-end">' +
+      '<button type="button" class="btn btn-sm" id="settings-setup">' + icon("refresh", 12) + " Run setup again</button></div></div>" +
+      '<div class="row"><div class="row-text"><strong>Version</strong><span class="row-val">Installed: ' + esc(hubVersionLabel()) + '</span></div><div class="row-end">' +
+      '<button type="button" class="btn btn-sm" id="settings-update-check">' + icon("refresh", 12) + ' Check for updates</button></div></div>' +
+      '<div class="row"><div class="row-text"><strong>Update channel</strong><span>Stable gets finished releases. Beta gets early builds first.</span></div><div class="row-end"><div class="seg" role="group" aria-label="Update channel">' + choiceButtons([["stable", "Stable"], ["beta", "Beta"]], settings.update_channel || "stable", "data-update-channel") + '</div></div></div>' +
+      '<div class="row"><div class="row-text"><strong>Previous version</strong><span>Go back to the version from before the last update. This restarts Murmur.</span></div><div class="row-end"><button type="button" class="btn btn-sm" id="settings-update-rollback">Restore previous version</button></div></div>' +
+      '<div class="section-pad"><span class="row-val" id="settings-update-note"></span><div class="update-slot" data-update-slot="settings"></div></div>' +
+      '<details class="adv"><summary>Diagnostics<span class="adv-state">' + esc(diag.engine || settings.engine || "system details") + '</span></summary><div class="adv-body"><dl class="kv">' +
+      aboutRow("Version", hubVersionLabel()) +
+      aboutRow("Engine", diag.engine || settings.engine || "") +
+      aboutRow("Speech model", diag.stt || settings.stt || "") +
+      aboutRow("Language", hubLanguageName(diag.language || settings.from || "")) +
+      aboutRow("Data folder", diag.data_dir || "") +
+      aboutRow("Port", String(settings.port || "")) +
+      "</dl></div></details>"
+    );
+  }
+
+  function settingsHealthHtml(settings, diag) {
+    var voiceReady = Boolean(diag.ready);
+    var voiceName = (diag.engine || settings.engine || "voice engine") + " · " + (diag.stt || settings.stt || "no voice model");
+    var voiceNote = voiceReady ? voiceName + (diag.models_installed != null ? " · " + diag.models_installed + " of " + (diag.models_total || diag.models_installed) + " speech models installed" : "") : "Not ready. Open Dictation to download a voice model.";
+    var writer = diag.writer || {};
+    var writerReady = Boolean(writer.ready);
+    var writerName = [writer.provider_label || writer.provider || "AI provider", writer.model].filter(Boolean).join(" · ");
+    var writerNote = writerReady ? writerName : (writer.error || "No model or key yet. Choose a local model, Ollama, an API key or a CLI.");
+    var actions = Boolean(settings.writer_actions);
+    function healthRow(ok, tone, title, text, href, link) {
+      return '<div class="row"><span class="dot ' + tone + '" aria-hidden="true"></span><div class="row-text"><strong>' + esc(title) + '</strong><span>' + esc(text) + '</span></div><div class="row-end"><a class="btn btn-sm" href="' + href + '">' + esc(link) + "</a></div></div>";
+    }
+    return healthRow(voiceReady, voiceReady ? "is-ok" : "is-bad", "Voice engine", voiceNote, "#/dictate", "Open Dictation") +
+      healthRow(writerReady, writerReady ? "is-ok" : "is-bad", "AI Writer & BYOM", writerNote, "#/writer", "Open AI Writer") +
+      healthRow(true, "is-ok", "Overlay & permissions", "On-screen notes, circles and click-through overlays are built in. Windows asks for the microphone on first use; for apps run as administrator, start Murmur as administrator too.", "#/companion", "Open Murmur") +
+      '<div class="row"><span class="dot ' + (actions ? "is-ok" : "is-off") + '" aria-hidden="true"></span><div class="row-text"><strong>Murmur actions</strong><span>' + (actions ? "Clicking, typing and screen notes are on. Murmur still asks before anything you did not name." : "Clicking and typing are off. Turn them on in AI Writer to let Murmur act in apps.") + '</span></div><div class="row-end"><a class="btn btn-sm" href="#/writer">Open AI Writer</a></div></div>';
+  }
+
+  function paintSettings(page) {
+    var settings = hub.settings || {};
+    var diag = hub.diagnostics || {};
+    var modelsDir = diag.models_dir || settings.models_dir || "";
+    page.innerHTML =
+      pageHead("Settings", null, null) +
+      section("Health check", "What is ready right now on this computer.", settingsHealthHtml(settings, diag)) +
+      section("Startup", null,
+        switchRow("Run at login", "autostart", Boolean(settings.autostart), "Start Murmur when you sign in to Windows.") +
+        switchRow("Start hidden in tray", "start_hidden", Boolean(settings.start_hidden), "Keep the window hidden until you open it.")) +
+      section("Dictation", null,
+        micRow(settings) +
+        switchRow("Tap records", "tap_records", Boolean(settings.tap_records), "A short shortcut press records at once; hold still opens the options.") +
+        switchRow("Compact island", "compact_island", Boolean(settings.compact_island), "Show only the level and timer while recording.") +
+        switchRow("Mute audio while dictating", "mute_playing", Boolean(settings.mute_playing), "Pause playback, then restore it.") +
+        switchRow("Cancel echo", "echo_cancel", Boolean(settings.echo_cancel), "Let the browser remove speaker sound from the microphone.")) +
+      section("Engine", "You do not need to change these. They only matter if something sounds wrong.", settingsEngineHtml(settings)) +
+      section("Storage", null, settingsStorageHtml(settings, modelsDir)) +
+      section("About & updates", null, settingsAboutHtml(settings, diag));
+
+    bindSettings(page);
+    renderUpdateSlots();
+    fillMicOptions(page);
+  }
+
+  function bindSettings(page) {
+    page.querySelectorAll("input[data-setting]").forEach(function (input) {
+      input.addEventListener("change", async function () {
+        var key = input.dataset.setting;
+        try {
+          if (key === "autostart") {
+            await api("/autostart", { method: "POST", body: JSON.stringify({ on: input.checked }) });
+            await hubLoadSettings(false);
+          } else {
+            var body = {};
+            body[key] = input.checked;
+            await saveSettings(body);
+          }
+        } catch (error) {
+          input.checked = !input.checked;
+          reportError(error);
+        }
+      });
+    });
+    page.querySelectorAll("select[data-setting-select]").forEach(function (select) {
+      select.addEventListener("change", async function () {
+        var body = {};
+        body[select.dataset.settingSelect] = select.value;
+        try {
+          await saveSettings(body);
+        } catch (error) {
+          reportError(error);
+          await hubLoadSettings(false).catch(function () {});
+          paintSettings(page);
+        }
+      });
+    });
+    var save = page.querySelector("#settings-advanced-save");
+    if (save) save.addEventListener("click", async function () {
+      var body = {};
+      page.querySelectorAll("input[data-setting-number]").forEach(function (input) {
+        var raw = input.value.trim();
+        if (raw === "") return;
+        var value = Number(raw);
+        if (!isFinite(value)) return;
+        body[input.dataset.settingNumber] = value;
+      });
+      try {
+        await saveSettings(body);
+        var state = page.querySelector("#settings-engine-state");
+        if (state) state.textContent = "Saved.";
+      } catch (error) { reportError(error); }
+    });
+    var reveal = page.querySelector("#settings-reveal");
+    if (reveal) reveal.addEventListener("click", function () {
+      var diag = hub.diagnostics || {};
+      revealFolder(diag.models_dir || (hub.settings && hub.settings.models_dir) || "");
+    });
+    var hfSave = page.querySelector("#settings-hf-save");
+    if (hfSave) hfSave.addEventListener("click", async function () {
+      var field = page.querySelector("#settings-hf");
+      try {
+        await api("/huggingface", { method: "POST", body: JSON.stringify({ token: field ? field.value.trim() : "" }) });
+        await hubLoadSettings(true);
+        var state = page.querySelector("#settings-hf-state");
+        if (state) state.textContent = "Saved.";
+        if (field) field.value = "";
+      } catch (error) { reportError(error); }
+    });
+    page.querySelectorAll("[data-update-channel]").forEach(function (button) {
+      button.addEventListener("click", async function () {
+        try {
+          await saveSettings({ update_channel: button.dataset.updateChannel });
+          page.querySelectorAll("[data-update-channel]").forEach(function (other) {
+            other.setAttribute("aria-pressed", other === button ? "true" : "false");
+          });
+          hubCheckUpdate(true);
+        } catch (error) { reportError(error); }
+      });
+    });
+    var rollback = page.querySelector("#settings-update-rollback");
+    if (rollback) rollback.addEventListener("click", function () { hubUpdateRollback(); });
+    var check = page.querySelector("#settings-update-check");
+    if (check) check.addEventListener("click", function () { hubCheckUpdate(true); });
+    var mic = page.querySelector("#settings-mic");
+    if (mic) mic.addEventListener("change", async function () {
+      try {
+        await saveSettings({ microphone: mic.value });
+      } catch (error) {
+        reportError(error);
+        await hubLoadSettings(false).catch(function () {});
+        paintSettings(page);
+      }
+    });
+    var setup = page.querySelector("#settings-setup");
+    if (setup) setup.addEventListener("click", async function () {
+      try {
+        await saveSettings({ onboarding_done: false });
+        welcome.step = 0;
+        welcome.note = "";
+        location.hash = "#/welcome";
+      } catch (error) { reportError(error); }
+    });
+  }

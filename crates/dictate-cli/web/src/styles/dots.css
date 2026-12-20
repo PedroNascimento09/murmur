@@ -1,0 +1,33 @@
+.mascot { position: relative; display: inline-block; inline-size: var(--dot-size, 200px); aspect-ratio: 1; -webkit-tap-highlight-color: transparent; user-select: none; }
+.mascot * { pointer-events: none; }
+.mascot .mascot-breath { position: absolute; inset: 0; transform-origin: 50% 92%; animation: dot-breath 4.2s ease-in-out infinite; }
+.mascot img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: contain; -webkit-user-drag: none; }
+.mascot[data-mood="sleepy"] .mascot-breath { animation: dot-sleep 6.5s ease-in-out infinite; }
+.mascot[data-mood="happy"] .mascot-breath { animation: dot-bounce 0.55s cubic-bezier(0.3, 1.4, 0.5, 1) 2; }
+.mascot[data-mood="thinking"] .mascot-breath { animation: dot-sway 1.9s ease-in-out infinite; }
+.mascot[data-mood="surprised"] .mascot-breath { animation: dot-hop 0.5s cubic-bezier(0.3, 1.5, 0.5, 1) 2; }
+
+@keyframes dot-breath {
+  50% { transform: scale(1.016, 0.984); }
+}
+@keyframes dot-sleep {
+  50% { transform: scale(1.022, 0.972) rotate(-1.2deg); }
+}
+@keyframes dot-bounce {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  35% { transform: translateY(-7%) scale(0.97, 1.04); }
+  70% { transform: translateY(0) scale(1.03, 0.96); }
+}
+@keyframes dot-sway {
+  0%, 100% { transform: rotate(-2.4deg) translateY(0); }
+  50% { transform: rotate(2.4deg) translateY(-1.6%); }
+}
+@keyframes dot-hop {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  40% { transform: translateY(-10%) scale(1.03, 0.97); }
+  75% { transform: translateY(0) scale(1.02, 0.97); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mascot .mascot-breath { animation: none; }
+}

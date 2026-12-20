@@ -1,0 +1,27 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-window",
+  "description": "The main window opens the meeting pad and reads a saved meeting through the app, on the page the engine serves on loopback.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*", "http://localhost:*"]
+  },
+  "permissions": [
+    "core:default",
+    "core:window:allow-minimize",
+    "core:window:allow-unminimize",
+    "core:window:allow-maximize",
+    "core:window:allow-unmaximize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "core:window:allow-is-maximized",
+    "allow-show-island",
+    "allow-show-companion",
+    "allow-hide-companion",
+    "allow-open-settings",
+    "allow-retry-engine",
+    "allow-open-folder",
+    "allow-companion-visible"
+  ]
+}

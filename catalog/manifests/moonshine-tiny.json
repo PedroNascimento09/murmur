@@ -1,0 +1,98 @@
+{
+  "manifest_version": 1,
+  "id": "moonshine-tiny",
+  "name": "Moonshine tiny (int8)",
+  "version": "tiny",
+  "task": "asr",
+  "state": "compatible",
+  "evidence": "validated",
+  "origin": "UsefulSensors",
+  "url": "https://huggingface.co/UsefulSensors/moonshine-tiny",
+  "checksum": "sha256:8774dfba578de027ec6595c2c654a0836434489bc963a0db124a7f181f571acb",
+  "files": [
+    {
+      "name": "preprocess.onnx",
+      "sha256": "f33addce61a143460fe753b5ee5b7db255e5140b5b779c065b94f6c83ff0bf4e",
+      "bytes": 6800738
+    },
+    {
+      "name": "encode.int8.onnx",
+      "sha256": "8774dfba578de027ec6595c2c654a0836434489bc963a0db124a7f181f571acb",
+      "bytes": 18249187
+    },
+    {
+      "name": "uncached_decode.int8.onnx",
+      "sha256": "216737000dd5881a17aa043f6bbd286add33e4c3b0ae257153e2ec15438bdc41",
+      "bytes": 53216096
+    },
+    {
+      "name": "cached_decode.int8.onnx",
+      "sha256": "2aff28bba6a03d8dcf5c9feac45462629bae37317442299f28115ad09da773f6",
+      "bytes": 45264830
+    },
+    {
+      "name": "tokens.txt",
+      "sha256": "1165c2aeb9f72f457a83be2d459a09054f27490acd9b41bd43794dfd25e296ea",
+      "bytes": 436688
+    }
+  ],
+  "license": {
+    "code": "MIT",
+    "weights": "MIT",
+    "weights_verified": true,
+    "attribution": "Moonshine tiny, weights licensed MIT",
+    "data": null
+  },
+  "languages": {
+    "declared": [
+      "en"
+    ],
+    "validated": []
+  },
+  "runtime": {
+    "engine": "sherpa-onnx",
+    "min_version": "1.12",
+    "formats": [
+      "onnx-int8"
+    ]
+  },
+  "platforms": {
+    "os": [
+      "windows",
+      "macos",
+      "linux"
+    ],
+    "arch": [
+      "x86_64",
+      "arm64"
+    ],
+    "backends": [
+      "cpu"
+    ]
+  },
+  "resources": {
+    "ram_gb": 0.5,
+    "disk_gb": 0.13,
+    "vram_gb": 0,
+    "quantization": "int8"
+  },
+  "api": {
+    "min_schema": 1,
+    "max_schema": 1
+  },
+  "capabilities": {
+    "streaming": false,
+    "timestamps": false,
+    "language_detection": false,
+    "cloning": false,
+    "watermark": false,
+    "provenance_metadata": false
+  },
+  "limits": [
+    "English only",
+    "no word timestamps",
+    "no word error measured in this build",
+    "reprocesses audio in blocks instead of native streaming"
+  ],
+  "maintenance": "active"
+}
