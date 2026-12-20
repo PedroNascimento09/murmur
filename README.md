@@ -25,7 +25,7 @@
   <a href="#build-from-source">Build from source</a>
 </p>
 
-<img src="docs/images/install-steps.png" alt="Install: Download, Run it, Dictate.">
+<img src="docs/images/install-steps-dark.png" alt="Install: Download, Run it, Dictate.">
 
 <img src="docs/images/screenshot-home.png" alt="Murmur Home: one big Dictate control, Murmur shortcut, quick note and recent dictations">
 
