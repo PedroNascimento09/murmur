@@ -25,9 +25,11 @@
   <a href="#build-from-source">Build from source</a>
 </p>
 
-<img src="docs/images/how-it-works.png" alt="How it works: 1. Speak. 2. Murmur hears on your PC. 3. Text lands in any app.">
+<img src="docs/images/local-by-default.png" alt="Local by default: your voice goes to your PC, not the cloud.">
 
-<img src="docs/images/features.png" alt="What Murmur does: Dictate, Cleanup, AI Writer, Co-Pilot.">
+<img src="docs/images/clipboard-restore.png" alt="Paste restores your clipboard about 0.2 seconds after the target app reads it.">
+
+<img src="docs/images/byom-providers.png" alt="Bring your own model: on your PC, in the cloud, or CLI agents.">
 
 <img src="docs/images/screenshot-home.png" alt="Murmur Home: one big Dictate control, Murmur shortcut, quick note and recent dictations">
 
