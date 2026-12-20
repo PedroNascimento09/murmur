@@ -57,8 +57,8 @@
 
 | Dictation, cleanup and AI Writer | Murmur desktop co-pilot |
 | --- | --- |
-| ![Dictation page](docs/images/screenshot-dictation.png) | ![Murmur co-pilot page](docs/images/screenshot-murmur.png) |
-| ![AI Writer page](docs/images/screenshot-ai-writer.png) | ![Cleanup page](docs/images/screenshot-cleanup.png) |
+| Dictation page: voice model and language | Murmur page: co-pilot dot and task memory |
+| AI Writer page: provider and try-it box | Cleanup page: fillers, grammar, tone |
 
 <p align="center">
   <img src="docs/images/island-options.png" height="72" alt="Murmur island: Start, language, mode and settings, shown without taking focus">
