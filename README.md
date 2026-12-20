@@ -1,67 +1,132 @@
-# Murmur
+<p align="center">
+  <img src="docs/images/banner.png" alt="Murmur: Your computer, on voice. The open-source Skydive alternative for Windows." width="100%">
+</p>
 
-Murmur is a local-first voice and automation suite for Windows 10 and 11 (x64). It brings together two complementary modes in one app:
+<p align="center">
+  <a href="https://github.com/PedroNascimento09/murmur/releases/latest"><img src="https://img.shields.io/github/v/release/PedroNascimento09/murmur?style=flat-square&label=release&color=ff6b55" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-2ea3a3?style=flat-square" alt="Platform: Windows 10 and 11 x64">
+  <img src="https://img.shields.io/badge/speech-on--device-f5eddc?style=flat-square" alt="Speech runs on your PC">
+  <img src="https://img.shields.io/badge/license-AGPL--3.0-f5eddc?style=flat-square" alt="License: AGPL-3.0-only">
+  <a href="https://github.com/PedroNascimento09/murmur/stargazers"><img src="https://img.shields.io/github/stars/PedroNascimento09/murmur?style=flat-square&color=f5c542" alt="GitHub stars"></a>
+</p>
 
-- **Dictate & AI Writer**: fast push-to-talk and hands-free dictation into any app, smart cleanup of the result, and an AI Writer that writes, rewrites, translates or replies directly at the cursor of the active app.
-- **Murmur Desktop Co-Pilot**: a continuous voice agent that can inspect the screen, use the accessibility tree, run batches of actions, answer with on-screen notes and annotations, remember where a task stopped, and stop immediately when you touch the mouse or keyboard.
+<h3 align="center">Your computer, on voice.</h3>
 
-The command line tool is `dictate`; `dictate app` opens the desktop app. Speech recognition runs on this computer. In local mode, audio never leaves it, and there is no telemetry.
+<p align="center">
+  Murmur is the <strong>open-source Skydive alternative for Windows</strong>: fast voice dictation in any app, an AI Writer at your cursor,<br>
+  and a desktop co-pilot that reads your screen and acts with you. Speech runs on your PC. You bring the model. No telemetry, ever.
+</p>
 
-For every voice command, desktop tool, instant reflex and model provider setup example, see [docs/COMMANDS.md](docs/COMMANDS.md).
+<p align="center">
+  <a href="https://github.com/PedroNascimento09/murmur/releases/latest"><strong>Download for Windows</strong></a>
+  &nbsp;·&nbsp;
+  <a href="docs/COMMANDS.md">Commands and setup</a>
+  &nbsp;·&nbsp;
+  <a href="#build-from-source">Build from source</a>
+</p>
 
-## Status
+<img src="docs/images/screenshot-home.png" alt="Murmur Home: one big Dictate control, Murmur shortcut, quick note and recent dictations">
 
-- Platform: Windows 10 and 11, x64. The global hotkeys, the island, the companion dot, screen annotations and desktop actions are Windows-only for now.
-- Version: 0.1.0. No public installer or signed release has been published yet, and there is no code-signing certificate. Tagging a version as `v<version>` runs `.github/workflows/release.yml`, which builds and publishes `Murmur-Windows-Setup.exe` (global Windows setup), `dictate-windows.zip` (in-app update archive) and `SHA256SUMS.txt`. An installed app checks GitHub Releases when it starts and from **Settings → Check for updates**; it shows the new version with its release notes and installs only after you press **Update now** and then **Restart Murmur**.
-- Speech model downloads need either the bundled engine (`dictate-engine.exe`, which supports `--download-models --only <model>`) or Python with the sidecar setup script. A source checkout without either can still dictate with an already installed model, but cannot download speech models from the app.
-- AI Writer and Murmur model downloads are managed by the app (pinned URLs, SHA-256 verification) and do not need Python.
+## Two voices, one app
 
-## Dictate & AI Writer
+**Dictate** gets your words into any app, at the speed you talk. Hold or tap a shortcut, speak, and clean text lands where your cursor is. **Murmur** is the co-pilot: say what you want done, and it works the app in front of you, on your screen, with your confirmation before anything risky.
 
-**Dictation** lives on the Dictation page and in the island. Hold or tap the dictation shortcut (`Ctrl+Alt+D` by default), speak, and the text lands in the focused window. It supports:
+| Dictation, cleanup and AI Writer | Murmur desktop co-pilot |
+| --- | --- |
+| ![Dictation page](docs/images/screenshot-dictation.png) | ![Murmur co-pilot page](docs/images/screenshot-murmur.png) |
+| ![AI Writer page](docs/images/screenshot-ai-writer.png) | ![Cleanup page](docs/images/screenshot-cleanup.png) |
+
+<p align="center">
+  <img src="docs/images/island-options.png" height="72" alt="Murmur island: Start, language, mode and settings, shown without taking focus">
+  &nbsp;&nbsp;
+  <img src="docs/images/island-listening.png" height="72" alt="Murmur island listening">
+</p>
+
+## Why Murmur
+
+- **Skydive, but on Windows and yours.** OpenAI's Skydive lives inside the ChatGPT app for macOS, needs a ChatGPT Pro or Business plan, and streams a live view of your screen to the cloud. Murmur runs on Windows 10 and 11, is free and open source, and in local mode your voice and screen stay on your PC.
+- **Speech on your computer.** Parakeet, Whisper, Moonshine and SenseVoice models run locally through the bundled engine or the Python sidecar. With a local model or local server, audio and transcripts never leave the machine.
+- **Bring your own model.** Run a local GGUF, Ollama, LM Studio or LocalAI, or connect OpenAI, Anthropic, Gemini, OpenRouter, Groq, Mistral and more. Your keys are stored through Windows protection, never in a plain settings file.
+- **Safe by design.** Murmur asks before destructive or unnamed actions, stops when you touch the mouse or keyboard, and its overlay is click-through and never takes focus.
+- **No telemetry.** No analytics, no crash reporting, no remote fonts, no CDNs. The only automatic network call is the update check to GitHub Releases.
+
+### How it compares
+
+| | **Murmur** | ChatGPT Skydive |
+| --- | --- | --- |
+| Platform | Windows 10 and 11 (x64) | macOS only |
+| Cost | Free and open source (AGPL-3.0) | ChatGPT Pro or Business Premium plan |
+| Speech recognition | On your PC | Cloud |
+| Screen access | Local model or the provider you choose; confirmations before actions | Live screen video streamed to ChatGPT |
+| Voice dictation in any app | Yes, push-to-talk and hands-free | Not its focus |
+| Models | Bring your own: local GGUF, Ollama/LM Studio/LocalAI, cloud APIs, CLI agents | ChatGPT models |
+| Source code | Public, AGPL-3.0 | Closed |
+
+*Skydive details from OpenAI's public help pages, December 2026.*
+
+## Install
+
+1. Download **[Murmur-Windows-Setup.exe](https://github.com/PedroNascimento09/murmur/releases/latest)** from Releases.
+2. Run it. The installer is per-user, so it does not need administrator rights.
+3. On first run, the welcome flow asks for a microphone, a voice model, and how AI Writer and Murmur should think. You can skip it and finish later in **Settings → Health check**.
+
+Requirements: Windows 10 or 11 x64 with the WebView2 Runtime (included in Windows 11 and most Windows 10 installs).
+
+> [!NOTE]
+> Installers are not code-signed yet, so Windows SmartScreen can show a warning. Choose **More info → Run anyway** to continue. Every release ships `SHA256SUMS.txt` so you can verify the download.
+
+## Dictation and AI Writer
+
+**Dictation** lives on the Dictation page and in the island. Hold or tap the dictation shortcut (`Ctrl+Alt+D` by default), speak, and the text lands in the focused window.
 
 - Push-to-talk and hands-free recording.
-- Three delivery modes: paste (restores the clipboard afterwards), typing, and clipboard-only (`Ctrl+V`).
+- Three delivery modes: **Paste** (the clipboard is restored right after the target app reads the text), **Type** (for apps where paste is blocked), and **Clipboard** (`Ctrl+V` yourself).
 - Undo of the last insertion, history, notes, and live captions.
-- **Cleanup** on the Cleanup page: filler removal, grammar and punctuation correction, tone (formal, casual, excited), a personal vocabulary, snippets and optional model-backed rewriting. Local deterministic rules run first; a configured local or cloud model is used only when enabled.
+- **Cleanup**: filler removal, grammar and punctuation correction, tone (formal, casual, excited), a personal vocabulary, snippets, and optional model-backed rewriting. Local deterministic rules run first; a configured local or cloud model is used only when you enable it.
 
-**AI Writer** writes at the cursor. Start Murmur listening in any app (`Ctrl+Alt+M` by default) and ask for text, for example "write a short poem about the sea", "rewrite this in a formal tone", "translate this to English" or "reply to this email". When the request is purely textual:
+**AI Writer** writes at the cursor. Start Murmur listening in any app (`Ctrl+Alt+M` by default) and ask for text: *"write a short poem about the sea"*, *"rewrite this in a formal tone"*, *"translate this to English"* or *"reply to this email"*.
 
 - The current selection and window context are read for the request.
-- The configured BYOM provider generates the result.
-- The result is inserted into the focused field of the original window using the dictation delivery mode, without opening menus or moving the mouse.
-- If the focus changed or **Show me the draft before it lands** (`writer_review`) is on, the draft stays in the companion card and is inserted only after you press **Confirm**.
-- If the request needs clicks, typing into another app, files or commands, it is handled as a Murmur co-pilot task instead, not as a plain text draft.
-
-The AI Writer page also has an **Engine & connection** section for BYOM setup, a **Try it** box for testing with text, and **Insert at cursor** for a manual landing. AI Writer and Murmur are separate from dictation: the dictation shortcut never triggers agent actions.
+- Your configured provider generates the result.
+- The result lands in the focused field of the original window using the dictation delivery mode, without opening menus or moving the mouse.
+- If focus changed, or **Show me the draft before it lands** is on, the draft waits in the companion card until you press **Confirm**.
+- Requests that need clicks, typing into other apps, files or commands are handled by the Murmur co-pilot, not as a text draft.
 
 ## Murmur Desktop Co-Pilot
 
-Murmur is the desktop co-pilot. Press the Murmur shortcut (`Ctrl+Alt+M`), or show the companion dot, and speak continuously. Murmur:
+Press the Murmur shortcut (`Ctrl+Alt+M`), or show the companion dot, and speak continuously. Murmur:
 
-- Keeps listening and sends a request when you pause. The companion dot shows **Listening**, **Generating**, **Acting** and **Needs a look**.
-- Runs a local reflex layer for quick voice rules (pause, resume, stop, key answers, short reflexive captions) without waiting for a model.
-- Uses a Windows accessibility tree for controls, windows and web content, with numbered controls (`#1`, `#2`, ...) and action batches for clicking, typing, pressing keys, scrolling, dragging and focusing windows.
-- Uses on-demand vision and OCR when a request needs it (`read_screen`, `inspect_screen`); text-only models get OCR lines with control positions.
-- Shows on-screen annotations: circles, pointer highlights and floating **click-through** notes (`screen_note`). Annotations are shown in a separate overlay window and never take focus.
-- Saves task memory and can resume where a task stopped; **Continue** picks the task back up.
-- Interrupts a running task when the window changes or the user pauses, presses Esc, closes the dot or stops input. Destructive or unnamed actions (`write_file`, `run_command`, closing unnamed windows, destructive clicks) wait for confirmation in the companion card or island.
-- Returns control to the user when a task finishes, errors, is declined or is stopped; a stopped or declined task does not leave the coordinator busy, so the next dictation or request can start.
+- **Listens and acts.** It keeps listening and sends a request when you pause. The companion dot shows **Listening**, **Generating**, **Acting** and **Needs a look**.
+- **Reflexes without a model.** A local reflex layer handles quick voice rules (pause, resume, stop, key answers, short reflexive captions) instantly.
+- **Sees your screen.** A Windows accessibility tree finds controls, windows and web content, with numbered controls (`#1`, `#2`, ...) and action batches for clicking, typing, pressing keys, scrolling, dragging and focusing windows.
+- **Uses vision and OCR on demand** when a request needs it (`read_screen`, `inspect_screen`); text-only models get OCR lines with control positions.
+- **Draws on screen.** Circles, pointer highlights and floating click-through notes (`screen_note`) appear in a separate overlay that never takes focus.
+- **Remembers tasks.** Task memory lets **Continue** pick a task back up where it stopped.
+- **Stops when you do.** It interrupts a running task when the window changes, when you press Esc or close the dot, or when you stop input. Destructive or unnamed actions (`write_file`, `run_command`, closing unnamed windows, destructive clicks) wait for your confirmation. When a task ends, errors, is declined or is stopped, control returns to you.
 
-## BYOM Architecture
+## Bring your own model
 
-Bring your own model. Every reasoning request goes through one provider contract (`AgentProvider`), whether the model is a local GGUF file, a local OpenAI-compatible server, a cloud API or an external CLI agent.
+Every reasoning request goes through one provider contract (`AgentProvider`), whether the model lives in a local GGUF file, a local OpenAI-compatible server, a cloud API or an external CLI agent.
 
 | Provider group | How it is used |
 | --- | --- |
-| Built-in local GGUF | 12 downloadable models (Qwen3, Gemma, Llama, Mistral and Phi families) run with a managed `llama-server` on loopback. Selected on the AI Writer page or downloaded during first-run setup. |
-| Local OpenAI-compatible servers | Ollama (`http://127.0.0.1:11434/v1`), LM Studio (`http://127.0.0.1:1234/v1`), LocalAI (`http://127.0.0.1:8080/v1`) and a custom server address. Murmur discovers running local servers and their models. |
-| Cloud APIs | OpenAI, OpenRouter, Groq, Together AI, DeepSeek, Mistral, xAI, Moonshot Kimi, Cerebras, Fireworks AI, Anthropic and Google Gemini. A provider key is needed for the selected provider. |
+| Built-in local GGUF | Downloadable Qwen3, Gemma, Llama, Mistral and Phi models run with a managed `llama-server` on loopback. Pick one on the AI Writer page or during first-run setup. |
+| Local OpenAI-compatible servers | Ollama (`http://127.0.0.1:11434/v1`), LM Studio (`http://127.0.0.1:1234/v1`), LocalAI (`http://127.0.0.1:8080/v1`) and a custom address. Murmur discovers running local servers and their models. |
+| Cloud APIs | OpenAI, OpenRouter, Groq, Together AI, DeepSeek, Mistral, xAI, Moonshot Kimi, Cerebras, Fireworks AI, Anthropic and Google Gemini. A key is needed for the provider you pick. |
 | External CLI agents | `claude`, `codex`, `opencode`, `kilocode` and `gemini`, when installed on this computer. |
 
-Speech recognition is also bring-your-own: the Python sidecar (`engines/cascade`, using sherpa-onnx, faster-whisper and related runtimes) or the bundled engine serves voice models such as Parakeet, Whisper, Moonshine and SenseVoice. Cleanup can use deterministic local rules, a discovered local model, or an API key you configure on the Cleanup page.
+Speech recognition is bring-your-own too: the Python sidecar (`engines/cascade`, using sherpa-onnx, faster-whisper, Silero VAD and related runtimes) or the bundled engine serves Parakeet, Whisper, Moonshine and SenseVoice models. Model downloads use pinned versions and SHA-256 checksums; a mismatching file is removed.
 
-## Architecture Diagram
+## Security and privacy
+
+- **Local by default.** Speech recognition runs on this computer. With a local model or local server, audio, transcripts and prompts stay on the PC.
+- **No telemetry or hidden network calls.** The only automatic network call is the update check to GitHub Releases when the app starts. Model and runtime downloads start only when you ask for them.
+- **Cloud and CLI are opt-in.** A request goes to a cloud provider only when you configure that provider and use it. Screen context, selections and clipboard text go only to the provider you chose.
+- **Keys are protected.** Murmur keys live in Windows Credential Manager; provider keys are encrypted for your Windows account and are never written to the settings file.
+- **Local data stays local.** Settings, history, notes, task memory and models live in `%APPDATA%\murmur` (or `dictate-data` beside the executable in a portable layout). History and notes can be deleted from the app.
+- **Clean delivery.** Dictated text is copied with privacy markers so it stays out of the Windows clipboard history, cloud clipboard sync and clipboard monitors, and your earlier clipboard content is restored right after paste.
+
+## Architecture
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
@@ -93,7 +158,7 @@ Speech recognition is also bring-your-own: the Python sidecar (`engines/cascade`
 Local data: %APPDATA%\murmur (settings, history, notes, task.json, models)
 ```
 
-## Installation & Build from Source
+## Build from source
 
 Requirements:
 
@@ -111,27 +176,13 @@ cargo build
 target/debug/dictate.exe app
 ```
 
-`dictate app` starts the engine on loopback and opens the Murmur window. On first run the welcome flow asks for a microphone, a voice model and how AI Writer and Murmur should think (built-in local model, Ollama/LM Studio/LocalAI, an API key or a CLI agent). You can skip setup; the Home page then shows a setup card and **Settings → Health check** shows what is missing.
-
-For dictation from source, install a voice model from the Dictation page or from a terminal:
+`dictate app` starts the engine on loopback and opens the Murmur window. For dictation from source, install a voice model from the Dictation page or from a terminal:
 
 ```sh
 engines/cascade/.venv/Scripts/python.exe engines/cascade/scripts/setup_models.py --stt parakeet
 ```
 
-Build a release binary with `cargo build --release` (or `cargo tauri build` from `crates/dictate-app` if Tauri CLI is installed).
-
-### Releases and updates
-
-`.github/workflows/release.yml` runs on a `v*` tag and fails if the tag does not match the workspace version in `Cargo.toml`. A release contains three required assets:
-
-| Asset | Purpose |
-| --- | --- |
-| `Murmur-Windows-Setup.exe` | Mandatory global Windows setup for a new install. Architecture-specific installers may be added later, but the global setup must exist or the release job fails. |
-| `dictate-windows.zip` | In-app update archive with `dictate.exe`, `dictate-app.exe`, the `dictate-engine` folder and `WebView2Loader.dll` when the build produces it. |
-| `SHA256SUMS.txt` | SHA-256 checksums for the setup and the update archive. |
-
-Opening Murmur (or reloading the app window) checks GitHub Releases; the app shows a newer release with its notes and waits for **Update now**. It verifies the downloaded zip against `SHA256SUMS.txt`, stages it, and after **Restart Murmur** replaces the installed files and starts the app again. The NSIS installer uses the per-user install mode so the update can write to its own folder without administrator rights. Installers are unsigned for now, so Windows SmartScreen can show a warning.
+Build a release binary with `cargo build --release` (or `cargo tauri build` from `crates/dictate-app` if the Tauri CLI is installed).
 
 ### Checks
 
@@ -145,24 +196,35 @@ cargo test --workspace
 
 The same checks run in `.github/workflows/ci.yml`. Python sidecar tests live in `engines/cascade/tests` and need `pytest` installed in the sidecar environment.
 
-## Security & Privacy
+## Releases and updates
 
-- **Local by default.** Speech recognition runs on this computer in the Python sidecar or bundled engine. With a local model or local server, audio, transcripts and prompts stay on the PC.
-- **No telemetry or hidden network calls.** No analytics, crash reporting, remote fonts or CDNs. The automatic network call is the update check to GitHub Releases when the app starts. Model and runtime downloads happen only when you start them; they use pinned versions and SHA-256 checksums, and a mismatching file is removed.
-- **Cloud and CLI are opt-in.** A request goes to a cloud provider only when you configure that provider and use it. Screen context, selections and clipboard text are included only in the request sent to the provider you chose.
-- **Keys are protected.** Provider keys are stored through Windows protection for your account (Murmur keys in Windows Credential Manager, provider keys encrypted for your Windows account); they never live in the settings file and are sent only to the chosen provider. The Hugging Face token is used only for gated model downloads.
-- **Local data stays local.** Settings, history, notes, reminders, task memory and models live in `%APPDATA%\murmur` (or beside the executable in a portable layout). History and notes can be deleted from the app.
-- **Action safety.** Murmur asks before destructive or unnamed actions, stops when the user interrupts, and its overlay is click-through and never takes keyboard focus. Do not run untrusted models or CLI agents with access to secrets you do not want them to use.
-- **Repository hygiene.** `.gitignore` excludes build output, virtual environments, downloaded `.gguf`/model files, recordings (`*.wav`, except committed test fixtures), local app data such as `task.json`, logs, temporary files and key material (`.env`, `*.key`, `*.pem`).
+Tagging a version as `v<version>` runs `.github/workflows/release.yml`, which builds and publishes:
+
+| Asset | Purpose |
+| --- | --- |
+| `Murmur-Windows-Setup.exe` | Windows installer for a new install (per-user, no admin rights). |
+| `dictate-windows.zip` | In-app update archive with `dictate.exe`, `dictate-app.exe`, the `dictate-engine` folder and `WebView2Loader.dll`. |
+| `SHA256SUMS.txt` | SHA-256 checksums for the setup and the update archive. |
+
+An installed app checks GitHub Releases when it starts, and from **Settings → Check for updates**. It shows the new version with its release notes and installs only after you press **Update now** and then **Restart Murmur**. It verifies the downloaded zip against `SHA256SUMS.txt`, stages it, and replaces the installed files.
 
 ## Layout
 
 - `crates/dictate-cli` - engine, CLI, local HTTP API and the embedded web UI (`web/`).
 - `crates/dictate-app` - Tauri shell, tray, island, companion, overlay and permissions.
 - `crates/dictate-core` - settings, secrets and shared platform helpers.
-- `engines/cascade` - Python speech sidecar (sherpa-onnx, faster-whisper) and its packaging.
+- `engines/cascade` - Python speech sidecar (sherpa-onnx, faster-whisper, Silero VAD) and its packaging.
 - `catalog/models.json` - model catalogue data.
+- `docs/images` - screenshots and artwork for this README.
+
+## Credits
+
+- The clipboard paste receipt design is adapted from [Handy](https://github.com/cjpais/Handy) (MIT). See [NOTICE](NOTICE).
+- Speech recognition builds on [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and [Silero VAD](https://github.com/snakers4/silero-vad).
+- The desktop shell is built with [Tauri](https://tauri.app).
 
 ## License
 
-AGPL-3.0-only. See `LICENSE` and `NOTICE`; source files carry SPDX headers.
+AGPL-3.0-only. See [LICENSE](LICENSE) and [NOTICE](NOTICE); source files carry SPDX headers.
+
+<p align="center"><sub>If Murmur is useful to you, a star helps other Windows users find it.</sub></p>
