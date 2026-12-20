@@ -92,8 +92,6 @@
 
 ## Install
 
-<img src="docs/images/install-steps.png" alt="Install in 3 steps.">
-
 1. Download **[Murmur-Windows-Setup.exe](https://github.com/PedroNascimento09/murmur/releases/latest)** from Releases.
 2. Run it. The installer is per-user, so it does not need administrator rights.
 3. On first run, the welcome flow asks for a microphone, a voice model, and how AI Writer and Murmur should think. You can skip it and finish later in **Settings → Health check**.
@@ -194,7 +192,6 @@ Local data: %APPDATA%\murmur (settings, history, notes, task.json, models)
 
 | Page | What you see |
 | --- | --- |
-| ![Home](docs/images/screenshot-home.png) | One Dictate control, Murmur shortcut, quick note, recent dictations. |
 | ![Dictation](docs/images/screenshot-dictation.png) | Voice model, language, insert method. |
 | ![Cleanup](docs/images/screenshot-cleanup.png) | Fillers, grammar, tone, vocabulary, snippets. |
 | ![AI Writer](docs/images/screenshot-ai-writer.png) | Provider, try-it box, insert at cursor. |
