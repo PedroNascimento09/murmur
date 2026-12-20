@@ -35,10 +35,7 @@ pub fn listen(handle: &AppHandle, position: &str) {
             let Some(window) = waiting.get_webview_window(COMPANION) else {
                 return;
             };
-            let loaded = window
-                .url()
-                .map(|url| url.path() == "/companion")
-                .unwrap_or(false);
+            let loaded = window.url().is_ok_and(|url| url.path() == "/companion");
             if loaded && window.is_visible().unwrap_or(false) {
                 let _ = window.eval("(function(){var n=0;function c(){if(window.dictateCompanionListen){window.dictateCompanionListen();}else if(n++<100){setTimeout(c,50);}}c();})()");
                 return;
@@ -54,10 +51,7 @@ pub fn show(handle: &AppHandle, position: &str) {
     let Some(window) = handle.get_webview_window(COMPANION) else {
         return;
     };
-    let loaded = window
-        .url()
-        .map(|url| url.path() == "/companion")
-        .unwrap_or(false);
+    let loaded = window.url().is_ok_and(|url| url.path() == "/companion");
     if !loaded {
         let Some((port, token)) = address(handle) else {
             if !WAITING.swap(true, Ordering::Relaxed) {

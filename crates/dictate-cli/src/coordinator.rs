@@ -542,9 +542,9 @@ fn watch_loop(
             let ready = match shared.state.lock() {
                 Ok(state) => {
                     !state.hold
-                        && !state
+                        && state
                             .silent_until
-                            .is_some_and(|until| Instant::now() < until)
+                            .is_none_or(|until| Instant::now() >= until)
                 }
                 Err(_) => break,
             };

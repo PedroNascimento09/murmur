@@ -27,10 +27,7 @@ static LOAD: Mutex<Load> = Mutex::new(Load {
 });
 
 fn loaded(window: &WebviewWindow) -> bool {
-    window
-        .url()
-        .map(|url| url.path() == "/island")
-        .unwrap_or(false)
+    window.url().is_ok_and(|url| url.path() == "/island")
 }
 
 fn address(handle: &AppHandle) -> Option<(u16, String)> {
@@ -56,7 +53,7 @@ fn reveal(handle: &AppHandle, follow: &'static str) {
         return;
     };
     let is_loaded = loaded(&window);
-    let loading = LOAD.lock().map(|load| load.loading).unwrap_or(false);
+    let loading = LOAD.lock().is_ok_and(|load| load.loading);
     if !is_loaded && !loading {
         let Some((port, token)) = address(handle) else {
             if !WAITING.swap(true, Ordering::Relaxed) {
@@ -128,7 +125,7 @@ fn reveal(handle: &AppHandle, follow: &'static str) {
             }
         }
     }
-    let ready = is_loaded && !LOAD.lock().map(|load| load.loading).unwrap_or(false);
+    let ready = is_loaded && !LOAD.lock().is_ok_and(|load| load.loading);
     if !window.is_visible().unwrap_or(false) {
         crate::place(&window);
         crate::fit_island(handle, crate::ISLAND_OPTIONS);

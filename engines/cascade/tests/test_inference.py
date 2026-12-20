@@ -40,7 +40,7 @@ class FakeWhisper:
     def __init__(self, model, device="cpu", compute_type="int8", cpu_threads=4):
         FakeWhisper.calls.append((device, compute_type))
         if device in FakeWhisper.fail:
-            raise RuntimeError(f"cuda is not available to this whisper build")
+            raise RuntimeError("cuda is not available to this whisper build")
 
 
 def engine(stt, requested, model="base"):

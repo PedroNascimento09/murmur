@@ -1,2 +1,8 @@
 # Default owner for the whole repo. The owner reviews every pull request.
 * @PedroNascimento09
+docs/ @PedroNascimento09
+.github/workflows/ @PedroNascimento09
+catalog/ @PedroNascimento09
+engines/cascade/ @PedroNascimento09
+crates/dictate-cli/web/ @PedroNascimento09
+crates/dictate-app/ @PedroNascimento09

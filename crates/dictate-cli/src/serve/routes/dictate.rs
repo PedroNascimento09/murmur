@@ -498,10 +498,8 @@ fn within_grace(polish_ms: u64) -> bool {
 fn enter_count(send: bool, double_enter: bool) -> u8 {
     if double_enter {
         2
-    } else if send {
-        1
     } else {
-        0
+        u8::from(send)
     }
 }
 

@@ -23,7 +23,7 @@ from pathlib import Path
 
 try:
     from PIL import Image, ImageDraw, ImageFilter
-except ImportError as exc:
+except ImportError:
     sys.exit(
         "Pillow is required for the mic shield script: "
         "python -m pip install Pillow"
@@ -57,7 +57,6 @@ def shield(size: int, ink: tuple[int, int, int], paper: tuple[int, int, int],
     d.polygon(polygon, fill=(accent[0], accent[1], accent[2], 14))
     d.line(polygon + [polygon[0]], fill=ink, width=max(2, int(size * 0.014)), joint="curve")
     im = Image.new("RGB", (size, size), paper)
-    mask = layer.split()[3].point(lambda p: 255 if p > 0 else 0)
     im.paste(layer, (0, 0), layer)
     return im
 
@@ -113,7 +112,6 @@ def mic(size: int, ink: tuple[int, int, int], accent: tuple[int, int, int]) -> I
     cx = size / 2
     top_y = size * 0.20
     base_y = size * 0.78
-    body_h = base_y - top_y
     body_w = size * 0.20
     x0 = cx - body_w / 2
     x1 = cx + body_w / 2

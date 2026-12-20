@@ -28,9 +28,7 @@ impl Device {
 }
 
 pub fn profile() -> Device {
-    let cores = std::thread::available_parallelism()
-        .map(|count| count.get())
-        .unwrap_or(1);
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     Device {
         cores,
         memory_gb: total_memory_gb().unwrap_or(0),
@@ -79,7 +77,7 @@ fn total_memory_gb() -> Option<u64> {
         avail_virtual: 0,
         avail_extended_virtual: 0,
     };
-    let done = unsafe { GlobalMemoryStatusEx(&mut status) };
+    let done = unsafe { GlobalMemoryStatusEx(&raw mut status) };
     if done == 0 || status.total_phys == 0 {
         return None;
     }

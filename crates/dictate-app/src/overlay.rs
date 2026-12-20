@@ -150,7 +150,7 @@ fn overlap(a: Area, b: Area) -> f64 {
 
 fn clamp_point(value: f64, low: f64, high: f64) -> f64 {
     if high < low {
-        (low + high) / 2.0
+        f64::midpoint(low, high)
     } else {
         value.clamp(low, high)
     }
@@ -287,12 +287,15 @@ fn place_label(
             }
         }
     }
-    best.map(|(_, area)| area).unwrap_or(Area {
-        x: min_x,
-        y: min_y,
-        w: width,
-        h: height,
-    })
+    best.map_or(
+        Area {
+            x: min_x,
+            y: min_y,
+            w: width,
+            h: height,
+        },
+        |(_, area)| area,
+    )
 }
 
 fn arrow_for(label: Area, target: Area, bounds: Area, scale: f64) -> Shape {
@@ -497,12 +500,15 @@ fn place_note(
             }
         }
     }
-    best.map(|(_, area)| area).unwrap_or(Area {
-        x: min_x,
-        y: min_y,
-        w: width,
-        h: height,
-    })
+    best.map_or(
+        Area {
+            x: min_x,
+            y: min_y,
+            w: width,
+            h: height,
+        },
+        |(_, area)| area,
+    )
 }
 
 fn note_shapes(
@@ -764,14 +770,15 @@ fn window_process(owner: Option<usize>) -> Option<u32> {
         fn GetWindowThreadProcessId(window: *mut core::ffi::c_void, process: *mut u32) -> u32;
     }
     unsafe {
-        let window = owner
-            .map(|raw| raw as *mut core::ffi::c_void)
-            .unwrap_or_else(|| GetForegroundWindow());
+        let window = owner.map_or_else(
+            || GetForegroundWindow(),
+            |raw| raw as *mut core::ffi::c_void,
+        );
         if window.is_null() {
             return None;
         }
         let mut process = 0u32;
-        GetWindowThreadProcessId(window, &mut process);
+        GetWindowThreadProcessId(window, &raw mut process);
         (process != 0).then_some(process)
     }
 }
@@ -814,9 +821,10 @@ fn monitor_bounds(owner: Option<usize>) -> Option<Bounds> {
     }
     const MONITOR_DEFAULTTONEAREST: u32 = 2;
     unsafe {
-        let window = owner
-            .map(|raw| raw as *mut core::ffi::c_void)
-            .unwrap_or_else(|| GetForegroundWindow());
+        let window = owner.map_or_else(
+            || GetForegroundWindow(),
+            |raw| raw as *mut core::ffi::c_void,
+        );
         if window.is_null() {
             return None;
         }
@@ -836,7 +844,7 @@ fn monitor_bounds(owner: Option<usize>) -> Option<Bounds> {
             work: empty(),
             flags: 0,
         };
-        if GetMonitorInfoW(monitor, &mut info) == 0 {
+        if GetMonitorInfoW(monitor, &raw mut info) == 0 {
             return None;
         }
         let width = info.work.right - info.work.left;
@@ -873,9 +881,10 @@ fn monitor_scale(owner: Option<usize>) -> Option<f64> {
     const MONITOR_DEFAULTTONEAREST: u32 = 2;
     const MDT_EFFECTIVE_DPI: i32 = 0;
     unsafe {
-        let window = owner
-            .map(|raw| raw as *mut core::ffi::c_void)
-            .unwrap_or_else(|| GetForegroundWindow());
+        let window = owner.map_or_else(
+            || GetForegroundWindow(),
+            |raw| raw as *mut core::ffi::c_void,
+        );
         if window.is_null() {
             return None;
         }
@@ -885,7 +894,9 @@ fn monitor_scale(owner: Option<usize>) -> Option<f64> {
         }
         let mut dpi_x = 0u32;
         let mut dpi_y = 0u32;
-        if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) != 0 || dpi_x == 0 {
+        if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &raw mut dpi_x, &raw mut dpi_y) != 0
+            || dpi_x == 0
+        {
             return None;
         }
         Some(f64::from(dpi_x) / 96.0)
@@ -971,7 +982,7 @@ pub fn hide_cursor(handle: &AppHandle) {
     CURSOR_ON.store(false, Ordering::SeqCst);
     if let Some(window) = handle.get_webview_window(WINDOW_LABEL) {
         let _ = window.eval("window.murmurOverlay&&window.murmurOverlay.cursor({visible:false})");
-        let scene_active = STATE.lock().map(|state| state.active).unwrap_or(false);
+        let scene_active = STATE.lock().is_ok_and(|state| state.active);
         if !scene_active {
             let _ = window.hide();
         }
@@ -1005,17 +1016,16 @@ pub fn start_cursor_watch(handle: AppHandle) {
             };
             let visible = state
                 .get("visible")
-                .and_then(|value| value.as_bool())
+                .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
             if visible {
                 let bounds = virtual_bounds();
                 let window = if shown {
-                    match handle.get_webview_window(WINDOW_LABEL) {
-                        Some(window) => Some(window),
-                        None => {
-                            shown = false;
-                            ensure_window(&handle, bounds).ok()
-                        }
+                    if let Some(window) = handle.get_webview_window(WINDOW_LABEL) {
+                        Some(window)
+                    } else {
+                        shown = false;
+                        ensure_window(&handle, bounds).ok()
                     }
                 } else {
                     ensure_window(&handle, bounds).ok()
@@ -1028,21 +1038,21 @@ pub fn start_cursor_watch(handle: AppHandle) {
                 let scale = if scale > 0.0 { scale } else { 1.0 };
                 let x = state
                     .get("x")
-                    .and_then(|value| value.as_i64())
+                    .and_then(serde_json::Value::as_i64)
                     .unwrap_or(0)
                     .saturating_sub(i64::from(bounds.x)) as f64
                     / scale;
                 let y = state
                     .get("y")
-                    .and_then(|value| value.as_i64())
+                    .and_then(serde_json::Value::as_i64)
                     .unwrap_or(0)
                     .saturating_sub(i64::from(bounds.y)) as f64
                     / scale;
                 let payload = serde_json::json!({
                     "x": x,
                     "y": y,
-                    "down": state.get("down").and_then(|value| value.as_bool()).unwrap_or(false),
-                    "pulse": state.get("pulse").and_then(|value| value.as_u64()).unwrap_or(0),
+                    "down": state.get("down").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                    "pulse": state.get("pulse").and_then(serde_json::Value::as_u64).unwrap_or(0),
                     "label": state.get("label").and_then(|value| value.as_str()).unwrap_or("Murmur"),
                     "visible": true,
                 });
@@ -1071,38 +1081,34 @@ pub fn start_cursor_watch(handle: AppHandle) {
 }
 
 fn ensure_window(handle: &AppHandle, bounds: Bounds) -> Result<WebviewWindow, String> {
-    let window = match handle.get_webview_window(WINDOW_LABEL) {
-        Some(window) => window,
-        None => {
-            let url = Url::parse("about:blank").map_err(|error| error.to_string())?;
-            let built = tauri::WebviewWindowBuilder::new(
-                handle,
-                WINDOW_LABEL,
-                tauri::WebviewUrl::External(url),
-            )
-            .title("Murmur Overlay")
-            .inner_size(640.0, 360.0)
-            .min_inner_size(8.0, 8.0)
-            .resizable(false)
-            .maximizable(false)
-            .minimizable(false)
-            .decorations(false)
-            .shadow(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .visible(false)
-            .focused(false)
-            .transparent(true)
-            .background_color(tauri::window::Color(0, 0, 0, 0))
-            .build()
-            .map_err(|error| format!("cannot create the overlay window: {error}"))?;
-            built
-        }
+    let window = if let Some(window) = handle.get_webview_window(WINDOW_LABEL) {
+        window
+    } else {
+        let url = Url::parse("about:blank").map_err(|error| error.to_string())?;
+        let built = tauri::WebviewWindowBuilder::new(
+            handle,
+            WINDOW_LABEL,
+            tauri::WebviewUrl::External(url),
+        )
+        .title("Murmur Overlay")
+        .inner_size(640.0, 360.0)
+        .min_inner_size(8.0, 8.0)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .decorations(false)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible(false)
+        .focused(false)
+        .transparent(true)
+        .background_color(tauri::window::Color(0, 0, 0, 0))
+        .build()
+        .map_err(|error| format!("cannot create the overlay window: {error}"))?;
+        built
     };
-    let loaded = window
-        .url()
-        .map(|url| url.path() == "/overlay")
-        .unwrap_or(false);
+    let loaded = window.url().is_ok_and(|url| url.path() == "/overlay");
     if !loaded {
         let Some((port, token)) = address(handle) else {
             return Err("the engine address is not ready for the overlay".to_string());
@@ -1133,8 +1139,7 @@ fn ensure_window(handle: &AppHandle, bounds: Bounds) -> Result<WebviewWindow, St
 fn is_current(generation: u64) -> bool {
     STATE
         .lock()
-        .map(|state| state.active && state.generation == generation)
-        .unwrap_or(false)
+        .is_ok_and(|state| state.active && state.generation == generation)
 }
 
 fn watch(
@@ -1280,7 +1285,7 @@ pub fn overlay_show(handle: AppHandle, scene: serde_json::Value) -> Result<(), S
             owner_process,
             persistent,
             seconds,
-        )
+        );
     });
     Ok(())
 }
@@ -1325,8 +1330,7 @@ pub fn clear(handle: &AppHandle, _reason: &str) {
 pub fn dismiss_transient(handle: &AppHandle, reason: &str) -> bool {
     let transient = STATE
         .lock()
-        .map(|state| state.active && !state.persistent)
-        .unwrap_or(false);
+        .is_ok_and(|state| state.active && !state.persistent);
     if transient {
         clear(handle, reason);
     }
@@ -1334,18 +1338,15 @@ pub fn dismiss_transient(handle: &AppHandle, reason: &str) -> bool {
 }
 
 pub fn click_target(handle: &AppHandle, x: i32, y: i32) -> bool {
-    let hit = STATE
-        .lock()
-        .map(|state| {
-            state.active
-                && state.targets.iter().any(|rect| {
-                    x >= rect.x
-                        && x < rect.x.saturating_add(rect.width)
-                        && y >= rect.y
-                        && y < rect.y.saturating_add(rect.height)
-                })
-        })
-        .unwrap_or(false);
+    let hit = STATE.lock().is_ok_and(|state| {
+        state.active
+            && state.targets.iter().any(|rect| {
+                x >= rect.x
+                    && x < rect.x.saturating_add(rect.width)
+                    && y >= rect.y
+                    && y < rect.y.saturating_add(rect.height)
+            })
+    });
     if hit {
         clear(handle, "target_clicked");
     }

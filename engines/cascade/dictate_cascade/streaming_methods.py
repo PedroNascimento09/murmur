@@ -1,3 +1,5 @@
+import time
+
 from .engine import *
 from .streaming import TextEvent
 

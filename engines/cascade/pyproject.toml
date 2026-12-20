@@ -7,7 +7,7 @@ name = "dictate-cascade"
 version = "0.1.0"
 description = "Local speech recognition engine for Dictate"
 requires-python = ">=3.10"
-license = { text = "Apache-2.0" }
+license = { text = "AGPL-3.0-only" }
 dependencies = [
     "faster-whisper==1.2.1",
     "sherpa-onnx==2.0.1",
@@ -18,3 +18,24 @@ dependencies = [
 
 [tool.setuptools]
 packages = ["dictate_cascade"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E402", "F403", "F405"]
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/*.py" = ["F401"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+disable_error_code = ["attr-defined", "has-type", "misc"]

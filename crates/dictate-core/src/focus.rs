@@ -76,7 +76,7 @@ mod win {
                 bottom: 0,
             },
         };
-        if unsafe { GetGUIThreadInfo(thread, &mut info) } == 0 {
+        if unsafe { GetGUIThreadInfo(thread, &raw mut info) } == 0 {
             return 0;
         }
         info.hwnd_focus as usize
@@ -89,7 +89,7 @@ mod win {
         }
         let mut process = 0u32;
         unsafe {
-            GetWindowThreadProcessId(window, &mut process);
+            GetWindowThreadProcessId(window, &raw mut process);
         }
         if process == unsafe { GetCurrentProcessId() } {
             None
@@ -147,7 +147,7 @@ mod win {
         }
         let mut process = 0u32;
         unsafe {
-            GetWindowThreadProcessId(current, &mut process);
+            GetWindowThreadProcessId(current, &raw mut process);
         }
         if process != unsafe { GetCurrentProcessId() } {
             return;

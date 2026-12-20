@@ -1,9 +1,11 @@
+import time
+
 from .engine import *
 
 
 class LifecycleMixin:
     def loaded_units(self) -> tuple[str, ...]:
-        units = []
+        units: list[str] = []
         if self._stt is not None:
             units.append("recognition")
         return tuple(units)

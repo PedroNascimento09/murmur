@@ -378,8 +378,7 @@ fn handle(
             } else {
                 let same_window = target_window.is_some()
                     && crate::insert::foreground()
-                        .ok()
-                        .is_some_and(|(window, _)| Some(window) == target_window);
+                        .is_ok_and(|(window, _)| Some(window) == target_window);
                 match landing_plan(lands, !full.trim().is_empty(), review, same_window) {
                     Landing::Insert => match session.insert_text(full.trim(), "", 0) {
                         Ok(()) => answer["inserted"] = serde_json::json!(true),

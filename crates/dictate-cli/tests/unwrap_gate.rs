@@ -30,9 +30,6 @@ fn production_code_does_not_unwrap() {
 
     let mut offenders = Vec::new();
     for file in &files {
-        if file.to_string_lossy().contains("dictation_latency.rs") {
-            continue;
-        }
         let text = std::fs::read_to_string(file).expect("a source file reads");
         let test_start = text.find("#[cfg(test)]").unwrap_or(text.len());
         for (index, line) in text[..test_start].lines().enumerate() {

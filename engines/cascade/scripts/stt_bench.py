@@ -88,11 +88,17 @@ def main() -> int:
 
     if args.backend == "whisper":
         engine = whisper(args.model, args.threads)
-        run = lambda chunk: transcribe_whisper(engine, chunk, args.language)
+
+        def run(chunk: bytes) -> str:
+            return transcribe_whisper(engine, chunk, args.language)
+
         label = f"whisper {args.model}"
     else:
         engine = parakeet(Path(args.dir), args.threads)
-        run = lambda chunk: transcribe_parakeet(engine, chunk)
+
+        def run(chunk: bytes) -> str:
+            return transcribe_parakeet(engine, chunk)
+
         label = "parakeet v3"
 
     def run_all() -> str:

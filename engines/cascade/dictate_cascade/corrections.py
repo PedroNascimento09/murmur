@@ -325,7 +325,6 @@ def _drop_fillers(text: str, language: str) -> tuple[str, list[str]]:
 def _collapse_repeats(text: str) -> tuple[str, list[str]]:
     tokens = TOKEN.findall(text)
     kept: list[str] = []
-    changes = []
     dropped = False
     for token in tokens:
         if (

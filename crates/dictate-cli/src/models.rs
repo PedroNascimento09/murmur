@@ -638,6 +638,6 @@ pub fn bundled_dir() -> Option<PathBuf> {
 
 pub fn dir_has_models(dir: &Path) -> bool {
     fs::read_dir(dir)
-        .map(|entries| entries.filter_map(Result::ok).next().is_some())
+        .map(|mut entries| entries.any(|entry| entry.is_ok()))
         .unwrap_or(false)
 }

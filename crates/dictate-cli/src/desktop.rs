@@ -1057,12 +1057,7 @@ fn window_list() -> Vec<WindowInfo> {
         BOOL(1)
     }
     let mut handles: Vec<HWND> = Vec::new();
-    let _ = unsafe {
-        EnumWindows(
-            Some(each),
-            LPARAM((&mut handles as *mut Vec<HWND>) as isize),
-        )
-    };
+    let _ = unsafe { EnumWindows(Some(each), LPARAM((&raw mut handles) as isize)) };
     let mine = std::process::id();
     let mut out = Vec::new();
     for hwnd in handles {
@@ -1085,7 +1080,7 @@ fn window_list() -> Vec<WindowInfo> {
             DwmGetWindowAttribute(
                 hwnd,
                 14,
-                &mut cloaked as *mut u32 as *mut core::ffi::c_void,
+                (&raw mut cloaked).cast::<core::ffi::c_void>(),
                 std::mem::size_of::<u32>() as u32,
             )
         };

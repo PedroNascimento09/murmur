@@ -1,5 +1,12 @@
 # Security Policy
 
+## Supported versions
+
+| Version | Supported |
+| ------- | --------- |
+| 0.1.x   | Yes       |
+| < 0.1   | No        |
+
 ## Report a vulnerability
 
 Please report security issues privately. Open a private vulnerability report from the **Security** tab of this repository, or contact the maintainer through GitHub. Do not open a public issue for a vulnerability.
@@ -10,7 +17,7 @@ Include, if you can:
 - What you did and what happened.
 - Any proof of concept, without keys, tokens, or private data.
 
-You will get an acknowledgement, and a fix will be released as soon as it is ready. Please keep the report private until the fix is public.
+You will get an acknowledgement within 7 days, and a fix will be released as soon as it is ready. Please keep the report private until the fix is public.
 
 ## Scope
 

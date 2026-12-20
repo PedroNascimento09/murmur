@@ -59,12 +59,25 @@ def _vocabulary(request: dict) -> dict:
     return vocabulary.load()
 
 
+def _text_field(request: dict, name: str) -> str:
+    value = request.get(name)
+    if not isinstance(value, str):
+        raise ValueError(f"{name} must be a string")
+    return value
+
+
 def _vocabulary_add(request: dict) -> dict:
-    return vocabulary.add(request.get("kind"), request.get("wrong"), request.get("right"))
+    return vocabulary.add(
+        _text_field(request, "kind"),
+        _text_field(request, "wrong"),
+        _text_field(request, "right"),
+    )
 
 
 def _vocabulary_delete(request: dict) -> dict:
-    return vocabulary.discard(request.get("kind"), request.get("wrong"))
+    return vocabulary.discard(
+        _text_field(request, "kind"), _text_field(request, "wrong")
+    )
 
 
 def _vocabulary_export(request: dict) -> dict:

@@ -84,7 +84,9 @@ class TranscribeMixin:
         import urllib.request
 
         boundary = "dictate" + uuid.uuid4().hex
-        fields = [("file", "audio.wav", wav_bytes(samples), "audio/wav")]
+        fields: list[tuple[str, str | None, bytes, str | None]] = [
+            ("file", "audio.wav", wav_bytes(samples), "audio/wav")
+        ]
         if server["model"]:
             fields.append(("model", None, server["model"].encode(), None))
         if self.source:

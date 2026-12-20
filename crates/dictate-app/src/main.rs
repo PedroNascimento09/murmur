@@ -36,27 +36,26 @@ struct Engine(Mutex<Option<Child>>);
 struct Address(Mutex<Option<(u16, String)>>);
 
 fn main() {
-    let listener = match claim_instance() {
-        Some(listener) => Some(listener),
-        None => {
+    let listener = if let Some(listener) = claim_instance() {
+        Some(listener)
+    } else {
+        if wake_running() {
+            return;
+        }
+        let mut waited = 0;
+        let mut found = None;
+        while waited < 1200 && found.is_none() {
+            std::thread::sleep(Duration::from_millis(200));
+            waited += 200;
             if wake_running() {
                 return;
             }
-            let mut waited = 0;
-            let mut found = None;
-            while waited < 1200 && found.is_none() {
-                std::thread::sleep(Duration::from_millis(200));
-                waited += 200;
-                if wake_running() {
-                    return;
-                }
-                found = claim_instance();
-            }
-            if found.is_none() {
-                note("the window port is held by another program, so this copy opens alone");
-            }
-            found
+            found = claim_instance();
         }
+        if found.is_none() {
+            note("the window port is held by another program, so this copy opens alone");
+        }
+        found
     };
     if let Some(listener) = listener {
         let _ = INSTANCE.set(listener);
@@ -164,8 +163,7 @@ fn wake_running() -> bool {
     let mut answer = String::new();
     stream
         .read_to_string(&mut answer)
-        .map(|_| answer.starts_with("ok"))
-        .unwrap_or(false)
+        .is_ok_and(|_| answer.starts_with("ok"))
 }
 
 fn lift_on_wake(handle: tauri::AppHandle) {
@@ -313,7 +311,10 @@ fn watch_engine(handle: tauri::AppHandle) {
         std::thread::sleep(Duration::from_millis(300));
         let exited = match handle.try_state::<Engine>() {
             Some(engine) => {
-                let mut slot = engine.0.lock().unwrap_or_else(|error| error.into_inner());
+                let mut slot = engine
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 match slot.as_mut() {
                     Some(child) => match child.try_wait() {
                         Ok(Some(status)) => Some(status.success()),
@@ -341,12 +342,11 @@ fn watch_engine(handle: tauri::AppHandle) {
 
 fn launch() -> Result<(Child, u16, String), String> {
     let token = fresh_token()?;
-    match start(SERVER_PORT, &token) {
-        Ok(child) => Ok((child, SERVER_PORT, token)),
-        Err(_) => {
-            let port = free_port()?;
-            start(port, &token).map(|child| (child, port, token))
-        }
+    if let Ok(child) = start(SERVER_PORT, &token) {
+        Ok((child, SERVER_PORT, token))
+    } else {
+        let port = free_port()?;
+        start(port, &token).map(|child| (child, port, token))
     }
 }
 

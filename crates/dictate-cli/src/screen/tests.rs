@@ -1,0 +1,442 @@
+use super::*;
+
+fn control(name: &str, kind: &str) -> Control {
+    Control {
+        name: name.to_string(),
+        kind: kind.to_string(),
+        enabled: true,
+        offscreen: false,
+        focused: false,
+        value: String::new(),
+    }
+}
+
+#[test]
+fn outbound_and_destructive_controls_are_refused_in_many_languages() {
+    for name in [
+        "Send",
+        "Send message",
+        "Enviar",
+        "Enviar mensagem",
+        "Supprimer",
+        "Löschen",
+        "Удалить",
+        "Gönder",
+        "Sil",
+        "حذف",
+        "删除",
+        "送信",
+        "삭제",
+        "Eliminar",
+        "Pagar",
+        "Comprar",
+        "Fechar",
+        "Confirmar",
+        "Cancelar",
+        "Publicar",
+        "Partilhar",
+        "Bezahlen",
+        "Kaufen",
+        "Schließen",
+        "Bestätigen",
+        "Annuler",
+        "Publier",
+        "Partager",
+        "Invia",
+        "Elimina",
+        "Chiudi",
+        "Conferma",
+        "Annulla",
+        "Verzenden",
+        "Verwijderen",
+        "Sluiten",
+        "Bevestigen",
+        "Wyślij",
+        "Usuń",
+        "Zamknij",
+        "Potwierdź",
+        "Отправить",
+        "Закрыть",
+        "Подтвердить",
+        "Надіслати",
+        "Закрити",
+        "Zapłać",
+        "Trimite",
+        "Șterge",
+        "Închide",
+        "Küldés",
+        "Törlés",
+        "Bezár",
+        "Kirim",
+        "Hapus",
+        "Tutup",
+        "Konfirmasi",
+        "إرسال",
+        "إغلاق",
+        "تأكيد",
+        "भेजें",
+        "हटाएं",
+        "बंद",
+        "发送",
+        "删除",
+        "关闭",
+        "确认",
+        "送信",
+        "削除",
+        "閉じる",
+        "確認",
+        "보내기",
+        "삭제",
+        "닫기",
+        "확인",
+        "OK",
+        "Yes",
+        "Continue",
+        "Done",
+        "Save",
+        "Save changes",
+        "Sim",
+        "Oui",
+        "Ja",
+        "Да",
+        "Evet",
+        "Ya",
+        "نعم",
+        "हाँ",
+        "是",
+        "はい",
+        "예",
+        "Guardar",
+        "Enregistrer",
+        "Speichern",
+        "Salva",
+        "Opslaan",
+        "Zapisz",
+        "Сохранить",
+        "Kaydet",
+        "Salvează",
+        "Mentés",
+        "Simpan",
+        "保存",
+        "저장",
+    ] {
+        assert!(is_destructive(name), "{name} should be refused");
+    }
+}
+
+#[test]
+fn ordinary_controls_are_allowed() {
+    for name in [
+        "Reply",
+        "Responder",
+        "Next",
+        "Seguinte",
+        "Search",
+        "Pesquisar",
+        "Bold",
+        "Italic",
+        "Undo",
+        "Desfazer",
+        "Inbox",
+        "Caixa de entrada",
+        "Font",
+        "Insert",
+        "New message",
+        "Nova mensagem",
+        "Attach",
+        "Anexar",
+        "Zoom",
+        "Print",
+        "Ver",
+    ] {
+        assert!(!is_destructive(name), "{name} should be allowed");
+    }
+}
+
+#[test]
+fn a_control_is_found_by_its_exact_name_ignoring_case_and_spaces() {
+    let controls = vec![control("Send", "button"), control("Reply", "button")];
+    assert_eq!(pick(&controls, "  reply ").unwrap().name, "Reply");
+    assert_eq!(pick(&controls, "REPLY").unwrap().name, "Reply");
+}
+
+#[test]
+fn a_missing_or_ambiguous_control_is_refused_with_the_visible_names() {
+    let controls = vec![control("Reply", "button"), control("Reply", "link")];
+    let ambiguous = pick(&controls, "Reply").unwrap_err();
+    assert!(ambiguous.contains("More than one"));
+    let missing = pick(&controls, "Archive").unwrap_err();
+    assert!(missing.contains("No control named"));
+    assert!(missing.contains("Reply"));
+}
+
+#[test]
+fn a_disabled_or_hidden_control_is_not_pressed() {
+    let mut disabled = control("Reply", "button");
+    disabled.enabled = false;
+    let mut hidden = control("Reply", "button");
+    hidden.offscreen = true;
+    let controls = vec![disabled, hidden];
+    assert!(pick(&controls, "Reply").is_err());
+}
+
+#[test]
+fn the_screen_text_names_the_window_the_focus_and_the_controls() {
+    let mut focused = control("Subject", "field");
+    focused.focused = true;
+    focused.value = "Re: report".to_string();
+    let mut hidden = control("Hidden", "button");
+    hidden.offscreen = true;
+    let screen = Screen {
+        title: "Write a message".to_string(),
+        controls: vec![focused, control("Send", "button"), hidden],
+        scroll: None,
+        text: String::new(),
+    };
+    let text = describe(&screen);
+    assert!(text.contains("Window: Write a message"));
+    assert!(text.contains("Focused: field \"Subject\" value \"Re: report\""));
+    assert!(
+        text.contains("#1 inp \"Subject\" val=\"Re: report\" (focused)"),
+        "{text}"
+    );
+    assert!(text.contains("#2 btn \"Send\""), "{text}");
+    assert!(!text.contains("Hidden"));
+}
+
+#[test]
+fn dense_ids_skip_hidden_and_duplicate_controls_and_resolve_by_number() {
+    let mut hidden = control("Hidden", "button");
+    hidden.offscreen = true;
+    let mut disabled = control("Disabled", "button");
+    disabled.enabled = false;
+    let controls = vec![
+        hidden,
+        control("Reply", "button"),
+        control(" Reply ", "button"),
+        disabled,
+        control("Archive", "link"),
+    ];
+    let screen = Screen {
+        title: "Mail".to_string(),
+        controls,
+        scroll: None,
+        text: String::new(),
+    };
+    let text = describe(&screen);
+    assert!(text.contains("#1 btn \"Reply\""), "{text}");
+    assert!(text.contains("#2 lnk \"Archive\""), "{text}");
+    assert!(!text.contains("#3"), "{text}");
+    assert_eq!(pick(&screen.controls, "#2").unwrap().name, "Archive");
+    assert_eq!(pick(&screen.controls, " #1 ").unwrap().name, "Reply");
+    assert!(pick(&screen.controls, "#9").unwrap_err().contains("id #9"));
+    assert!(parse_id("#0").is_none());
+    assert!(parse_id("1").is_none());
+}
+
+#[test]
+fn the_screen_text_includes_the_document_text() {
+    let screen = Screen {
+        title: "Notes".to_string(),
+        controls: Vec::new(),
+        scroll: None,
+        text: "First line
+Second line"
+            .to_string(),
+    };
+    let text = describe(&screen);
+    assert!(text.contains(
+        "Text:
+First line
+Second line"
+    ));
+}
+
+#[test]
+fn a_screen_without_a_title_or_controls_still_reads() {
+    let text = describe(&Screen {
+        title: String::new(),
+        controls: Vec::new(),
+        scroll: None,
+        text: String::new(),
+    });
+    assert_eq!(text, "Window: untitled");
+}
+
+#[test]
+fn a_scrolled_window_says_how_far_down_it_is() {
+    let screen = Screen {
+        title: "Inbox".to_string(),
+        controls: Vec::new(),
+        scroll: Some(Scroll {
+            horizontal: 0.0,
+            vertical: 42.4,
+        }),
+        text: String::new(),
+    };
+    assert!(describe(&screen).contains("Scroll: 42% down"));
+    let top = Screen {
+        title: "Inbox".to_string(),
+        controls: Vec::new(),
+        scroll: Some(Scroll {
+            horizontal: 0.0,
+            vertical: 0.0,
+        }),
+        text: String::new(),
+    };
+    assert!(!describe(&top).contains("Scroll:"));
+}
+
+#[test]
+fn negated_requests_do_not_count_as_clicks_or_drags() {
+    assert!(click_requested("clica no botão Save"));
+    assert!(!click_requested("nao cliques no botão Save"));
+    assert!(drag_requested("arrasta isto para baixo"));
+    assert!(!drag_requested("nao arrastes isto"));
+    assert!(!drag_requested("desliza a página"));
+    assert!(!window_open(0));
+}
+
+#[test]
+fn the_action_switch_reads_off_values() {
+    for value in ["off", "OFF", "0", "false", "no", " off "] {
+        assert!(!parse_allowed(value), "{value} should turn actions off");
+    }
+    for value in ["on", "1", "true", "yes", ""] {
+        assert!(parse_allowed(value), "{value} should keep actions on");
+    }
+}
+
+#[test]
+fn a_missing_window_is_refused_before_any_screen_call() {
+    assert!(read(0).unwrap_err().contains("no window"));
+    assert!(click(0, "Reply").unwrap_err().contains("not in front"));
+    assert!(type_text(0, "hello").unwrap_err().contains("not in front"));
+}
+
+#[test]
+fn a_destructive_control_is_refused_before_the_window_is_checked() {
+    assert!(click(0, "Send").unwrap_err().contains("will not press"));
+}
+
+#[test]
+fn typing_accepts_lines_and_refuses_empty_text_or_too_many_lines() {
+    assert!(type_text(0, "  ").unwrap_err().contains("needs the text"));
+    assert!(type_text(0, "one\ntwo")
+        .unwrap_err()
+        .contains("not in front"));
+    assert!(type_text(0, &"line\n".repeat(MAX_LINES + 1))
+        .unwrap_err()
+        .contains("up to 20 lines"));
+}
+
+#[test]
+fn a_readback_confirmation_names_the_text_that_landed() {
+    assert!(typed(Some("Hello")).contains("\"Hello\""));
+    assert!(typed(Some("")).contains("could not read"));
+    assert!(typed(None).contains("could not read"));
+}
+
+#[test]
+fn only_navigation_keys_are_pressed() {
+    for (asked, label) in [
+        ("tab", "Tab"),
+        (" Tab ", "Tab"),
+        ("shift+tab", "Shift+Tab"),
+        ("Shift + Tab", "Shift+Tab"),
+        ("arrowup", "Up"),
+        ("ArrowDown", "Down"),
+        ("page up", "Page Up"),
+        ("pagedown", "Page Down"),
+        ("home", "Home"),
+        ("end", "End"),
+        ("backspace", "Backspace"),
+    ] {
+        assert_eq!(key_of(asked).unwrap().label, label, "{asked}");
+    }
+    for refused in ["enter", "return", "delete", "ctrl+w", "alt+f4", "", "space"] {
+        assert!(key_of(refused).is_err(), "{refused} should be refused");
+    }
+}
+
+#[test]
+fn a_key_refusal_names_what_dictate_presses() {
+    let reason = key_of("enter").unwrap_err();
+    assert!(reason.contains("does not press"));
+    assert!(reason.contains("Tab"));
+    assert!(reason.contains("never Enter"));
+}
+
+#[test]
+fn a_scroll_direction_is_read_in_four_ways() {
+    assert_eq!(way_of("up").unwrap(), Way::Up);
+    assert_eq!(way_of(" DOWN ").unwrap(), Way::Down);
+    assert_eq!(way_of("left").unwrap(), Way::Left);
+    assert_eq!(way_of("right").unwrap(), Way::Right);
+    assert!(way_of("sideways").unwrap_err().contains("up, down"));
+}
+
+#[test]
+fn a_scroll_and_a_key_need_the_window_in_front() {
+    assert!(press_key(0, "tab").unwrap_err().contains("not in front"));
+    assert!(scroll(0, "down", 3).unwrap_err().contains("not in front"));
+    for key in [
+        crate::reflex::Key::Left,
+        crate::reflex::Key::Right,
+        crate::reflex::Key::Up,
+        crate::reflex::Key::Down,
+        crate::reflex::Key::PageUp,
+        crate::reflex::Key::PageDown,
+        crate::reflex::Key::Backspace,
+        crate::reflex::Key::Delete,
+        crate::reflex::Key::Enter,
+        crate::reflex::Key::Escape,
+    ] {
+        assert!(reflex_key(0, key).unwrap_err().contains("not in front"));
+    }
+}
+
+#[test]
+fn scroll_stops_before_touching_the_window_when_the_task_pauses() {
+    assert!(scroll_cooperative(0, "down", 3, &|| false)
+        .unwrap_err()
+        .contains("Stopped scrolling"));
+}
+
+#[test]
+fn a_confirmation_waits_for_the_person_and_is_pressed_once() {
+    assert!(confirm().unwrap_err().contains("nothing waiting"));
+    assert_eq!(decline(), "Nothing was pressed.");
+    assert!(ask(0, "Send").unwrap_err().contains("not in front"));
+    assert!(ask(0, "  ").unwrap_err().contains("needs the name"));
+    assert!(ask_point(0, 10, 10, false, 1)
+        .unwrap_err()
+        .contains("not in front"));
+    assert!(ask_point(0, 10, 10, false, 3)
+        .unwrap_err()
+        .contains("count"));
+    assert!(ask_drag(0, 10, 10, 40, 40)
+        .unwrap_err()
+        .contains("not in front"));
+}
+
+#[test]
+fn a_long_control_name_is_refused() {
+    assert!(click(0, &"a".repeat(MAX_NAME + 1))
+        .unwrap_err()
+        .contains("longer"));
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "reads the live desktop"]
+fn the_desktop_can_be_read() {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetDesktopWindow() -> *mut core::ffi::c_void;
+    }
+    let window = unsafe { GetDesktopWindow() } as usize;
+    let screen = read(window).unwrap();
+    assert!(!screen.controls.is_empty());
+    println!("{} controls\n{}", screen.controls.len(), describe(&screen));
+}

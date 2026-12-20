@@ -55,7 +55,7 @@ mod platform {
     pub fn get(name: &str) -> Result<Option<String>, String> {
         let target = wide(name);
         let mut credential: *mut CredentialW = ptr::null_mut();
-        if unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) } == 0 {
+        if unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &raw mut credential) } == 0 {
             let error = std::io::Error::last_os_error();
             if error.raw_os_error() == Some(ERROR_NOT_FOUND) {
                 return Ok(None);
@@ -100,7 +100,7 @@ mod platform {
             target_alias: ptr::null_mut(),
             user_name: ptr::null_mut(),
         };
-        if unsafe { CredWriteW(&credential, 0) } == 0 {
+        if unsafe { CredWriteW(&raw const credential, 0) } == 0 {
             return Err(format!(
                 "cannot save {name} in the system credential store: {}",
                 std::io::Error::last_os_error()

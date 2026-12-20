@@ -512,7 +512,12 @@ mod tests {
         let mut state = state_at(now);
         state.injected_at = Some(now);
         assert_eq!(
-            evaluate(&state, now + RESTORE_TIMEOUT - Duration::from_millis(1)),
+            evaluate(
+                &state,
+                now + RESTORE_TIMEOUT
+                    .checked_sub(Duration::from_millis(1))
+                    .expect("the restore timeout is longer than one millisecond"),
+            ),
             WaitDecision::KeepWaiting
         );
         assert_eq!(

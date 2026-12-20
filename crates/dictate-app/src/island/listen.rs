@@ -1,4 +1,4 @@
-use super::*;
+use super::{copy_recovery, settings, tell, AppHandle, Manager, Shortcut, ISLAND};
 
 #[cfg(windows)]
 fn off_shortcut() -> Shortcut {
@@ -252,13 +252,7 @@ pub fn listen(handle: AppHandle) {
         let handle = handle.clone();
         std::thread::spawn(move || {
             let current = || PRESS.load(Ordering::Relaxed) == press;
-            let still_down = || {
-                current()
-                    && PRESSED_AT
-                        .lock()
-                        .map(|slot| slot.is_some())
-                        .unwrap_or(false)
-            };
+            let still_down = || current() && PRESSED_AT.lock().is_ok_and(|slot| slot.is_some());
             if !current() {
                 return;
             }
@@ -268,8 +262,7 @@ pub fn listen(handle: AppHandle) {
                     .lock()
                     .ok()
                     .and_then(|slot| *slot)
-                    .map(|start| start.elapsed().as_millis())
-                    .unwrap_or(hold_ms);
+                    .map_or(hold_ms, |start| start.elapsed().as_millis());
                 if elapsed >= hold_ms {
                     break;
                 }
@@ -464,8 +457,7 @@ pub fn listen(handle: AppHandle) {
                         .lock()
                         .ok()
                         .and_then(|slot| *slot)
-                        .map(|start| start.elapsed().as_millis() as u64)
-                        .unwrap_or(u64::MAX);
+                        .map_or(u64::MAX, |start| start.elapsed().as_millis() as u64);
                     if TAP_RECORDS.load(Ordering::Relaxed)
                         && !RECORDING.load(Ordering::Relaxed)
                         && dictate_core::hotkey::tap_keeps(elapsed, HOLD.load(Ordering::Relaxed))
@@ -691,9 +683,9 @@ pub fn listen(handle: AppHandle) {
             undo.text()
         ));
         let mut message: Message = std::mem::zeroed();
-        while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
+        while GetMessageW(&raw mut message, std::ptr::null_mut(), 0, 0) > 0 {
+            TranslateMessage(&raw const message);
+            DispatchMessageW(&raw const message);
         }
     });
 }

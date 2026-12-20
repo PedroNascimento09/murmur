@@ -8,19 +8,21 @@ use crate::install;
 
 pub(crate) fn command(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
-        None | Some("status") => status(),
+        None | Some("status") => {
+            status();
+            Ok(())
+        }
         Some("on") => enable(),
         Some("off") => disable(),
         Some(other) => Err(format!("unknown autostart action: {other}")),
     }
 }
 
-fn status() -> Result<(), String> {
+fn status() {
     match autostart::entry() {
         Some(entry) => println!("start at login    on    {entry}"),
         None => println!("start at login    off"),
     }
-    Ok(())
 }
 
 fn enable() -> Result<(), String> {

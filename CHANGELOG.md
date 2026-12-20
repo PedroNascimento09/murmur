@@ -2,6 +2,25 @@
 
 All notable changes to Murmur are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Python sidecar quality checks in CI (pytest, ruff, mypy).
+- Catalog validation in CI for `catalog/models.json`, `catalog/hashes.json` and manifests.
+- CodeQL static analysis for Rust and Python.
+- YAML issue forms for bug reports and feature requests.
+- GitHub Pages docs site from `docs/`.
+- Release provenance attestations for the installer and the update archive.
+- Demo GIF in the README.
+- `clippy::pedantic` in the workspace lint configuration.
+- Split `screen.rs` and `writer/provider.rs` into smaller modules.
+
+### Changed
+
+- Sidecar licence metadata now matches AGPL-3.0-only.
+- `Security policy` names supported versions and a 7-day acknowledgement.
+
 ## [0.1.0] - 2026-12-20
 
 First public release.

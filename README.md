@@ -25,6 +25,8 @@
   <a href="#build-from-source">Build from source</a>
 </p>
 
+<img src="docs/images/demo.gif" alt="Murmur Home, Dictation, AI Writer and the island listening, in order">
+
 <img src="docs/images/install-steps-dark.png" alt="Install: Download, Run it, Dictate.">
 
 <img src="docs/images/screenshot-home.png" alt="Murmur Home: one big Dictate control, Murmur shortcut, quick note and recent dictations">
@@ -248,6 +250,14 @@ Tagging a version as `v<version>` runs `.github/workflows/release.yml`, which bu
 
 An installed app checks GitHub Releases when it starts, and from **Settings → Check for updates**. It shows the new version with its release notes and installs only after you press **Update now** and then **Restart Murmur**. It verifies the downloaded zip against `SHA256SUMS.txt`, stages it, and replaces the installed files.
 
+Every release also gets a build provenance attestation from GitHub. To verify a downloaded asset:
+
+```sh
+gh attestation verify Murmur-Windows-Setup.exe --repo PedroNascimento09/murmur
+```
+
+The installer is not code-signed yet. See [docs/ROADMAP.md](docs/ROADMAP.md) for what that takes.
+
 ## FAQ
 
 See [docs/FAQ.md](docs/FAQ.md). Short version: Murmur is free and open source, speech runs on your PC in local mode, there is no telemetry, and updates come from GitHub Releases.
@@ -257,6 +267,8 @@ See [docs/FAQ.md](docs/FAQ.md). Short version: Murmur is free and open source, s
 See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). It covers SmartScreen, microphone setup, empty transcripts, paste blocks, provider setup, startup failures, uninstall, and portable mode.
 
 Default shortcuts are in [docs/KEYBOARD-SHORTCUTS.md](docs/KEYBOARD-SHORTCUTS.md). Change them on the Shortcuts page.
+
+Measured speech results are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md). The plan for what comes next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Layout
 

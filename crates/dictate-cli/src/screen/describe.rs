@@ -1,0 +1,815 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use super::{Control, Screen, ANSWER_FOR, MAX_CONTROLS, MAX_VALUE};
+
+pub(super) fn typed(value: Option<&str>) -> String {
+    match value {
+        Some(value) if !value.is_empty() => format!(
+            "Typed the text. The field now reads: \"{}\"",
+            clip(value, MAX_VALUE)
+        ),
+        _ => "Typed the text into the focused field. Dictate could not read it back.".to_string(),
+    }
+}
+
+pub(super) fn parse_id(reference: &str) -> Option<usize> {
+    let trimmed = reference.trim();
+    let digits = trimmed.strip_prefix('#')?;
+    if digits.is_empty() || !digits.chars().all(|character| character.is_ascii_digit()) {
+        return None;
+    }
+    let id = digits.parse::<usize>().ok()?;
+    (id > 0).then_some(id)
+}
+
+pub(super) fn short_kind(kind: &str) -> &str {
+    match kind {
+        "button" => "btn",
+        "link" => "lnk",
+        "field" => "inp",
+        "combo box" => "cmb",
+        "check box" => "chk",
+        "radio button" => "rad",
+        "list item" => "li",
+        "menu item" => "mi",
+        "tree item" => "ti",
+        "text" => "txt",
+        "document" => "doc",
+        "" => "el",
+        other => other,
+    }
+}
+
+/// Visible, enabled, non-duplicate controls numbered from #1. Both the dense
+/// prompt text and `click_control(id=1)` use this same ordering.
+pub(super) fn indexed(controls: &[Control]) -> Vec<(usize, &Control)> {
+    let mut out: Vec<(usize, &Control)> = Vec::new();
+    let mut seen: Vec<(String, String, String)> = Vec::new();
+    for control in controls {
+        if out.len() >= MAX_CONTROLS {
+            break;
+        }
+        if !control.enabled || control.offscreen || control.name.trim().is_empty() {
+            continue;
+        }
+        let key = (
+            fold(&control.kind),
+            fold(&control.name),
+            control.value.clone(),
+        );
+        if seen.iter().any(|known| known == &key) {
+            continue;
+        }
+        seen.push(key);
+        out.push((out.len() + 1, control));
+    }
+    out
+}
+
+pub fn describe(screen: &Screen) -> String {
+    let title = if screen.title.trim().is_empty() {
+        "untitled"
+    } else {
+        screen.title.trim()
+    };
+    let mut out = format!("Window: {title}");
+    if let Some(focused) = screen.controls.iter().find(|control| control.focused) {
+        out.push_str(&format!("\nFocused: {} \"{}\"", focused.kind, focused.name));
+        if !focused.value.is_empty() {
+            out.push_str(&format!(" value \"{}\"", focused.value));
+        }
+    }
+    if !screen.text.trim().is_empty() {
+        out.push_str("\nText:\n");
+        out.push_str(screen.text.trim());
+    }
+    if let Some(scroll) = &screen.scroll {
+        let mut parts: Vec<String> = Vec::new();
+        if scroll.vertical > 0.5 {
+            parts.push(format!("{:.0}% down", scroll.vertical));
+        }
+        if scroll.horizontal > 0.5 {
+            parts.push(format!("{:.0}% right", scroll.horizontal));
+        }
+        if !parts.is_empty() {
+            out.push_str(&format!("\nScroll: {}", parts.join(", ")));
+        }
+    }
+    let entries = indexed(&screen.controls);
+    let mut lines: Vec<String> = Vec::new();
+    for (id, control) in entries {
+        let mut line = format!("#{id} {} \"{}\"", short_kind(&control.kind), control.name);
+        if !control.value.is_empty() {
+            line.push_str(&format!(" val=\"{}\"", control.value));
+        }
+        if control.focused {
+            line.push_str(" (focused)");
+        }
+        lines.push(line);
+    }
+    if !lines.is_empty() {
+        out.push_str("\nControls:\n");
+        out.push_str(&lines.join("\n"));
+    }
+    out
+}
+
+pub(super) fn answer<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(work());
+    });
+    receiver
+        .recv_timeout(ANSWER_FOR)
+        .map_err(|_| "The window did not answer in time.".to_string())?
+}
+
+pub(super) fn clean(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub(super) fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max).collect();
+    out.push('…');
+    out
+}
+
+pub(super) fn fold(text: &str) -> String {
+    clean(&text.to_lowercase())
+}
+
+pub(super) fn pick<'a>(controls: &'a [Control], name: &str) -> Result<&'a Control, String> {
+    if let Some(id) = parse_id(name) {
+        if let Some((_, control)) = indexed(controls)
+            .into_iter()
+            .find(|(index, _)| *index == id)
+        {
+            return Ok(control);
+        }
+        return Err(format!(
+            "No visible control with id #{id}. Visible controls: {}.",
+            visible(controls)
+        ));
+    }
+    let wanted = fold(name);
+    let matches: Vec<&Control> = controls
+        .iter()
+        .filter(|control| control.enabled && !control.offscreen && fold(&control.name) == wanted)
+        .collect();
+    match matches.len() {
+        1 => Ok(matches[0]),
+        0 => Err(format!(
+            "No control named \"{name}\" is available. Visible controls: {}.",
+            visible(controls)
+        )),
+        _ => {
+            let kinds: Vec<String> = matches
+                .iter()
+                .take(3)
+                .map(|control| control.kind.clone())
+                .collect();
+            Err(format!(
+                "More than one control is named \"{name}\" ({}). Say which one.",
+                kinds.join(", ")
+            ))
+        }
+    }
+}
+
+pub(super) fn visible(controls: &[Control]) -> String {
+    let names: Vec<&str> = controls
+        .iter()
+        .filter(|control| control.enabled && !control.offscreen && !control.name.is_empty())
+        .map(|control| control.name.as_str())
+        .take(8)
+        .collect();
+    if names.is_empty() {
+        "none".to_string()
+    } else {
+        names.join(", ")
+    }
+}
+
+pub fn is_destructive(name: &str) -> bool {
+    let folded = fold(name);
+    let tokens: Vec<&str> = folded
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .collect();
+    DESTRUCTIVE.iter().any(|cue| {
+        if is_unspaced(cue) {
+            folded.contains(cue)
+        } else {
+            tokens.iter().any(|token| token == cue)
+        }
+    })
+}
+
+pub(super) fn is_unspaced(cue: &str) -> bool {
+    cue.chars().any(|character| {
+        ('\u{3040}'..='\u{30ff}').contains(&character)
+            || ('\u{4e00}'..='\u{9fff}').contains(&character)
+            || ('\u{ac00}'..='\u{d7af}').contains(&character)
+    })
+}
+
+const DESTRUCTIVE: &[&str] = &[
+    "send",
+    "submit",
+    "delete",
+    "remove",
+    "erase",
+    "discard",
+    "pay",
+    "buy",
+    "purchase",
+    "order",
+    "close",
+    "quit",
+    "exit",
+    "confirm",
+    "unsubscribe",
+    "archive",
+    "block",
+    "report",
+    "reset",
+    "format",
+    "shutdown",
+    "restart",
+    "install",
+    "update",
+    "upgrade",
+    "allow",
+    "accept",
+    "decline",
+    "reject",
+    "cancel",
+    "publish",
+    "post",
+    "share",
+    "upload",
+    "overwrite",
+    "replace",
+    "clear",
+    "trash",
+    "drop",
+    "deploy",
+    "merge",
+    "approve",
+    "sign",
+    "transfer",
+    "withdraw",
+    "donate",
+    "subscribe",
+    "follow",
+    "like",
+    "ok",
+    "okay",
+    "yes",
+    "continue",
+    "proceed",
+    "done",
+    "apply",
+    "finish",
+    "save",
+    "enviar",
+    "eliminar",
+    "apagar",
+    "excluir",
+    "remover",
+    "pagar",
+    "comprar",
+    "fechar",
+    "sair",
+    "confirmar",
+    "cancelar",
+    "publicar",
+    "partilhar",
+    "compartilhar",
+    "arquivar",
+    "bloquear",
+    "denunciar",
+    "repor",
+    "reiniciar",
+    "instalar",
+    "atualizar",
+    "aceitar",
+    "recusar",
+    "transferir",
+    "levantar",
+    "doar",
+    "subscrever",
+    "seguir",
+    "gostar",
+    "sim",
+    "continuar",
+    "concluir",
+    "terminar",
+    "finalizar",
+    "aplicar",
+    "guardar",
+    "salvar",
+    "borrar",
+    "quitar",
+    "cerrar",
+    "salir",
+    "restablecer",
+    "actualizar",
+    "rechazar",
+    "retirar",
+    "suscribir",
+    "sí",
+    "si",
+    "finalizar",
+    "aplicar",
+    "guardar",
+    "envoyer",
+    "supprimer",
+    "effacer",
+    "retirer",
+    "payer",
+    "acheter",
+    "fermer",
+    "quitter",
+    "confirmer",
+    "annuler",
+    "publier",
+    "partager",
+    "archiver",
+    "bloquer",
+    "signaler",
+    "réinitialiser",
+    "redémarrer",
+    "installer",
+    "accepter",
+    "refuser",
+    "transférer",
+    "donner",
+    "s'abonner",
+    "abonner",
+    "actualiser",
+    "suivre",
+    "oui",
+    "continuer",
+    "terminer",
+    "appliquer",
+    "enregistrer",
+    "sauvegarder",
+    "senden",
+    "schicken",
+    "löschen",
+    "entfernen",
+    "bezahlen",
+    "kaufen",
+    "schließen",
+    "beenden",
+    "bestätigen",
+    "abbrechen",
+    "veröffentlichen",
+    "ja",
+    "weiter",
+    "fertig",
+    "abschließen",
+    "anwenden",
+    "speichern",
+    "sichern",
+    "teilen",
+    "archivieren",
+    "blockieren",
+    "melden",
+    "zurücksetzen",
+    "installieren",
+    "aktualisieren",
+    "akzeptieren",
+    "ablehnen",
+    "überweisen",
+    "spenden",
+    "abonnieren",
+    "folgen",
+    "invia",
+    "inviare",
+    "elimina",
+    "cancella",
+    "cancellare",
+    "rimuovi",
+    "rimuovere",
+    "paga",
+    "pagare",
+    "compra",
+    "comprare",
+    "chiudi",
+    "chiudere",
+    "esci",
+    "uscire",
+    "conferma",
+    "confermare",
+    "annulla",
+    "annullare",
+    "pubblica",
+    "condividi",
+    "archivia",
+    "blocca",
+    "segnala",
+    "ripristina",
+    "riavvia",
+    "installa",
+    "aggiorna",
+    "accetta",
+    "rifiuta",
+    "trasferisci",
+    "dona",
+    "iscriviti",
+    "segui",
+    "sì",
+    "si",
+    "continua",
+    "fine",
+    "finisci",
+    "applica",
+    "salva",
+    "verzenden",
+    "versturen",
+    "verwijderen",
+    "wissen",
+    "betalen",
+    "kopen",
+    "sluiten",
+    "afsluiten",
+    "bevestigen",
+    "annuleren",
+    "publiceren",
+    "delen",
+    "archiveren",
+    "blokkeren",
+    "melden",
+    "resetten",
+    "herstarten",
+    "installeren",
+    "bijwerken",
+    "accepteren",
+    "weigeren",
+    "overmaken",
+    "doneren",
+    "abonneren",
+    "volgen",
+    "doorgaan",
+    "verder",
+    "voltooien",
+    "toepassen",
+    "opslaan",
+    "bewaren",
+    "wyślij",
+    "usuń",
+    "usunąć",
+    "skasuj",
+    "zapłać",
+    "kup",
+    "kupić",
+    "zamknij",
+    "wyjdź",
+    "potwierdź",
+    "anuluj",
+    "opublikuj",
+    "udostępnij",
+    "archiwizuj",
+    "zablokuj",
+    "zgłoś",
+    "zresetuj",
+    "zainstaluj",
+    "zaktualizuj",
+    "zaakceptuj",
+    "odrzuć",
+    "przelej",
+    "przekaż",
+    "subskrybuj",
+    "obserwuj",
+    "tak",
+    "dalej",
+    "kontynuuj",
+    "zakończ",
+    "zastosuj",
+    "zapisz",
+    "отправить",
+    "удалить",
+    "стереть",
+    "оплатить",
+    "купить",
+    "закрыть",
+    "выйти",
+    "подтвердить",
+    "отменить",
+    "опубликовать",
+    "поделиться",
+    "архивировать",
+    "заблокировать",
+    "пожаловаться",
+    "сбросить",
+    "перезапустить",
+    "установить",
+    "обновить",
+    "принять",
+    "отклонить",
+    "перевести",
+    "пожертвовать",
+    "подписаться",
+    "да",
+    "продолжить",
+    "готово",
+    "завершить",
+    "применить",
+    "сохранить",
+    "надіслати",
+    "видалити",
+    "стерти",
+    "оплатити",
+    "купити",
+    "закрити",
+    "вийти",
+    "підтвердити",
+    "скасувати",
+    "опублікувати",
+    "поділитися",
+    "архівувати",
+    "заблокувати",
+    "поскаржитися",
+    "скинути",
+    "перезапустити",
+    "встановити",
+    "оновити",
+    "прийняти",
+    "відхилити",
+    "переказати",
+    "пожертвувати",
+    "підписатися",
+    "так",
+    "продовжити",
+    "готово",
+    "завершити",
+    "застосувати",
+    "зберегти",
+    "gönder",
+    "sil",
+    "kaldır",
+    "öde",
+    "satın",
+    "kapat",
+    "çık",
+    "onayla",
+    "iptal",
+    "yayınla",
+    "paylaş",
+    "arşivle",
+    "engelle",
+    "bildir",
+    "sıfırla",
+    "yükle",
+    "güncelle",
+    "kabul",
+    "reddet",
+    "bağışla",
+    "abone",
+    "takip",
+    "evet",
+    "devam",
+    "tamam",
+    "bitir",
+    "uygula",
+    "kaydet",
+    "trimite",
+    "șterge",
+    "sterge",
+    "elimină",
+    "elimin",
+    "plătește",
+    "cumpără",
+    "închide",
+    "ieși",
+    "confirmă",
+    "anulează",
+    "publică",
+    "distribuie",
+    "arhivează",
+    "blochează",
+    "raportează",
+    "resetează",
+    "repornește",
+    "instalează",
+    "actualizează",
+    "acceptă",
+    "refuză",
+    "transferă",
+    "donează",
+    "abonează",
+    "da",
+    "continuă",
+    "termină",
+    "finalizează",
+    "aplică",
+    "salvează",
+    "küldés",
+    "küld",
+    "törlés",
+    "töröl",
+    "fizet",
+    "vásárol",
+    "bezár",
+    "kilép",
+    "megerősít",
+    "mégse",
+    "közzététel",
+    "megosztás",
+    "archivál",
+    "blokkol",
+    "jelentés",
+    "visszaállít",
+    "újraindít",
+    "telepít",
+    "frissít",
+    "elfogad",
+    "elutasít",
+    "átutal",
+    "adományoz",
+    "feliratkozik",
+    "követ",
+    "igen",
+    "folytatás",
+    "kész",
+    "befejezés",
+    "alkalmaz",
+    "mentés",
+    "kirim",
+    "hapus",
+    "bayar",
+    "beli",
+    "tutup",
+    "keluar",
+    "konfirmasi",
+    "batal",
+    "publikasikan",
+    "bagikan",
+    "arsipkan",
+    "blokir",
+    "laporkan",
+    "pasang",
+    "perbarui",
+    "terima",
+    "tolak",
+    "donasi",
+    "berlangganan",
+    "ikuti",
+    "ya",
+    "lanjut",
+    "selesai",
+    "terapkan",
+    "simpan",
+    "إرسال",
+    "حذف",
+    "دفع",
+    "شراء",
+    "إغلاق",
+    "خروج",
+    "تأكيد",
+    "إلغاء",
+    "نشر",
+    "مشاركة",
+    "أرشفة",
+    "حظر",
+    "إبلاغ",
+    "تثبيت",
+    "تحديث",
+    "قبول",
+    "رفض",
+    "تحويل",
+    "تبرع",
+    "اشتراك",
+    "متابعة",
+    "نعم",
+    "تم",
+    "إنهاء",
+    "تطبيق",
+    "حفظ",
+    "भेजें",
+    "भेजना",
+    "हटाएं",
+    "मिटाएं",
+    "भुगतान",
+    "खरीदें",
+    "बंद",
+    "पुष्टि",
+    "रद्द",
+    "प्रकाशित",
+    "साझा",
+    "संग्रह",
+    "ब्लॉक",
+    "रिपोर्ट",
+    "रीसेट",
+    "इंस्टॉल",
+    "अपडेट",
+    "स्वीकार",
+    "अस्वीकार",
+    "स्थानांतर",
+    "दान",
+    "सदस्यता",
+    "फ़ॉलो",
+    "हाँ",
+    "हां",
+    "जारी",
+    "पूर्ण",
+    "सहेजें",
+    "लागू",
+    "发送",
+    "提交",
+    "删除",
+    "移除",
+    "付款",
+    "支付",
+    "购买",
+    "关闭",
+    "退出",
+    "确认",
+    "取消",
+    "发布",
+    "分享",
+    "归档",
+    "屏蔽",
+    "举报",
+    "重置",
+    "重启",
+    "安装",
+    "更新",
+    "接受",
+    "拒绝",
+    "转账",
+    "捐赠",
+    "订阅",
+    "关注",
+    "是",
+    "好",
+    "确定",
+    "继续",
+    "完成",
+    "保存",
+    "应用",
+    "送信",
+    "削除",
+    "支払",
+    "購入",
+    "閉じる",
+    "終了",
+    "確認",
+    "キャンセル",
+    "公開",
+    "共有",
+    "アーカイブ",
+    "ブロック",
+    "報告",
+    "リセット",
+    "再起動",
+    "インストール",
+    "更新",
+    "承認",
+    "拒否",
+    "振込",
+    "寄付",
+    "登録",
+    "フォロー",
+    "はい",
+    "続行",
+    "完了",
+    "保存",
+    "適用",
+    "보내기",
+    "전송",
+    "삭제",
+    "제거",
+    "결제",
+    "구매",
+    "닫기",
+    "종료",
+    "확인",
+    "취소",
+    "게시",
+    "공유",
+    "보관",
+    "차단",
+    "신고",
+    "재설정",
+    "설치",
+    "업데이트",
+    "수락",
+    "거부",
+    "이체",
+    "기부",
+    "구독",
+    "팔로우",
+    "예",
+    "네",
+    "계속",
+    "완료",
+    "저장",
+    "적용",
+];

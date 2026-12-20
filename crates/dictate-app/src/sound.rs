@@ -74,12 +74,14 @@ fn output(bytes: Vec<u8>) {
     const SND_NODEFAULT: u32 = 0x0002;
     const SND_MEMORY: u32 = 0x0004;
     static HOLD: Mutex<Vec<u8>> = Mutex::new(Vec::new());
-    let mut hold = HOLD.lock().unwrap_or_else(|error| error.into_inner());
+    let mut hold = HOLD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     unsafe {
         PlaySoundW(std::ptr::null(), std::ptr::null_mut(), SND_ASYNC);
         *hold = bytes;
         PlaySoundW(
-            hold.as_ptr() as *const u16,
+            hold.as_ptr().cast::<u16>(),
             std::ptr::null_mut(),
             SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
         );

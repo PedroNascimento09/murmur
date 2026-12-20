@@ -129,7 +129,7 @@ mod imp {
         }
         let mut process = 0u32;
         unsafe {
-            GetWindowThreadProcessId(window, &mut process);
+            GetWindowThreadProcessId(window, &raw mut process);
         }
         process != 0 && process == unsafe { GetCurrentProcessId() }
     }
@@ -337,9 +337,9 @@ mod imp {
                 "input watch listening: human input pauses the writer and clears annotations",
             );
             let mut message: Message = std::mem::zeroed();
-            while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
-                TranslateMessage(&message);
-                DispatchMessageW(&message);
+            while GetMessageW(&raw mut message, std::ptr::null_mut(), 0, 0) > 0 {
+                TranslateMessage(&raw const message);
+                DispatchMessageW(&raw const message);
             }
         });
     }
