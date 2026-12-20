@@ -4,4 +4,4 @@ This repo keeps docs in `docs/`. `.github/workflows/pages.yml` builds and deploy
 
 One manual step: in the repo Settings, go to Pages and choose "GitHub Actions" as the source. Then set the repo About URL to the published URL.
 
-`docs/index.md` is the home page and `docs/_config.yml` sets the theme. Add new docs to `docs/index.md` so they are reachable.
+`docs/index.html` is the home page: a standalone storytelling page with its own embedded CSS and JS and no external requests. `docs/_config.yml` sets the theme for the other `.md` pages. Add new docs links to the final chapter of `docs/index.html` so they are reachable.

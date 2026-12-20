@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Murmur — Your computer, on voice</title>
+<meta name="description" content="Murmur is open-source voice dictation and a desktop co-pilot for Windows. Speech runs on your PC. No telemetry. Free under AGPL-3.0.">
+<style>
+:root{
+  --paper:#faf7f1; --paper-2:#f2ece1; --ink:#1c1917; --ink-2:#44403c;
+  --coral:#e2543e; --coral-soft:#fdeee9; --teal:#177e7b; --teal-soft:#e6f2f1;
+  --gold:#b58a2a; --line:#e5ded0; --card:#fffdf9;
+  --serif:Georgia,"Times New Roman",serif; --sans:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:84px}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:17px;line-height:1.65}
+::selection{background:var(--coral);color:#fff}
+.skiplink{position:fixed;top:-60px;left:16px;z-index:99;background:var(--ink);color:#fff;padding:8px 16px;border-radius:6px;transition:top .2s}
+.skiplink:focus{top:16px;color:#fff}
+
+/* progress + nav */
+.bar{position:fixed;inset:0 0 auto 0;height:4px;background:transparent;z-index:50}
+.bar span{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--coral),var(--gold));transition:width .1s linear}
+.nav{position:sticky;top:0;z-index:40;background:color-mix(in srgb,var(--paper) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.nav-inner{max-width:1180px;margin:auto;padding:10px 20px;display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.brand{font-family:var(--serif);font-weight:700;font-size:22px;letter-spacing:.2px;color:var(--ink);text-decoration:none}
+.brand em{font-style:normal;color:var(--coral)}
+.chips{display:flex;gap:6px;margin-left:auto;flex-wrap:wrap}
+.chips a{font-size:13px;color:var(--ink-2);text-decoration:none;padding:6px 12px;border-radius:999px;border:1px solid transparent}
+.chips a:hover{border-color:var(--line);background:var(--card)}
+.chips a.on{border-color:var(--coral);background:var(--coral-soft);color:var(--coral);font-weight:600}
+
+/* layout */
+.wrap{max-width:1180px;margin:auto;padding:0 20px}
+.hero{padding:56px 0 8px}
+.eyebrow{font-size:13px;letter-spacing:.22em;text-transform:uppercase;color:var(--coral);font-weight:700;margin:0 0 14px}
+h1{font-family:var(--serif);font-size:clamp(44px,7vw,84px);line-height:1.02;margin:0 0 18px;font-weight:700;letter-spacing:-1.5px}
+h1 .thin{font-weight:400;font-style:italic;color:var(--ink-2)}
+.lede{font-size:clamp(18px,2.4vw,22px);color:var(--ink-2);max-width:62ch;margin:0 0 26px}
+.cta{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:30px}
+.btn{font-weight:700;font-size:15px;text-decoration:none;padding:13px 24px;border-radius:10px;display:inline-block}
+.btn-coral{background:var(--coral);color:#fff}.btn-coral:hover{background:#c84834}
+.btn-ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}.btn-ghost:hover{border-color:#d8cdb4}
+.hero-art{border-radius:16px;overflow:hidden;border:1px solid var(--line);box-shadow:0 24px 60px -24px rgba(28,25,23,.25)}
+.hero-art img{display:block;width:100%;height:auto}
+.scroll-cue{margin:22px 0 0;font-size:14px;color:var(--ink-2)}
+.scroll-cue a{color:var(--teal);font-weight:600}
+
+.chapter{padding:88px 0 8px}
+.grid{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:56px;align-items:start}
+.visual{position:sticky;top:96px;border-radius:16px;overflow:hidden;border:1px solid var(--line);background:var(--card);box-shadow:0 18px 44px -20px rgba(28,25,23,.22)}
+.visual img{display:block;width:100%;height:auto}
+.visual .stack{position:relative}
+.visual .stack img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:top center;opacity:0;transition:opacity .6s ease,transform .6s ease;transform:scale(1.02)}
+.visual .stack img.on{opacity:1;transform:scale(1);position:relative}
+.visual figcaption{font-size:13px;color:var(--ink-2);padding:10px 16px;background:var(--card);border-top:1px solid var(--line)}
+.kicker{font-size:13px;letter-spacing:.22em;text-transform:uppercase;color:var(--teal);font-weight:700;margin:0 0 10px}
+h2{font-family:var(--serif);font-size:clamp(32px,4.4vw,52px);line-height:1.08;margin:0 0 16px;letter-spacing:-.8px}
+h2 .n{color:var(--coral)}
+.step{border-top:1px solid var(--line);padding:20px 0}
+.step:first-of-type{margin-top:26px}
+.step h3{font-size:18px;margin:0 0 6px}
+.step h3 .k{font-family:var(--serif);color:var(--coral);font-style:italic;margin-right:10px}
+.step p{margin:0;color:var(--ink-2);max-width:56ch}
+.step .say{margin:14px 0 0;padding:14px 18px;background:var(--card);border:1px solid var(--line);border-radius:12px;font-style:italic;color:var(--ink)}
+.step .say small{display:block;font-style:normal;font-size:13px;color:var(--ink-2);margin-top:6px}
+.step kbd{background:var(--ink);color:#fff;font-family:inherit;font-size:13px;padding:2px 8px;border-radius:6px;white-space:nowrap}
+.numbers{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin:28px 0 8px}
+.metric{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}
+.metric b{font-family:var(--serif);font-size:34px;display:block;line-height:1}
+.metric span{font-size:13px;color:var(--ink-2)}
+.note{font-size:13px;color:var(--ink-2);margin:10px 0 0}
+.reveal{opacity:0;transform:translateY(18px);transition:opacity .7s ease,transform .7s ease}
+.reveal.on{opacity:1;transform:none}
+
+.final{margin:96px 0 0;background:var(--ink);color:#f5efe4;border-radius:20px;padding:clamp(32px,6vw,72px);text-align:center}
+.final h2{color:#f5efe4}
+.final p{color:#d6cfc2;max-width:58ch;margin:0 auto 26px}
+.final .cta{justify-content:center}
+.final .btn-ghost{background:transparent;color:#f5efe4;border-color:#57534e}
+.more{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;margin-top:26px}
+.more a{color:#f5efe4;font-size:14px;text-decoration:none;border-bottom:1px solid #57534e;padding-bottom:2px}
+footer{padding:32px 0 56px;color:var(--ink-2);font-size:14px}
+footer a{color:var(--teal);font-weight:600}
+@media (max-width:920px){
+  .grid{grid-template-columns:1fr;gap:24px}
+  .visual{position:static;top:auto;max-width:640px}
+  .numbers{grid-template-columns:1fr 1fr}
+  .chips{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  .reveal{opacity:1;transform:none;transition:none}
+  .visual .stack img{transition:none}
+}
+</style>
+</head>
+<body>
+<a class="skiplink" href="#story">Skip to the story</a>
+<div class="bar" aria-hidden="true"><span id="progress"></span></div>
+
+<nav class="nav" aria-label="Story chapters">
+  <div class="nav-inner">
+    <a class="brand" href="#top">Murmur<em>.</em></a>
+    <div class="chips" id="chips">
+      <a href="#listen">Listen</a><a href="#anywhere">Anywhere</a><a href="#cleanup">Cleanup</a>
+      <a href="#writer">AI Writer</a><a href="#copilot">Co-pilot</a><a href="#privacy">Privacy</a><a href="#start">Start</a>
+    </div>
+    <a href="https://github.com/PedroNascimento09/murmur/releases/latest" class="btn btn-coral" style="padding:8px 18px">Download</a>
+  </div>
+</nav>
+
+<header class="hero wrap" id="top">
+  <p class="eyebrow">Windows 10 &amp; 11 · Free &amp; open source · Speech on your PC</p>
+  <h1>Your computer,<br><span class="thin">on voice.</span></h1>
+  <p class="lede">Hold a shortcut. Say the sentence. Clean words land where your cursor already is — in any app. When you want more, the same voice asks for a reply, a rewrite, or a whole task done on screen.</p>
+  <div class="cta">
+    <a class="btn btn-coral" href="https://github.com/PedroNascimento09/murmur/releases/latest">Download for Windows</a>
+    <a class="btn btn-ghost" href="#story">Read the story ↓</a>
+  </div>
+  <figure class="hero-art">
+    <img src="images/banner.png" alt="Murmur — your computer, on voice" width="1600" height="900">
+  </figure>
+  <p class="scroll-cue">Scroll. Each chapter is one idea, with the actual window you will use. <a href="COMMANDS.html">Prefer commands?</a></p>
+</header>
+
+<main id="story" class="wrap">
+
+<section class="chapter" id="listen" data-chip>
+  <div class="grid">
+    <div class="reveal">
+      <p class="kicker">Chapter 01 — Listen</p>
+      <h2>You talk. <span class="n">Murmur listens.</span></h2>
+      <div class="step"><h3><span class="k">a.</span>Hold the shortcut</h3><p>Hold <kbd>Ctrl+Alt+D</kbd>. A small island shows the sound level. Release to stop. A tap opens options instead: Start, language, tone, Cleanup.</p></div>
+      <div class="step"><h3><span class="k">b.</span>Or go hands-free</h3><p>Press <kbd>Ctrl+Alt+Shift+D</kbd> once to start, once to stop. Nothing has to be held.</p></div>
+      <div class="step"><h3><span class="k">c.</span>Escape always works</h3><p><kbd>Esc</kbd> dismisses the island. Undo is <kbd>Ctrl+Alt+Z</kbd>. You are never stuck.</p>
+        <p class="say">“Good morning, thanks for the update.”<small>Hold <kbd>Ctrl+Alt+D</kbd>, say it, let go.</small></p>
+      </div>
+    </div>
+    <figure class="visual reveal" data-vis="listen">
+      <div class="stack"><img src="images/island-listening.png" alt="Murmur island listening" class="on" width="468" height="178"></div>
+      <figcaption>The island listens without taking focus from your app.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="chapter" id="anywhere" data-chip>
+  <div class="grid">
+    <div class="reveal">
+      <p class="kicker">Chapter 02 — Words land anywhere</p>
+      <h2>Typed <span class="n">for you.</span></h2>
+      <div class="step"><h3><span class="k">a.</span>Choose how it lands</h3><p><b>Paste</b> is fastest. <b>Type</b> is for apps where paste is blocked. <b>Clipboard</b> lets you press <kbd>Ctrl+V</kbd> yourself.</p></div>
+      <div class="step"><h3><span class="k">b.</span>Your clipboard survives</h3><p>Paste delivery restores your earlier clipboard about a fifth of a second after the target app reads the text. Ditto for undo, history, notes and live captions.</p></div>
+      <div class="step"><h3><span class="k">c.</span>Where it goes</h3><p>The focused window. No cursor moves, no menus opened, no mouse taken away.</p></div>
+    </div>
+    <figure class="visual reveal" data-vis="anywhere">
+      <div class="stack"><img src="images/screenshot-home.png" alt="Murmur Home with a big Dictate control" class="on" width="1600" height="1112"></div>
+      <figcaption>Home: one big Dictate control, the shortcut, a quick note, recent dictations.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="chapter" id="cleanup" data-chip>
+  <div class="grid">
+    <div class="reveal">
+      <p class="kicker">Chapter 03 — Cleanup</p>
+      <h2>Your words, <span class="n">tidied.</span></h2>
+      <div class="step"><h3><span class="k">a.</span>Local rules first</h3><p>Fillers out, grammar and punctuation fixed, tone set to formal, casual or excited. Personal vocabulary and snippets are yours to keep.</p></div>
+      <div class="step"><h3><span class="k">b.</span>A model only when you say so</h3><p>Model-backed rewriting is optional and off until you enable it. Local rules run either way.</p></div>
+      <div class="step"><h3><span class="k">c.</span>See every change</h3><p>The Cleanup page shows what changed and why, so nothing is silently rewritten.</p></div>
+    </div>
+    <figure class="visual reveal" data-vis="cleanup">
+      <div class="stack"><img src="images/screenshot-cleanup.png" alt="Cleanup page with fillers, grammar, tone, vocabulary and snippets" class="on" width="1600" height="1112"></div>
+      <figcaption>Cleanup: fillers, grammar, tone, vocabulary, snippets.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="chapter" id="writer" data-chip>
+  <div class="grid">
+    <div class="reveal">
+      <p class="kicker">Chapter 04 — AI Writer</p>
+      <h2>Writing, <span class="n">at the cursor.</span></h2>
+      <div class="step"><h3><span class="k">a.</span>Ask in plain words</h3><p>Start listening with <kbd>Ctrl+Alt+M</kbd> in any app and ask for text. The selection and window context go with the request.</p>
+        <p class="say">“Write a short reply to this email.”<small>Or: “Rewrite this in a formal tone.” · “Translate this to English.”</small></p></div>
+      <div class="step"><h3><span class="k">b.</span>Bring your own model</h3><p>Local GGUF with llama-server, Ollama, LM Studio or LocalAI on your PC — or OpenAI, Anthropic, Gemini, OpenRouter, Groq, Mistral and more. Keys stay in Windows protection, never in a plain settings file.</p></div>
+      <div class="step"><h3><span class="k">c.</span>Nothing lands silently</h3><p>If focus moved, or you asked for a draft first, the text waits for you to press Confirm.</p></div>
+    </div>
+    <figure class="visual reveal" data-vis="writer">
+      <div class="stack"><img src="images/screenshot-ai-writer.png" alt="AI Writer page with provider and try-it box" class="on" width="1600" height="1112"></div>
+      <figcaption>AI Writer: provider, try-it box, insert at cursor.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="chapter" id="copilot" data-chip>
+  <div class="grid">
+    <div class="reveal">
+      <p class="kicker">Chapter 05 — Murmur co-pilot</p>
+      <h2>It acts <span class="n">with you.</span></h2>
+      <div class="step"><h3><span class="k">a.</span>It sees the screen</h3><p>Accessibility tree first, vision and OCR on demand. Controls are numbered, so the model can click, type, scroll and drag with batches you can follow.</p></div>
+      <div class="step"><h3><span class="k">b.</span>It confirms the risky parts</h3><p>Destructive or unnamed actions wait for your go-ahead. Touch the mouse or keyboard, or press <kbd>Esc</kbd>, and the task stops. Notes draw on a click-through overlay that never takes focus.</p></div>
+      <div class="step"><h3><span class="k">c.</span>It remembers</h3><p>Task memory lets Continue pick a task back up where it stopped.</p>
+        <p class="say">“Circle the Save button.” · “Write on screen: the meeting starts at ten.”<small>Reflexes answer “pause, resume, stop” instantly, without a model.</small></p></div>
+    </div>
+    <figure class="visual reveal" data-vis="copilot">
+      <div class="stack"><img src="images/screenshot-murmur.png" alt="Murmur page with co-pilot dot, position and task memory" class="on" width="1600" height="1112"></div>
+      <figcaption>Murmur: co-pilot dot, position, task memory.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="chapter" id="privacy" data-chip>
+  <div class="grid">
+    <div class="reveal">
+      <p class="kicker">Chapter 06 — Privacy, in numbers</p>
+      <h2>On your PC. <span class="n">Proved.</span></h2>
+      <div class="step"><h3><span class="k">a.</span>Local by default</h3><p>In local mode audio, transcripts and prompts stay on the machine. The only automatic network call is the update check to GitHub Releases — no audio, no identifiers, no telemetry.</p></div>
+      <div class="step"><h3><span class="k">b.</span>Measured, not promised</h3><p>Recorded Portuguese speech on the test machine. Details and method in <a href="BENCHMARKS.html">Benchmarks</a>.</p>
+        <div class="numbers">
+          <div class="metric"><b>0.243</b><span>word error · Parakeet TDT 0.6B v3 · Portuguese</span></div>
+          <div class="metric"><b>0.21</b><span>real-time factor · faster than speaking</span></div>
+          <div class="metric"><b>0</b><span>telemetry endpoints, trackers or crash reports</span></div>
+        </div>
+        <p class="note">Every language claim names the model, the result and the machine. If a language was not measured, it is not claimed.</p>
+      </div>
+    </div>
+    <figure class="visual reveal" data-vis="privacy">
+      <div class="stack"><img src="images/local-by-default.png" alt="Local by default — your voice goes to your PC, not the cloud" class="on" width="1600" height="600"></div>
+      <figcaption>Local by default: your voice goes to your PC, not the cloud.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="chapter final" id="start" data-chip>
+  <div class="reveal">
+    <p class="kicker" style="color:#ffb3a3">Chapter 07 — Start</p>
+    <h2>Download. Run it. Dictate.</h2>
+    <p>Windows 10 or 11, 64-bit. The installer is per-user and needs no administrator rights. First run asks for a microphone, a voice model, and how AI Writer and Murmur should think. You can skip and finish later in Settings → Health check.</p>
+    <div class="cta">
+      <a class="btn btn-coral" href="https://github.com/PedroNascimento09/murmur/releases/latest">Download for Windows</a>
+      <a class="btn btn-ghost" href="https://github.com/PedroNascimento09/murmur">View the source</a>
+    </div>
+    <div class="more">
+      <a href="COMMANDS.html">Commands</a><a href="KEYBOARD-SHORTCUTS.html">Shortcuts</a><a href="FAQ.html">FAQ</a>
+      <a href="TROUBLESHOOTING.html">Troubleshooting</a><a href="BENCHMARKS.html">Benchmarks</a><a href="ROADMAP.html">Roadmap</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="wrap">
+  <p>Murmur is free and open source under AGPL-3.0. Every release ships <code>SHA256SUMS.txt</code> so you can verify the download. The installer is unsigned, so SmartScreen may warn — choose More info → Run anyway. <a href="https://github.com/PedroNascimento09/murmur#readme">README</a> · <a href="https://github.com/PedroNascimento09/murmur/releases/latest">Releases</a></p>
+</footer>
+
+<script>
+(function(){
+  var progress=document.getElementById("progress");
+  function onScroll(){
+    var h=document.documentElement;
+    var max=h.scrollHeight-h.clientHeight;
+    progress.style.width=(max>0?(h.scrollTop/max)*100:0)+"%";
+  }
+  document.addEventListener("scroll",onScroll,{passive:true});
+  onScroll();
+
+  var revealEls=document.querySelectorAll(".reveal");
+  if("IntersectionObserver" in window){
+    var io=new IntersectionObserver(function(entries){
+      entries.forEach(function(e){
+        if(e.isIntersecting){e.target.classList.add("on");io.unobserve(e.target);}
+      });
+    },{threshold:.12});
+    revealEls.forEach(function(el){io.observe(el);});
+  } else { revealEls.forEach(function(el){el.classList.add("on");}); }
+
+  var sections=document.querySelectorAll("[data-chip]");
+  var chips=document.querySelectorAll("#chips a");
+  if("IntersectionObserver" in window){
+    var nav=new IntersectionObserver(function(entries){
+      entries.forEach(function(e){
+        if(!e.isIntersecting) return;
+        var id=e.target.id;
+        chips.forEach(function(c){
+          c.classList.toggle("on",c.getAttribute("href")==="#"+id);
+        });
+      });
+    },{rootMargin:"-40% 0px -55% 0px"});
+    sections.forEach(function(s){nav.observe(s);});
+  }
+})();
+</script>
+</body>
+</html>
