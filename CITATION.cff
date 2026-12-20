@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+title: Murmur
+message: "If you use this software, please cite it as below."
+type: software
+authors:
+  - name: "Pedro Nascimento"
+    github: PedroNascimento09
+repository-code: https://github.com/PedroNascimento09/murmur
+url: https://github.com/PedroNascimento09/murmur
+license: AGPL-3.0-only
+version: 0.1.0
+date-released: 2026-12-20

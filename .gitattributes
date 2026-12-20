@@ -1,0 +1,16 @@
+# Keep text files with LF endings on every platform.
+* text=auto eol=lf
+
+# Binary assets stay binary.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.exe binary
+*.dll binary
+*.zip binary
+*.onnx binary
+*.gguf binary
+*.wav binary
+*.pdf binary

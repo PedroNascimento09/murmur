@@ -27,6 +27,28 @@
 
 <img src="docs/images/screenshot-home.png" alt="Murmur Home: one big Dictate control, Murmur shortcut, quick note and recent dictations">
 
+<details>
+<summary><strong>Contents</strong></summary>
+
+- [Two voices, one app](#two-voices-one-app)
+- [Why Murmur](#why-murmur)
+- [Install](#install)
+- [Dictation and AI Writer](#dictation-and-ai-writer)
+- [Murmur Desktop Co-Pilot](#murmur-desktop-co-pilot)
+- [Bring your own model](#bring-your-own-model)
+- [Security and privacy](#security-and-privacy)
+- [Architecture](#architecture)
+- [Build from source](#build-from-source)
+- [Releases and updates](#releases-and-updates)
+- [Layout](#layout)
+- [FAQ](#faq)
+- [Troubleshooting](#troubleshooting)
+- [Contribute](#contribute)
+- [Credits](#credits)
+- [License](#license)
+
+</details>
+
 ## Two voices, one app
 
 **Dictate** gets your words into any app, at the speed you talk. Hold or tap a shortcut, speak, and clean text lands where your cursor is. **Murmur** is the co-pilot: say what you want done, and it works the app in front of you, on your screen, with your confirmation before anything risky.
@@ -207,6 +229,16 @@ Tagging a version as `v<version>` runs `.github/workflows/release.yml`, which bu
 | `SHA256SUMS.txt` | SHA-256 checksums for the setup and the update archive. |
 
 An installed app checks GitHub Releases when it starts, and from **Settings → Check for updates**. It shows the new version with its release notes and installs only after you press **Update now** and then **Restart Murmur**. It verifies the downloaded zip against `SHA256SUMS.txt`, stages it, and replaces the installed files.
+
+## FAQ
+
+See [docs/FAQ.md](docs/FAQ.md). Short version: Murmur is free and open source, speech runs on your PC in local mode, there is no telemetry, and updates come from GitHub Releases.
+
+## Troubleshooting
+
+See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). It covers SmartScreen, microphone setup, empty transcripts, paste blocks, provider setup, startup failures, uninstall, and portable mode.
+
+Default shortcuts are in [docs/KEYBOARD-SHORTCUTS.md](docs/KEYBOARD-SHORTCUTS.md). Change them on the Shortcuts page.
 
 ## Layout
 
