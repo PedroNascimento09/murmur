@@ -19,7 +19,11 @@ All notable changes to Murmur are documented here. The format follows [Keep a Ch
 ### Changed
 
 - Sidecar licence metadata now matches AGPL-3.0-only.
-- `Security policy` names supported versions and a 7-day acknowledgement.
+- Security policy names supported versions and a 7-day acknowledgement.
+
+### Security
+
+- Updated `serde_json`, `url`, `cookie` and `zip` to versions without known advisories reported by `cargo audit`.
 
 ## [0.1.0] - 2026-12-20
 
