@@ -223,6 +223,13 @@ An installed app checks GitHub Releases when it starts, and from **Settings → 
 - Speech recognition builds on [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and [Silero VAD](https://github.com/snakers4/silero-vad).
 - The desktop shell is built with [Tauri](https://tauri.app).
 
+## Contribute
+
+- [CONTRIBUTING.md](CONTRIBUTING.md) - how to set up, run checks, and open a pull request.
+- [CHANGELOG.md](CHANGELOG.md) - what changed in each version.
+- [SECURITY.md](SECURITY.md) - how to report a security issue privately.
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) - the community standard.
+
 ## License
 
 AGPL-3.0-only. See [LICENSE](LICENSE) and [NOTICE](NOTICE); source files carry SPDX headers.

@@ -74,7 +74,7 @@ jobs:
             release/Murmur-Windows-Setup.exe \
             release/dictate-windows.zip \
             release/SHA256SUMS.txt \
-            --title "Murmur $GITHUB_REF_NAME" \
+            --title "Murmur ${GITHUB_REF_NAME#v}" \
             --generate-notes \
             --verify-tag \
             "${flags[@]}"
