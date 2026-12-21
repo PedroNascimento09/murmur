@@ -73,7 +73,7 @@ class HelpersTest(unittest.TestCase):
 
     def test_resample_is_a_no_op_at_the_same_rate(self):
         result = resample([0.1, 0.2, 0.3], 16_000, 16_000).tolist()
-        for actual, expected in zip(result, [0.1, 0.2, 0.3]):
+        for actual, expected in zip(result, [0.1, 0.2, 0.3], strict=False):
             self.assertAlmostEqual(actual, expected, places=6)
 
     def test_rms_detects_silence_and_level(self):

@@ -347,7 +347,7 @@ def install_csm() -> None:
         raise SystemExit(
             "the CSM-1B weights are gated and need huggingface_hub to fetch them: "
             f"pip install huggingface_hub ({error})"
-        )
+        ) from error
     try:
         snapshot_download(
             repo_id=CSM_REPO,
@@ -359,7 +359,7 @@ def install_csm() -> None:
             "the CSM-1B weights are gated: accept the card at "
             "https://huggingface.co/sesame/csm-1b and save a read token in "
             f"Settings, Licences ({error})"
-        )
+        ) from error
     if not (MODELS / "csm" / "config.json").is_file():
         raise SystemExit("the CSM-1B download is incomplete: config.json is missing")
 
@@ -486,7 +486,7 @@ def install_pack(source: str, target: str) -> None:
     try:
         installed = packs.install(source, target)
     except packs.PackError as error:
-        raise SystemExit(f"cannot install the {source}->{target} package: {error}")
+        raise SystemExit(f"cannot install the {source}->{target} package: {error}") from error
     print(f"installed {source}->{target} in {installed}")
 
 

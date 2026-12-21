@@ -281,7 +281,7 @@ class EditTests(unittest.TestCase):
             with self.subTest(base=base):
                 seen = []
 
-                def transport(url, headers, payload, timeout):
+                def transport(url, headers, payload, timeout, seen=seen):
                     seen.append(url)
                     return openai_reply("Olá.")
 

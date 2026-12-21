@@ -10,6 +10,7 @@ import wave
 from pathlib import Path
 
 import numpy as np
+import contextlib
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -60,10 +61,8 @@ def tree_mb() -> float:
 
     total = psutil.Process().memory_info().rss
     for child in psutil.Process().children(recursive=True):
-        try:
+        with contextlib.suppress(psutil.Error):
             total += child.memory_info().rss
-        except psutil.Error:
-            pass
     return round(total / (1024 * 1024), 1)
 
 

@@ -22,7 +22,7 @@ def rms(samples) -> float:
 
 def common_prefix(left, right) -> int:
     count = 0
-    for first, second in zip(left, right):
+    for first, second in zip(left, right, strict=False):
         if first != second:
             break
         count += 1
@@ -33,7 +33,7 @@ def agreement(hypotheses: list[list[str]]) -> int:
     if not hypotheses:
         return 0
     count = 0
-    for words in zip(*hypotheses):
+    for words in zip(*hypotheses, strict=False):
         if len(set(words)) != 1:
             break
         count += 1
@@ -305,9 +305,7 @@ class StreamingSession:
 
         if self.audio_seconds - self._decoded_seconds >= self.decode_every:
             events.extend(self._decode())
-        if self.audio_seconds >= self.segment_seconds:
-            events.extend(self._finalize())
-        elif (
+        if self.audio_seconds >= self.segment_seconds or (
             self._speech
             and self.audio_seconds >= self.min_audio_seconds
             and self._silence_seconds >= self.silence_seconds

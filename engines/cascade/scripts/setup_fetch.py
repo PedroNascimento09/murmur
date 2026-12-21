@@ -9,6 +9,7 @@ import urllib.request
 from pathlib import Path
 
 from setup_data import *
+import contextlib
 
 def metadata(repo: str, path: str) -> tuple[str | None, int]:
     directory = path.rsplit("/", 1)[0] if "/" in path else ""
@@ -50,7 +51,7 @@ def progress(target: Path, written: int, size: int | None, done: bool = False) -
     share = f"{written * 100 / size:.0f}%" if size else size_words(written)
     total = f" of {size_words(size)}" if size else ""
     print(f"download  {target.name} {share}{total}", flush=True)
-    try:
+    with contextlib.suppress(OSError):
         PROGRESS.write_text(
             json.dumps(
                 {
@@ -63,8 +64,6 @@ def progress(target: Path, written: int, size: int | None, done: bool = False) -
             ),
             encoding="utf-8",
         )
-    except OSError:
-        pass
 
 
 def download(

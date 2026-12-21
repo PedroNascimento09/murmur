@@ -107,8 +107,8 @@ FILLERS = {
 STOPWORDS = {
     "o", "a", "os", "as", "um", "uma", "uns", "umas", "de", "do", "da", "dos", "das",
     "para", "por", "com", "em", "no", "na", "nos", "nas", "e", "ou", "que", "se",
-    "me", "te", "lhe", "nos", "eu", "tu", "ele", "ela", "nós", "eles", "elas",
-    "the", "a", "an", "of", "to", "for", "with", "in", "on", "and", "or", "that",
+    "me", "te", "lhe", "eu", "tu", "ele", "ela", "nós", "eles", "elas",
+    "the", "an", "of", "to", "for", "with", "in", "on", "and", "or", "that",
     "i", "you", "he", "she", "we", "they", "it", "is", "are", "was", "were",
 }
 
