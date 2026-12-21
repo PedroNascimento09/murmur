@@ -25,6 +25,18 @@ Murmur is a local-first Windows app. In local mode, audio never leaves the machi
 
 The update check to GitHub Releases is the only automatic network call. It sends no audio, no identifiers, and no telemetry.
 
+## Verifying a release
+
+Every release publishes `SHA256SUMS.txt`, a Sigstore signature for it, and a provenance attestation. Verify the checksums and the signature before you install:
+
+```sh
+sha256sum -c SHA256SUMS.txt
+cosign verify-blob --bundle SHA256SUMS.txt.sig --certificate SHA256SUMS.txt.pem --certificate-identity-regexp 'https://github.com/PedroNascimento09/Dictate/.*' --certificate-oidc-issuer https://github.com SHA256SUMS.txt
+gh attestation verify Murmur-Windows-Setup.exe --repo PedroNascimento09/Dictate
+```
+
+The app also checks the downloaded archive against `SHA256SUMS.txt` before it installs anything.
+
 ## Out of scope
 
 - Reports that need you to run untrusted models or CLI agents with access to your secrets.

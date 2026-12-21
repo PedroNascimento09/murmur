@@ -13,8 +13,6 @@
 
 ## Needs a person
 
-1. **Code signing:** buy or use a code-signing certificate. Add a `signtool sign` step to `release.yml` before the NSIS build. Until then SmartScreen warns.
-3. **Release signing key:** for a second check beyond the SHA-256 file and the provenance attestation, add Sigstore/cosign or minisign to `release.yml` and verify it in `crates/dictate-cli/src/update/install.rs`.
-4. **GitHub labels:** the YAML issue forms use `good first issue` and `help wanted`. Create both labels in the repo.
-5. **Demo recording:** the README GIF cycles static screenshots today. Replace `docs/images/demo.gif` with a real 15-second recording of dictation landing in an app when you have one.
-6. **Further splitting (optional):** `writer/provider.rs` is still about 1,900 lines; its HTTP run helpers can move to `writer/provider/http.rs` the same way drivers did.
+1. **Code signing:** buy or use a code-signing certificate, then add two GitHub secrets: `WINDOWS_PFX_BASE64` (the `.pfx`, base64) and `WINDOWS_PFX_PASSWORD`. `release.yml` already has the `signtool sign` step and it runs only when the secrets exist. Until then SmartScreen warns.
+2. **GitHub labels:** the YAML issue forms use `good first issue` and `help wanted`. Create both labels in the repo.
+3. **Demo recording:** the README GIF cycles static screenshots today. Replace `docs/images/demo.gif` with a real 15-second recording of dictation landing in an app when you have one.
