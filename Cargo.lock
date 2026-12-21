@@ -882,6 +882,7 @@ dependencies = [
  "tar",
  "ureq",
  "windows",
+ "windows-core",
  "zip",
 ]
 
