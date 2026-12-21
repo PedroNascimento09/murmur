@@ -47,6 +47,7 @@ pub struct SidecarEngine {
     sample_rate: u32,
     seq: u64,
     stream_mode: String,
+    recogniser: Option<String>,
 }
 
 use discovery::engine_candidates;
@@ -55,27 +56,35 @@ pub use discovery::{bundled_engine, python_for};
 
 impl SidecarEngine {
     pub fn spawn(script_dir: &Path) -> Result<Self, EngineError> {
-        Self::start(script_dir, true)
+        Self::start(script_dir, true, None)
+    }
+
+    pub fn spawn_for(script_dir: &Path, stt: &str) -> Result<Self, EngineError> {
+        Self::start(script_dir, true, Some(stt.to_string()))
     }
 
     pub fn spawn_offline(script_dir: &Path) -> Result<Self, EngineError> {
-        Self::start(script_dir, false)
+        Self::start(script_dir, false, None)
     }
 
-    fn start(script_dir: &Path, warmup: bool) -> Result<Self, EngineError> {
+    fn start(
+        script_dir: &Path,
+        warmup: bool,
+        recogniser: Option<String>,
+    ) -> Result<Self, EngineError> {
         let models = crate::models::models_root();
         let explicit = std::env::var_os("DICTATE_ENGINE").is_some();
         let candidates = engine_candidates();
         let mut failures = Vec::new();
         for engine in candidates {
-            match Self::spawn_binary(&engine, &models, warmup) {
+            match Self::spawn_binary(&engine, &models, warmup, recogniser.as_deref()) {
                 Ok(sidecar) => return Ok(sidecar),
                 Err(error) => failures.push(format!("{}: {error}", engine.display())),
             }
         }
         if !explicit {
             let python = python_for(script_dir);
-            match Self::spawn_python(script_dir, &python, &models, warmup) {
+            match Self::spawn_python(script_dir, &python, &models, warmup, recogniser.as_deref()) {
                 Ok(sidecar) => return Ok(sidecar),
                 Err(error) => failures.push(format!("{python}: {error}")),
             }
@@ -87,13 +96,18 @@ impl SidecarEngine {
         }))
     }
 
-    fn spawn_binary(engine: &Path, models: &Path, warmup: bool) -> Result<Self, EngineError> {
+    fn spawn_binary(
+        engine: &Path,
+        models: &Path,
+        warmup: bool,
+        recogniser: Option<&str>,
+    ) -> Result<Self, EngineError> {
         let origin = Origin::Binary {
             engine: engine.to_path_buf(),
             models: models.to_path_buf(),
         };
-        let child = Self::launch(&origin, warmup)?;
-        Self::handshake(child, origin, warmup)
+        let child = Self::launch(&origin, warmup, recogniser)?;
+        Self::handshake(child, origin, warmup, recogniser.map(str::to_string))
     }
 
     fn spawn_python(
@@ -101,17 +115,22 @@ impl SidecarEngine {
         python: &str,
         models: &Path,
         warmup: bool,
+        recogniser: Option<&str>,
     ) -> Result<Self, EngineError> {
         let origin = Origin::Python {
             python: discovery::quiet_python(python),
             models: models.to_path_buf(),
             dir: script_dir.to_path_buf(),
         };
-        let child = Self::launch(&origin, warmup)?;
-        Self::handshake(child, origin, warmup)
+        let child = Self::launch(&origin, warmup, recogniser)?;
+        Self::handshake(child, origin, warmup, recogniser.map(str::to_string))
     }
 
-    fn launch(origin: &Origin, warmup: bool) -> Result<Child, EngineError> {
+    fn launch(
+        origin: &Origin,
+        warmup: bool,
+        recogniser: Option<&str>,
+    ) -> Result<Child, EngineError> {
         let mut command = match origin {
             Origin::Binary { engine, .. } => Command::new(engine),
             Origin::Python { python, dir, .. } => {
@@ -125,13 +144,14 @@ impl SidecarEngine {
         };
         command
             .env("DICTATE_MODELS_DIR", models)
+            .env("DICTATE_CASCADE_SOURCE", "auto")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
         if !warmup {
             command.env("DICTATE_CASCADE_WARMUP", "0");
         }
-        for (name, value) in recogniser_environment() {
+        for (name, value) in recogniser_environment(recogniser) {
             command.env(name, value);
         }
         if matches!(origin, Origin::Python { .. }) {
@@ -146,8 +166,13 @@ impl SidecarEngine {
     fn restart(&mut self) -> Result<(), EngineError> {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let child = Self::launch(&self.origin, self.warmup)?;
-        let fresh = Self::handshake(child, self.origin.clone(), self.warmup)?;
+        let child = Self::launch(&self.origin, self.warmup, self.recogniser.as_deref())?;
+        let fresh = Self::handshake(
+            child,
+            self.origin.clone(),
+            self.warmup,
+            self.recogniser.clone(),
+        )?;
         *self = fresh;
         Ok(())
     }
@@ -193,7 +218,12 @@ impl SidecarEngine {
         self.restart()
     }
 
-    fn handshake(mut child: Child, origin: Origin, warmup: bool) -> Result<Self, EngineError> {
+    fn handshake(
+        mut child: Child,
+        origin: Origin,
+        warmup: bool,
+        recogniser: Option<String>,
+    ) -> Result<Self, EngineError> {
         let stdin = child
             .stdin
             .take()
@@ -229,6 +259,7 @@ impl SidecarEngine {
             sample_rate: 16_000,
             seq: 0,
             stream_mode: "unknown".to_string(),
+            recogniser,
         };
 
         let hello = engine.request(&Request {
@@ -336,7 +367,12 @@ impl SidecarEngine {
         Ok((text, translation))
     }
 
-    pub fn clean_text(&mut self, text: &str, clean: Option<&str>) -> Result<String, EngineError> {
+    pub fn clean_text(
+        &mut self,
+        text: &str,
+        clean: Option<&str>,
+        language: Option<&str>,
+    ) -> Result<String, EngineError> {
         if text.trim().is_empty() {
             return Err(EngineError::Rejected("text must not be empty".to_string()));
         }
@@ -347,6 +383,7 @@ impl SidecarEngine {
             seq: self.seq,
             text,
             clean,
+            language,
         })?;
         if response.op == "error" {
             return Err(EngineError::Unavailable(
@@ -519,9 +556,10 @@ fn on_off(value: bool) -> String {
 /// The recogniser the settings name, handed to the engine at start: the
 /// backend and, for Whisper, the size faster-whisper loads. A setting that
 /// never reached the process was the reason choosing Whisper changed nothing.
-fn recogniser_environment() -> Vec<(&'static str, String)> {
+fn recogniser_environment(recogniser: Option<&str>) -> Vec<(&'static str, String)> {
     let config = crate::config::load();
-    let mut pairs = crate::config::engine_variables(&config.stt);
+    let chosen = recogniser.unwrap_or(&config.stt);
+    let mut pairs = crate::config::engine_variables(chosen);
     pairs.push((
         "DICTATE_CASCADE_REMOVE_FILLERS",
         on_off(config.remove_fillers),
@@ -535,4 +573,19 @@ fn recogniser_environment() -> Vec<(&'static str, String)> {
         on_off(config.preserve_technical),
     ));
     pairs
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    #[test]
+    fn an_explicit_recogniser_reaches_the_engine() {
+        let pairs = recogniser_environment(Some("whisper-small"));
+        assert!(pairs
+            .iter()
+            .any(|(name, value)| *name == "DICTATE_CASCADE_STT" && value == "whisper"));
+        assert!(pairs
+            .iter()
+            .any(|(name, value)| *name == "DICTATE_CASCADE_MODEL" && value == "small"));
+    }
 }

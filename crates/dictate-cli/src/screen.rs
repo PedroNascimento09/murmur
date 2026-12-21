@@ -110,6 +110,29 @@ pub(crate) fn foreground() -> Option<usize> {
     foreground_handle()
 }
 
+/// True when the window belongs to Murmur itself, so watching or targeting it
+/// never pauses a task or types into the companion card.
+#[cfg(windows)]
+pub(crate) fn own_window(window: usize) -> bool {
+    extern "system" {
+        fn GetWindowThreadProcessId(window: *mut core::ffi::c_void, process: *mut u32) -> u32;
+        fn GetCurrentProcessId() -> u32;
+    }
+    if window == 0 {
+        return false;
+    }
+    let mut process = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(window as *mut core::ffi::c_void, &raw mut process);
+    }
+    process != 0 && process == unsafe { GetCurrentProcessId() }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn own_window(_window: usize) -> bool {
+    false
+}
+
 #[cfg(windows)]
 pub(crate) fn window_open(window: usize) -> bool {
     extern "system" {
@@ -1231,17 +1254,17 @@ pub fn type_text_with(window: usize, text: &str, silent: bool) -> Result<String,
         return Err(NOT_FRONT.to_string());
     }
     check_focused_field(window)?;
+    if crate::secure::focused_is_password() {
+        return Err(
+            "The field in front is a password field. Dictate will not type in it.".to_string(),
+        );
+    }
     if silent {
         let typed_text = text.clone();
         if let Ok(done) = answer(move || platform::type_pattern(window, &typed_text)) {
             invalidate();
             return Ok(done);
         }
-    }
-    if crate::secure::focused_is_password() {
-        return Err(
-            "The field in front is a password field. Dictate will not type in it.".to_string(),
-        );
     }
     match platform::editable(window) {
         Ok(true) => {}

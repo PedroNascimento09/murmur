@@ -30,17 +30,8 @@
     var tauri = window.__TAURI__ && window.__TAURI__.window;
     if (tauri && tauri.getCurrentWindow) tauri.getCurrentWindow().hide();
   }
-  var surfaceSettings = null;
-  var surfaceSettingsBusy = false;
-  var surfaceSettingsWaiters = [];
   async function surfacePrefs() {
-    if (surfaceSettings) return surfaceSettings;
-    if (surfaceSettingsBusy) return new Promise(function (resolve) { surfaceSettingsWaiters.push(resolve); });
-    surfaceSettingsBusy = true;
-    surfaceSettings = await api("/settings").catch(function () { return {}; });
-    surfaceSettingsWaiters.forEach(function (resolve) { resolve(surfaceSettings); });
-    surfaceSettingsWaiters = [];
-    return surfaceSettings;
+    return api("/settings").catch(function () { return {}; });
   }
   async function surfaceListen(seconds, handle, keep, onSamples, isolate) {
     var prefs = await surfacePrefs();

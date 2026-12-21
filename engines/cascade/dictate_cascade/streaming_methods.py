@@ -5,10 +5,15 @@ from .streaming import TextEvent
 
 
 class StreamingMixin:
-    def write(self, pcm16: bytes, clean_mode: str | None = None) -> str:
+    def write(
+        self,
+        pcm16: bytes,
+        clean_mode: str | None = None,
+        language: str | None = None,
+    ) -> str:
         self.last_warning = ""
         started = time.perf_counter()
-        text = self.transcribe(pcm16)
+        text = self.transcribe(pcm16, language=language)
         decoded = time.perf_counter()
         if not text:
             self.last_timings = {
@@ -21,7 +26,9 @@ class StreamingMixin:
             settings = settings_from_config(self.clean_mode, "cleanup")
             if clean_mode in CLEAN_MODES:
                 settings = replace(settings, clean=clean_mode)
-            self.intelligence = Intelligence(settings, self.source)
+            self.intelligence = Intelligence(
+                settings, self._cleanup_language(language, text)
+            )
             edit = self.intelligence.edit(text)
             self.last_original = edit.original
             self.last_engine = edit.engine

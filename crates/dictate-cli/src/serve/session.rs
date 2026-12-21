@@ -48,11 +48,10 @@ fn build(from: &str, engine: &str, stt: &str) -> Result<Pipeline, String> {
         ));
     }
     crate::inference::configure(stt)?;
-    std::env::set_var("DICTATE_CASCADE_SOURCE", from);
     let format = AudioFormat::mono(16_000).map_err(|error| error.to_string())?;
     Pipeline::new(
         PipelineConfig::new(format, format),
-        crate::build_engine(engine)?,
+        crate::build_engine(engine, stt)?,
     )
     .map_err(|error| error.to_string())
 }
@@ -92,6 +91,21 @@ impl Session {
 
     pub fn set_stt(&self, stt: &str) -> Result<(), String> {
         crate::config::check_stt(stt)?;
+        if self.chosen().stt == stt {
+            return Ok(());
+        }
+        self.configure_engine(stt)
+    }
+
+    /// Replaces the running recogniser so the new speech model, inference
+    /// backend or speech detector takes effect without restarting the app.
+    pub fn configure_engine(&self, stt: &str) -> Result<(), String> {
+        crate::config::check_stt(stt)?;
+        let chosen = self.chosen();
+        let mut pipeline = self.pipeline();
+        let _ = pipeline.unload_unit("recognition");
+        let replacement = build(&chosen.from, &chosen.engine, stt)?;
+        *pipeline = replacement;
         if let Ok(mut settings) = self.settings.write() {
             settings.stt = stt.to_string();
         }
@@ -104,7 +118,6 @@ impl Session {
                 "the spoken language needs a two letter code, got {from}"
             ));
         }
-        std::env::set_var("DICTATE_CASCADE_SOURCE", from);
         if let Ok(mut settings) = self.settings.write() {
             settings.from = from.to_string();
         }
@@ -170,12 +183,20 @@ impl Session {
         })
     }
 
-    pub fn capture_target(&self) -> Result<(), String> {
+    pub fn capture_target(&self) -> Result<bool, String> {
         let (window, app) = crate::insert::foreground()?;
-        if let Ok(mut slot) = self.target.lock() {
-            *slot = Some(Target { window, app });
+        let own = crate::screen::own_window(window);
+        if !own {
+            refuse_password_field()?;
         }
-        Ok(())
+        if let Ok(mut slot) = self.target.lock() {
+            *slot = if own {
+                None
+            } else {
+                Some(Target { window, app })
+            };
+        }
+        Ok(!own)
     }
 
     pub fn undo(&self) -> Result<bool, String> {
@@ -184,6 +205,7 @@ impl Session {
 
     pub fn live_text(&self, text: &str, _replace: &str) -> Result<(), String> {
         let window = self.window()?;
+        refuse_password_field()?;
         let previous = self
             .live_text
             .lock()
@@ -213,6 +235,9 @@ impl Session {
         }
         let raw = recorded.unwrap_or_else(|| replace.to_string());
         let mode = crate::config::load().insert_mode;
+        if mode != "clipboard" {
+            refuse_password_field()?;
+        }
         if !raw.is_empty() {
             let window = self.window()?;
             return crate::insert::replace_with(window, &raw, text, &mode);
@@ -229,12 +254,20 @@ impl Session {
 
     pub fn press_enter(&self) -> Result<(), String> {
         let window = self.window()?;
+        refuse_password_field()?;
         crate::insert::press_enter(window)
     }
 
-    pub fn clean_text(&self, text: &str, clean: Option<&str>) -> Result<String, String> {
+    pub fn clean_text(
+        &self,
+        text: &str,
+        clean: Option<&str>,
+        language: Option<&str>,
+    ) -> Result<String, String> {
         let mut pipeline = self.pipeline();
-        pipeline.clean_text(text, clean).map_err(|e| e.to_string())
+        pipeline
+            .clean_text(text, clean, language)
+            .map_err(|e| e.to_string())
     }
 
     pub fn write(
@@ -323,6 +356,15 @@ impl Session {
     pub fn engine_id(&self) -> String {
         self.pipeline().engine_id().to_string()
     }
+}
+
+fn refuse_password_field() -> Result<(), String> {
+    if crate::secure::focused_is_password() {
+        return Err(
+            "The field in front is a password field. Dictate will not write in it.".to_string(),
+        );
+    }
+    Ok(())
 }
 
 pub(crate) fn scale_volume(pcm: &mut [u8], decibels: f32) {

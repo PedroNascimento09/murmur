@@ -53,15 +53,15 @@ pub(super) fn handle(
         .map(|()| Flow::Serve);
     }
     if !public_route(method, path) {
-        if !auth::token_attempt_allowed() {
-            return respond_json(
-                stream,
-                "429 Too Many Requests",
-                "{\"error\":\"too many wrong tokens; wait a minute\"}",
-            )
-            .map(|()| Flow::Serve);
-        }
         if !auth::authorised(&headers, token) {
+            if !auth::token_attempt_allowed() {
+                return respond_json(
+                    stream,
+                    "429 Too Many Requests",
+                    "{\"error\":\"too many wrong tokens; wait a minute\"}",
+                )
+                .map(|()| Flow::Serve);
+            }
             auth::record_token_failure();
             return respond_json(stream, "401 Unauthorized", "{\"error\":\"wrong token\"}")
                 .map(|()| Flow::Serve);

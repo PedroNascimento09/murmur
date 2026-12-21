@@ -34,11 +34,6 @@ pub(crate) enum UiaKind {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Change {
-    pub(crate) window: usize,
-}
-
-#[derive(Clone, Debug)]
 pub(crate) struct UiaEvent {
     pub(crate) kind: UiaKind,
     pub(crate) window: usize,
@@ -48,7 +43,7 @@ pub(crate) struct UiaEvent {
 
 #[derive(Clone, Debug)]
 pub(crate) enum Signal {
-    Changed(Change),
+    Changed,
     Uia(UiaEvent),
 }
 
@@ -308,10 +303,10 @@ pub(super) fn set_error(error: String) {
     }
 }
 
-fn set_mode(source: Source) {
+fn set_mode(source: Option<Source>) {
     if let Ok(mut state) = STATE.lock() {
         if let Some(state) = state.as_mut() {
-            state.mode = Some(source);
+            state.mode = source;
         }
     }
 }
@@ -382,10 +377,28 @@ fn capture_loop() {
     lower_priority();
     let mut monitor = crate::eyes::capture::monitor_rect(foreground_window());
     let mut capturer = capture::Capturer::for_window(foreground_window());
-    set_mode(capturer.source());
+    set_mode(Some(capturer.source()));
     let mut seq = 0u64;
     let mut full_at: Option<Instant> = None;
+    let mut last_check = Instant::now();
+    let mut allowed = crate::config::load().screen_memory;
+    if !allowed {
+        set_mode(None);
+    }
     loop {
+        if last_check.elapsed() >= Duration::from_millis(500) {
+            last_check = Instant::now();
+            allowed = crate::config::load().screen_memory;
+            if !allowed {
+                clear_ring();
+                full_at = None;
+                set_mode(None);
+            }
+        }
+        if !allowed {
+            std::thread::sleep(Duration::from_millis(200));
+            continue;
+        }
         let front = foreground_window();
         let wanted = capture::monitor_rect(front);
         if front != 0 && wanted.is_some() && wanted != monitor {
@@ -393,7 +406,7 @@ fn capture_loop() {
             clear_ring();
             full_at = None;
             capturer = capture::Capturer::for_window(front);
-            set_mode(capturer.source());
+            set_mode(Some(capturer.source()));
         }
         match capturer.capture(ACQUIRE_TIMEOUT_MS) {
             Ok(Some(raw)) => {
@@ -421,7 +434,7 @@ fn capture_loop() {
                             ring.push(Arc::new(shot));
                         }
                         count_frame();
-                        broadcast(Signal::Changed(Change { window }));
+                        broadcast(Signal::Changed);
                     }
                     Err(error) => set_error(error),
                 }
@@ -437,7 +450,7 @@ fn capture_loop() {
                 std::thread::sleep(Duration::from_millis(500));
                 capturer = capture::Capturer::for_window(foreground_window());
                 monitor = capture::monitor_rect(foreground_window());
-                set_mode(capturer.source());
+                set_mode(Some(capturer.source()));
             }
         }
     }
@@ -506,9 +519,11 @@ pub(crate) fn status() -> serde_json::Value {
         }
         None => serde_json::Value::Null,
     };
+    let enabled = crate::config::load().screen_memory;
     serde_json::json!({
-        "running": running,
-        "mode": mode.map_or("off", Source::name),
+        "enabled": enabled,
+        "running": running && enabled,
+        "mode": if enabled { mode.map_or("off", Source::name) } else { "off" },
         "frames": frames,
         "recent": recent,
         "bytes": bytes,

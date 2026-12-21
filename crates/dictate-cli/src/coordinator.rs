@@ -497,20 +497,9 @@ impl Watcher {
         let thread_shared = Arc::clone(&shared);
         let (stop_tx, stop_rx) = mpsc::sync_channel::<()>(1);
         let (watch_tx, watch_rx) = mpsc::channel::<()>();
-        let signals = crate::eyes::subscribe();
         let _ = std::thread::Builder::new()
             .name("murmur-uia-watcher".to_string())
-            .spawn(move || {
-                watch_loop(
-                    thread_shared,
-                    stop_rx,
-                    probe,
-                    control,
-                    watch_tx,
-                    poll,
-                    signals,
-                )
-            });
+            .spawn(move || watch_loop(thread_shared, stop_rx, probe, control, watch_tx, poll));
         if let Ok(mut slot) = ACTIVE_WATCH.lock() {
             *slot = Some(Arc::clone(&shared));
         }
@@ -572,9 +561,7 @@ fn watch_loop(
     control: Arc<Control>,
     watch_tx: Sender<()>,
     poll: Duration,
-    signals: Receiver<crate::eyes::Signal>,
 ) {
-    let mut force = false;
     loop {
         let (target, stopped) = match shared.state.lock() {
             Ok(state) => (state.target, state.stopped),
@@ -614,7 +601,7 @@ fn watch_loop(
                 } else {
                     match &state.last {
                         None => state.last = Some(fingerprint),
-                        Some(old) if old != &fingerprint || force => {
+                        Some(old) if old != &fingerprint => {
                             state.last = Some(fingerprint);
                             drop(state);
                             if watch_tx.send(()).is_ok() {
@@ -624,25 +611,11 @@ fn watch_loop(
                         _ => {}
                     }
                 }
-                force = false;
-            } else {
-                force = false;
             }
-        } else {
-            force = false;
         }
-        match signals.recv_timeout(poll) {
-            Ok(crate::eyes::Signal::Changed(change)) => {
-                if target == Some(change.window) {
-                    force = true;
-                }
-            }
-            Ok(crate::eyes::Signal::Uia(_)) | Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => std::thread::sleep(poll),
-        }
-        match stop.try_recv() {
-            Ok(()) | Err(TryRecvError::Disconnected) => break,
-            Err(TryRecvError::Empty) => {}
+        match stop.recv_timeout(poll) {
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {}
         }
     }
 }
@@ -1517,8 +1490,10 @@ fn screen_fingerprint(target: Option<usize>) -> Option<String> {
     }
     let mut hasher = DefaultHasher::new();
     window.hash(&mut hasher);
-    crate::screen::foreground().unwrap_or(0).hash(&mut hasher);
-    crate::screen::last_input_tick().hash(&mut hasher);
+    let foreground = crate::screen::foreground().unwrap_or(0);
+    if !crate::screen::own_window(foreground) {
+        foreground.hash(&mut hasher);
+    }
     Some(format!("open:{:016x}", hasher.finish()))
 }
 

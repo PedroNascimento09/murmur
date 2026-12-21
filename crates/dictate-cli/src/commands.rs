@@ -101,6 +101,20 @@ pub fn apply(text: &str, language: &str) -> String {
         "pt" => PORTUGUESE,
         _ => return text.to_string(),
     };
+    apply_table(text, commands)
+}
+
+/// Applies the spoken punctuation commands of every language in a mixed
+/// sentence, in the order the languages were detected.
+pub fn apply_languages(text: &str, languages: &[String]) -> String {
+    let mut out = text.to_string();
+    for language in languages {
+        out = apply(&out, language);
+    }
+    out
+}
+
+fn apply_table(text: &str, commands: &'static [(&str, &str)]) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     let mut out = String::with_capacity(text.len());
     let mut index = 0;

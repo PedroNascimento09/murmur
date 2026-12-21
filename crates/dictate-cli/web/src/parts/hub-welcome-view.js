@@ -72,8 +72,8 @@
 
   function welcomeModelHtml() {
     return (
-      '<div class="row"><div class="row-text"><strong>Language you speak</strong><span>We use this to hear your words right.</span></div>' +
-      '<select class="input select" id="welcome-language" aria-label="Spoken language">' +
+      '<div class="row"><div class="row-text"><strong>Main language</strong><span>Used for cleanup and AI Writer. The voice model gets the language automatically.</span></div>' +
+      '<select class="input select" id="welcome-language" aria-label="Main language">' +
       LANGUAGES.map(function (pair) { return '<option value="' + pair[0] + '"' + (pair[0] === welcome.language ? " selected" : "") + ">" + esc(pair[1]) + "</option>"; }).join("") +
       "</select></div>" +
       '<div class="welcome-model-list"><p class="welcome-list-head">Voice models · all free on this computer</p>' +

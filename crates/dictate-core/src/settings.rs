@@ -172,6 +172,10 @@ pub struct Config {
     /// again; off keeps the screen quiet.
     #[serde(default = "default_enabled")]
     pub show_tips: bool,
+    /// Keeps the last four frames of the front window in memory, so screen
+    /// questions can look back. Off captures the screen only for a question.
+    #[serde(default)]
+    pub screen_memory: bool,
     /// `normal` glides the pointer visibly to each click; `fast` moves it in
     /// the shortest time that still reaches hover targets.
     #[serde(default)]
@@ -291,6 +295,7 @@ impl Default for Config {
             writer_review: false,
             annotation_seconds: default_annotation_seconds(),
             show_tips: true,
+            screen_memory: false,
             cursor_speed: "normal".to_string(),
             silent_actions: false,
             voice_replies: false,

@@ -163,12 +163,12 @@ def clean(
             if not dropped:
                 break
     if remove_fillers:
-        working, dropped = _drop_fillers(working, language)
+        working, dropped = _drop_fillers(working, language, apply_corrections)
         changes.extend(dropped)
     if apply_corrections:
         working, dropped = _collapse_repeats(working)
         changes.extend(dropped)
-    if mode == "intelligent" and not preserve_technical:
+    if apply_corrections and mode == "intelligent" and not preserve_technical:
         working, dropped = _tidy(working)
         changes.extend(dropped)
     return CleanResult(original, working, tuple(changes))
@@ -307,7 +307,7 @@ def _drop_false_starts(text: str) -> tuple[str, list[str]]:
     return " ".join(kept), changes
 
 
-def _drop_fillers(text: str, language: str) -> tuple[str, list[str]]:
+def _drop_fillers(text: str, language: str, tidy: bool = True) -> tuple[str, list[str]]:
     phrases = FILLERS.get(language.lower()[:2], ())
     working = text
     changes = []
@@ -316,6 +316,8 @@ def _drop_fillers(text: str, language: str) -> tuple[str, list[str]]:
         if pattern.search(working):
             working = pattern.sub("", working)
             changes.append(f"removed filler {phrase}")
+    if not tidy:
+        return working.strip() if changes else working, changes
     working = re.sub(r"\s{2,}", " ", working)
     working = re.sub(r"\s+([,.;:!?])", r"\1", working)
     working = re.sub(r",\s*,", ",", working)

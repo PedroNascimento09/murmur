@@ -651,9 +651,10 @@ pub fn writes_at_cursor(request: &str) -> bool {
     }
     const QUESTION: &[&str] = &[
         "what", "why", "how", "when", "where", "who", "which", "did", "do", "does", "is", "are",
-        "o", "que", "qual", "quais", "como", "quando", "onde", "quem", "porque", "sera",
+        "que", "qual", "quais", "como", "quando", "onde", "quem", "porque", "sera",
     ];
-    if QUESTION.contains(&words[0]) {
+    let o_que = words[0] == "o" && words.get(1).is_some_and(|word| *word == "que");
+    if QUESTION.contains(&words[0]) || o_que {
         return false;
     }
     const VERBS: &[&str] = &[
@@ -2012,6 +2013,7 @@ mod tests {
             "Traduz para ingles",
             "faz um resumo",
             "Can you write a short letter?",
+            "O pedido e: escreve um poema",
         ] {
             assert!(writes_at_cursor(request), "{request}");
         }

@@ -27,7 +27,6 @@ struct TextRequest {
 }
 
 const POLISH_GRACE_MS: u64 = 400;
-const DETECT_SECONDS: usize = 10;
 const MAX_RECORDING_SECONDS: f32 = 1_800.0;
 
 pub(crate) fn route(
@@ -74,7 +73,12 @@ fn handle(
     }
     match path {
         "/dictate/begin" => match session.capture_target() {
-            Ok(()) => respond_json(stream, "200 OK", "{\"target\":true}").map(|()| Flow::Serve),
+            Ok(target) => respond_json(
+                stream,
+                "200 OK",
+                &serde_json::json!({ "target": target }).to_string(),
+            )
+            .map(|()| Flow::Serve),
             Err(message) => fail(stream, "409 Conflict", &message),
         },
         "/undo" => match session.undo() {
@@ -130,7 +134,10 @@ fn insert(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Result<Flo
             let mut polish_ms = 0u64;
             if request.polish && !request.live {
                 let began = Instant::now();
-                if let Ok(cleaned) = session.clean_text(request.text.trim(), None) {
+                let (_, _, _, clean_language) = detect_text(request.text.trim(), &stored);
+                if let Ok(cleaned) =
+                    session.clean_text(request.text.trim(), None, Some(&clean_language))
+                {
                     polish_ms = began.elapsed().as_millis() as u64;
                     let cleaned =
                         crate::finish::compose(cleaned.trim(), stored.trailing_space, false).0;
@@ -257,21 +264,28 @@ fn dictate(
         if text.is_empty() {
             return fail(stream, "400 Bad Request", "nothing to clean");
         }
-        let edited = match session.clean_text(&text, Some(&clean)) {
-            Ok(edited) => edited,
+        let (source, detection, languages, clean_language) = detect_text(&text, &stored);
+        let edited = match session.clean_text(&text, Some(&clean), Some(&clean_language)) {
+            Ok(edited) if !edited.trim().is_empty() => edited,
+            Ok(_) => text.clone(),
             Err(message) => return fail(stream, "500 Internal Server Error", &message),
         };
-        let cleaned = finish(&edited, &stored.from, &stored.snippets, &style);
+        let cleaned = finish(
+            &edited,
+            &languages,
+            &clean_language,
+            &stored.snippets,
+            &style,
+        );
         let text = cleaned.text;
-        let mut entry =
-            crate::history::Entry::now(&text, "", &stored.from, &stored.from, &app, "text");
+        let mut entry = crate::history::Entry::now(&text, "", &source, &source, &app, "text");
         entry.latency_ms = started.elapsed().as_millis() as u64;
         let _ = crate::history::append(&entry);
         let body = serde_json::json!({
             "text": text,
             "translation": "",
-            "language": stored.from,
-            "detected": null,
+            "language": source,
+            "detected": detection.primary,
             "note": "",
             "seconds": 0.0,
             "latency_ms": entry.latency_ms,
@@ -321,7 +335,6 @@ fn dictate(
         return fail(stream, "400 Bad Request", "the recording is silence");
     }
 
-    let chosen = session.chosen();
     let wanted = header(headers, "x-dictate-language")
         .unwrap_or_default()
         .trim()
@@ -333,37 +346,42 @@ fn dictate(
             "x-dictate-language needs auto or a two letter language code",
         );
     }
-    let preferred = guess_pool(&stored);
-    let mut detected: Option<crate::language::Guess> = None;
-    let source = if wanted == "auto" || (wanted.is_empty() && stored.auto_language) {
-        match detect(session, &pcm16, &preferred) {
-            Some(guess) => {
-                let language = guess.language.clone();
-                detected = Some(guess);
-                language
-            }
-            None => chosen.from.clone(),
-        }
-    } else if !wanted.is_empty() {
-        wanted
-    } else {
-        chosen.from.clone()
-    };
-    if let Err(message) = session.set_language(&source) {
-        return fail(stream, "400 Bad Request", &message);
-    }
+    let automatic = wanted.is_empty() || wanted == "auto";
+    let target = if automatic { "auto" } else { wanted.as_str() };
     let _ = stream.set_write_timeout(Some(Duration::from_secs(120 + seconds as u64)));
-    let heard = transcribe(session, &pcm16, &source, stored.chunk, Some(&clean));
-    if source != stored.from {
-        let _ = session.set_language(&stored.from);
-    }
+    let heard = transcribe(session, &pcm16, target, stored.chunk);
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     let (text, translation, blocks) = match heard {
         Ok(answer) => answer,
         Err(message) => return fail(stream, "500 Internal Server Error", &message),
     };
     let raw = text;
-    let cleaned = finish(&raw, &source, &stored.snippets, &style);
+    let (source, detection, languages, clean_language) = if automatic {
+        detect_text(&raw, &stored)
+    } else {
+        let languages = vec![wanted.clone()];
+        let detection = crate::language::Detection {
+            primary: None,
+            languages: languages.clone(),
+        };
+        (wanted.clone(), detection, languages, wanted.clone())
+    };
+    let detected = detection.primary.clone();
+    let edited = match session.clean_text(&raw, Some(&clean), Some(&clean_language)) {
+        Ok(edited) if !edited.trim().is_empty() => edited,
+        Ok(_) => raw.clone(),
+        Err(message) => {
+            println!("cleanup skipped: {message}");
+            raw.clone()
+        }
+    };
+    let cleaned = finish(
+        &edited,
+        &languages,
+        &clean_language,
+        &stored.snippets,
+        &style,
+    );
     let text = cleaned.text;
     let mut entry =
         crate::history::Entry::now(&text, &translation, &source, &source, &app, "dictate");
@@ -423,11 +441,10 @@ fn transcribe(
     pcm16: &[u8],
     target: &str,
     seconds: u32,
-    clean: Option<&str>,
 ) -> Result<(String, String, Vec<f32>), String> {
     let windows = crate::chunk::windows(pcm16, seconds);
     if windows.len() < 2 {
-        let (text, translation) = session.write(pcm16, Some(target), clean)?;
+        let (text, translation) = session.write(pcm16, Some(target), Some("original"))?;
         let length = (pcm16.len() / 2) as f32 / 16_000.0;
         return Ok((text, translation, vec![(length * 10.0).round() / 10.0]));
     }
@@ -438,7 +455,7 @@ fn transcribe(
         let (text, translation) = session.write(
             &pcm16[window.start * 2..window.end * 2],
             Some(target),
-            clean,
+            Some("original"),
         )?;
         texts.push(text);
         translations.push(translation);
@@ -452,28 +469,58 @@ fn transcribe(
     ))
 }
 
-fn detect(session: &Session, pcm16: &[u8], preferred: &[String]) -> Option<crate::language::Guess> {
-    if pcm16.len() < 32_000 {
-        return None;
+fn detect_text(
+    text: &str,
+    stored: &dictate_core::settings::Config,
+) -> (String, crate::language::Detection, Vec<String>, String) {
+    let preferred = guess_pool(stored);
+    let detection = crate::language::detect(text, &preferred);
+    let languages = languages_with_commands(text, &detection);
+    let source = detection
+        .primary
+        .as_ref()
+        .map(|guess| guess.language.clone())
+        .unwrap_or_else(|| stored.from.clone());
+    let clean_language = auto_clean_language(&languages, &detection, &source);
+    (source, detection, languages, clean_language)
+}
+
+fn languages_with_commands(text: &str, detection: &crate::language::Detection) -> Vec<String> {
+    let mut languages = detection.languages.clone();
+    for code in crate::language::KNOWN {
+        if !languages.iter().any(|kept| kept == code) && crate::commands::apply(text, code) != text
+        {
+            languages.push(code.to_string());
+        }
     }
-    let mut end = (DETECT_SECONDS * 32_000).min(pcm16.len());
-    end -= end % 2;
-    let (heard, _) = session.write(&pcm16[..end], None, None).ok()?;
-    crate::language::guess(&heard, preferred)
+    languages
+}
+
+fn auto_clean_language(
+    languages: &[String],
+    detection: &crate::language::Detection,
+    source: &str,
+) -> String {
+    if languages.len() > 1 || detection.primary.is_none() {
+        "und".to_string()
+    } else {
+        source.to_string()
+    }
 }
 
 fn finish(
     text: &str,
-    from: &str,
+    languages: &[String],
+    clean_language: &str,
     snippets: &std::collections::BTreeMap<String, String>,
     style: &str,
 ) -> crate::cleanup::Cleaned {
-    let text = crate::commands::apply(text, from);
+    let text = crate::commands::apply_languages(text, languages);
     let text = crate::snippets::apply(&text, snippets);
     let text = crate::style::shape(&text, style);
     let text = crate::refine::text(&text);
     let fillers = crate::config::load().fillers;
-    let cleaned = crate::cleanup::clean_more(&text, from, "auto", &fillers);
+    let cleaned = crate::cleanup::clean_more(&text, clean_language, "auto", &fillers);
     let mut cleaned = crate::cleanup::with_hook(
         cleaned,
         crate::cleanup::configured().as_deref(),
@@ -530,7 +577,10 @@ fn guess_pool(stored: &dictate_core::settings::Config) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{enter_count, guess_pool, requested_clean, within_grace};
+    use super::{
+        auto_clean_language, enter_count, guess_pool, languages_with_commands, requested_clean,
+        within_grace,
+    };
 
     #[test]
     fn the_island_switch_overrides_a_saved_original_mode() {
@@ -573,6 +623,30 @@ mod tests {
         assert_eq!(
             guess_pool(&listed),
             vec!["fr".to_string(), "de".to_string()]
+        );
+    }
+
+    #[test]
+    fn mixed_text_keeps_commands_and_safe_cleanup() {
+        let config = dictate_core::settings::Config {
+            from: "en".to_string(),
+            ..Default::default()
+        };
+        let pool = guess_pool(&config);
+        let text = "write me um poema";
+        let detection = crate::language::detect(text, &pool);
+        let languages = languages_with_commands(text, &detection);
+        assert!(languages.contains(&"en".to_string()));
+        assert!(languages.contains(&"pt".to_string()));
+        let source = detection
+            .primary
+            .as_ref()
+            .map(|guess| guess.language.clone())
+            .unwrap_or_else(|| config.from.clone());
+        assert_eq!(auto_clean_language(&languages, &detection, &source), "und");
+        assert_eq!(
+            crate::commands::apply_languages("hello comma um poema", &languages),
+            "hello, um poema"
         );
     }
 }

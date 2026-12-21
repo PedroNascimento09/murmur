@@ -149,8 +149,13 @@ impl Pipeline {
         self.engine.write(pcm16, target, clean)
     }
 
-    pub fn clean_text(&mut self, text: &str, clean: Option<&str>) -> Result<String, EngineError> {
-        self.engine.clean_text(text, clean)
+    pub fn clean_text(
+        &mut self,
+        text: &str,
+        clean: Option<&str>,
+        language: Option<&str>,
+    ) -> Result<String, EngineError> {
+        self.engine.clean_text(text, clean, language)
     }
 
     pub fn translate_text(

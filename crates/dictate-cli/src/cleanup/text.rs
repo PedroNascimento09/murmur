@@ -16,6 +16,16 @@ pub fn check_filler(value: &str) -> Result<String, String> {
 
 pub fn clean_more(text: &str, language: &str, punctuation: &str, fillers: &[String]) -> Cleaned {
     let stored = crate::config::load();
+    clean_with(text, language, punctuation, fillers, &stored)
+}
+
+pub(crate) fn clean_with(
+    text: &str,
+    language: &str,
+    punctuation: &str,
+    fillers: &[String],
+    stored: &dictate_core::settings::Config,
+) -> Cleaned {
     let base = language.split(['-', '_']).next().unwrap_or("");
     let english = base == "en";
     let mut changes = Vec::new();
@@ -24,25 +34,27 @@ pub fn clean_more(text: &str, language: &str, punctuation: &str, fillers: &[Stri
         out = drop_hesitations(&out, english, &mut changes);
         out = drop_fillers(&out, fillers, &mut changes);
     }
-    if english && stored.apply_corrections {
-        out = collapse_stutters(&out, &mut changes);
-        out = fix_pronoun(&out, &mut changes);
-    }
-    if !stored.preserve_technical {
-        out = unshout(&out, english, &mut changes);
-    }
-    out = tidy_spaces(&out);
-    if punctuation != "off" {
-        out = tidy_punctuation(&out, base == "fr", &mut changes);
-        let closed = crate::dictate::sentence(out.clone());
-        if closed != out {
-            changes.push(Change::new("sentence", &out, &closed));
-            out = closed;
+    if stored.apply_corrections {
+        if english {
+            out = collapse_stutters(&out, &mut changes);
+            out = fix_pronoun(&out, &mut changes);
+        }
+        out = tidy_spaces(&out);
+        if punctuation != "off" {
+            out = tidy_punctuation(&out, base == "fr", &mut changes);
+            let closed = crate::dictate::sentence(out.clone());
+            if closed != out {
+                changes.push(Change::new("sentence", &out, &closed));
+                out = closed;
+            }
+        }
+        if let Some(listed) = auto_list(&out, language) {
+            changes.push(Change::new("list", &out, &listed));
+            out = listed;
         }
     }
-    if let Some(listed) = auto_list(&out, language) {
-        changes.push(Change::new("list", &out, &listed));
-        out = listed;
+    if stored.apply_corrections && !stored.preserve_technical {
+        out = unshout(&out, english, &mut changes);
     }
     Cleaned { text: out, changes }
 }

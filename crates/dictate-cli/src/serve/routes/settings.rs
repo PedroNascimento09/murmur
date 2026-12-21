@@ -91,6 +91,7 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
         return fail(stream, "400 Bad Request", "settings must be a JSON object");
     };
     let mut config = crate::config::load();
+    let previous = config.clone();
     let mut autostart_turn: Option<bool> = None;
     let mut writer_provider_given: Option<String> = None;
     let mut writer_key_given = false;
@@ -303,7 +304,7 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
             | "dictation_enabled" | "remove_fillers" | "apply_corrections"
             | "preserve_technical" | "echo_cancel" | "compact_island" | "writer"
             | "writer_review" | "writer_actions" | "manage_memory" | "onboarding_done"
-            | "show_tips" | "voice_replies" | "silent_actions" => {
+            | "show_tips" | "screen_memory" | "voice_replies" | "silent_actions" => {
                 if let Some(flag) = value.as_bool() {
                     match key.as_str() {
                         "auto_language" => config.auto_language = flag,
@@ -325,6 +326,7 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
                         "writer_review" => config.writer_review = flag,
                         "writer_actions" => config.writer_actions = flag,
                         "show_tips" => config.show_tips = flag,
+                        "screen_memory" => config.screen_memory = flag,
                         "voice_replies" => config.voice_replies = flag,
                         "silent_actions" => config.silent_actions = flag,
                         "onboarding_done" => config.onboarding_done = flag,
@@ -451,7 +453,16 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
     if let Err(message) = session.set_language(&config.from) {
         return fail(stream, "400 Bad Request", &message);
     }
-    if let Err(message) = session.set_stt(&config.stt) {
+    let engine_changed = previous.stt != config.stt
+        || previous.inference != config.inference
+        || previous.compute != config.compute
+        || previous.vad != config.vad;
+    let applied = if engine_changed {
+        session.configure_engine(&config.stt)
+    } else {
+        session.set_stt(&config.stt)
+    };
+    if let Err(message) = applied {
         return fail(stream, "400 Bad Request", &message);
     }
     if let Some(on) = autostart_turn {

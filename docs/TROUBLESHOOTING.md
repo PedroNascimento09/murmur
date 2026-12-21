@@ -2,7 +2,7 @@
 
 ## SmartScreen shows a warning
 
-The installer is unsigned. Choose **More info → Run anyway**. Verify the file with `SHA256SUMS.txt` from the same release.
+Release installers are signed when the signing secrets are configured. If the installer is unsigned, Windows SmartScreen can show a warning; choose **More info → Run anyway**. Verify the file with `SHA256SUMS.txt` from the same release.
 
 ## The mic is not detected
 
@@ -14,7 +14,8 @@ The installer is unsigned. Choose **More info → Run anyway**. Verify the file 
 
 - Confirm a voice model is installed on the Dictation page. One model is enough.
 - Speak close to the mic, in a quiet room. The island shows **Listening...** while it records.
-- Check the spoken language on the Dictation page matches what you speak.
+- Murmur detects the spoken language on its own, including mixed languages in one sentence. On the Dictation page, **Main language** is only the fallback for cleanup and AI Writer.
+- Make sure the installed voice model supports the language. Parakeet v3 declares pt-PT, en, es, fr, de and it (pt-PT validated); Whisper base and WhisperX detect the language from the audio.
 
 ## Text lands in the wrong app
 
@@ -29,6 +30,10 @@ Some apps block paste. Switch the insert method to **Type** on the Dictation pag
 - Check the provider on the AI Writer page: local GGUF, Ollama/LM Studio/LocalAI, a cloud API key, or a CLI agent.
 - For local servers, make sure Ollama, LM Studio, or LocalAI is running and the address matches.
 - For a CLI agent, make sure the command (`claude`, `codex`, `opencode`, `kilocode`, `gemini`) is installed and on your PATH.
+
+## The companion says “Needs a look” after I stop speaking
+
+The card opens for attention only after a real error or a task pause. Murmur’s own companion window no longer counts as a window change, and typing alone no longer pauses the watcher. If the card is open from an earlier pause, say **Continue**, press **Confirm**, or start a new order.
 
 ## The app does not start
 

@@ -118,8 +118,13 @@ def write(request: dict, engine) -> dict:
     if error is not None:
         return error
     clean = request.get("clean")
+    language = request.get("target")
+    if not isinstance(language, str):
+        language = request.get("language")
+    if not isinstance(language, str):
+        language = None
     try:
-        text = engine.write(pcm16, clean if isinstance(clean, str) else None)
+        text = engine.write(pcm16, clean if isinstance(clean, str) else None, language)
     except EngineUnavailable as failure:
         return {"op": "error", "seq": seq, "error": str(failure)}
     return {"op": "written", "seq": seq, "text": text, "translation": text}
@@ -134,8 +139,13 @@ def clean_text(request: dict, engine) -> dict:
     if not callable(method):
         return {"op": "error", "seq": seq, "error": "engine cannot clean text"}
     mode = request.get("clean")
+    language = request.get("language")
     try:
-        edited = method(text, mode if isinstance(mode, str) else None)
+        edited = method(
+            text,
+            mode if isinstance(mode, str) else None,
+            language if isinstance(language, str) else None,
+        )
     except (EngineUnavailable, ValueError) as failure:
         return {"op": "error", "seq": seq, "error": str(failure)}
     if not edited.strip():

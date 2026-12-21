@@ -31,8 +31,8 @@ Every release publishes `SHA256SUMS.txt`, a Sigstore signature for it, and a pro
 
 ```sh
 sha256sum -c SHA256SUMS.txt
-cosign verify-blob --bundle SHA256SUMS.txt.sig --certificate SHA256SUMS.txt.pem --certificate-identity-regexp 'https://github.com/PedroNascimento09/Dictate/.*' --certificate-oidc-issuer https://github.com SHA256SUMS.txt
-gh attestation verify Murmur-Windows-Setup.exe --repo PedroNascimento09/Dictate
+cosign verify-blob --signature SHA256SUMS.txt.sig --certificate SHA256SUMS.txt.pem --certificate-identity-regexp 'https://github.com/PedroNascimento09/murmur/.*' --certificate-oidc-issuer https://github.com SHA256SUMS.txt
+gh attestation verify Murmur-Windows-Setup.exe --repo PedroNascimento09/murmur
 ```
 
 The app also checks the downloaded archive against `SHA256SUMS.txt` before it installs anything.

@@ -67,7 +67,6 @@ pub(crate) fn command(args: &[String]) -> Result<(), String> {
             "--languages" => {
                 config.languages = crate::language::check_list(&crate::language::split(&value))?
             }
-            "--auto-language" => config.auto_language = flag(&value, "language detection")?,
             "--shortcut" => config.shortcut = dictate_core::Shortcut::parse(&value)?.text(),
             "--port" => {
                 config.port = value

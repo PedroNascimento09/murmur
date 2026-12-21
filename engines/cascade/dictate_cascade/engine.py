@@ -196,6 +196,18 @@ def apply_glossary(text: str, glossary: dict[str, str]) -> str:
     return text
 
 
+def language_code(value) -> str | None:
+    """Normalises a requested language. Auto and unknown values return None,
+    so recognisers that support it detect the language from the audio."""
+    text = str(value or "").strip().lower().replace("_", "-")
+    base = text.split("-")[0]
+    if base in ("", "auto", "any", "und", "multi"):
+        return None
+    if len(base) == 2 and base.isalpha():
+        return base
+    return None
+
+
 def resample(samples, from_rate: int, to_rate: int):
     import numpy as np
 
@@ -260,10 +272,12 @@ class CascadeEngine(WarmupMixin, LifecycleMixin, StreamingMixin, TranscribeMixin
         self._stream: StreamingSession | None = None
         self._silent_seconds = 0.0
 
-    def transcribe(self, pcm16: bytes) -> str:
-        return self.transcribe_timed(pcm16)[0]
+    def transcribe(self, pcm16: bytes, language: str | None = None) -> str:
+        return self.transcribe_timed(pcm16, language)[0]
 
-    def transcribe_timed(self, pcm16: bytes) -> tuple[str, list[dict]]:
+    def transcribe_timed(
+        self, pcm16: bytes, language: str | None = None
+    ) -> tuple[str, list[dict]]:
         if not self._ready:
             raise EngineUnavailable(
                 "install the cascade requirements: pip install -r engines/cascade/requirements.txt"
@@ -271,16 +285,30 @@ class CascadeEngine(WarmupMixin, LifecycleMixin, StreamingMixin, TranscribeMixin
         samples = pcm16_to_float(pcm16)
         if len(samples) == 0:
             return "", []
-        return self._transcribe_timed(samples)
+        if language is None:
+            return self._transcribe_timed(samples)
+        return self._transcribe_timed(samples, language)
 
-    def clean_text(self, text: str, mode: str | None = None) -> str:
+    def _cleanup_language(self, language: str | None, text: str) -> str:
+        code = language_code(self.source if language is None else language)
+        if code:
+            return code
+        # Do not guess a language for cleanup: a mixed sentence can contain a
+        # word that is a filler in another language, such as "um" in English
+        # and an article in Portuguese. "und" keeps every word and lets the
+        # route clean with the languages it detected.
+        return "und"
+
+    def clean_text(
+        self, text: str, mode: str | None = None, language: str | None = None
+    ) -> str:
         spoken = text.strip()
         if not spoken:
             return ""
         settings = settings_from_config(self.clean_mode, "cleanup")
         if mode in CLEAN_MODES:
             settings = replace(settings, clean=mode)
-        edit = Intelligence(settings, self.source).edit(spoken)
+        edit = Intelligence(settings, self._cleanup_language(language, spoken)).edit(spoken)
         self.last_original = edit.original
         self.last_engine = edit.engine
         return edit.text

@@ -166,6 +166,30 @@ mod tests {
     }
 
     #[test]
+    fn punctuation_and_casing_switches_are_respected() {
+        let quiet = dictate_core::settings::Config {
+            apply_corrections: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            clean_with("good , morning   world", "en", "auto", &[], &quiet).text,
+            "good , morning   world"
+        );
+        assert_eq!(
+            clean_with("ALL CAPS , TEXT", "en", "auto", &[], &quiet).text,
+            "ALL CAPS , TEXT"
+        );
+        let named = dictate_core::settings::Config {
+            remove_fillers: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            clean_with("uh, hello", "en", "auto", &[], &named).text,
+            "Uh, hello."
+        );
+    }
+
+    #[test]
     fn a_clean_sentence_is_left_alone_and_the_second_pass_changes_nothing() {
         let once = clean("Hello world.", "en");
         assert_eq!(once.text, "Hello world.");

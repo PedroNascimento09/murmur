@@ -4,9 +4,20 @@ use super::{
     gemini_endpoint, json_envelope, parse_command, preset_args, run_anthropic, run_cli, run_gemini,
     Budget, Config, PROVIDERS,
 };
-use super::{retry_pause, transient_error};
+use super::{check_cmd_text, retry_pause, transient_error};
 use std::io::Write;
 use std::time::{Duration, Instant};
+
+#[test]
+fn batch_commands_refuse_shell_metacharacters() {
+    assert!(check_cmd_text("C:/Users/Ana/AppData/Local/Programs/Murmur/agent.exe").is_ok());
+    assert!(check_cmd_text("--model gpt-5").is_ok());
+    for bad in [
+        "a&calc", "a|b", "a>b", "a%PATH%", "a^b", "a!b", "a\"b", "a\nb",
+    ] {
+        assert!(check_cmd_text(bad).is_err(), "{bad}");
+    }
+}
 
 #[test]
 fn transient_errors_retry_with_short_jitter() {

@@ -253,6 +253,21 @@ pub(crate) fn the_notes_of_the_release_on_disk_are_owed_once() {
     assert!(!whats_new("0.9.9", &quiet, ""));
 }
 #[test]
+pub(crate) fn script_paths_with_shell_characters_are_refused() {
+    let clean = Path::new("C:/Users/Ana/AppData/Local/Programs/Murmur");
+    assert!(super::replace::check_script_paths(&[clean]).is_ok());
+    let newline = Path::new("C:/Users/a\nb/Temp/x");
+    assert!(super::replace::check_script_paths(&[newline]).is_err());
+    if cfg!(windows) {
+        let bad = Path::new("C:/Users/a&b/AppData/Local/Temp/x");
+        assert!(super::replace::check_script_paths(&[bad]).is_err());
+    } else {
+        let bad = Path::new("/tmp/a'b/update");
+        assert!(super::replace::check_script_paths(&[bad]).is_err());
+    }
+}
+
+#[test]
 pub(crate) fn a_missing_build_is_reported() {
     let latest = Latest {
         version: "0.9.9".to_string(),

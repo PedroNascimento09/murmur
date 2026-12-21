@@ -232,12 +232,6 @@ fn serve(handle: tauri::AppHandle, window: WebviewWindow) {
         }
     }
 
-    if let Ok(path) = std::env::var("DICTATE_APP_PROBE") {
-        if let Ok(mut file) = std::fs::File::create(path) {
-            let _ = writeln!(file, "{{\"port\":{port},\"token\":\"{token}\"}}");
-        }
-    }
-
     let _ = window.eval("document.documentElement.classList.add('leaving')");
     std::thread::sleep(Duration::from_millis(130));
     match Url::parse(&format!("http://127.0.0.1:{port}/?t={token}")) {

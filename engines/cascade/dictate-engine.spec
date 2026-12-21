@@ -4,9 +4,14 @@ from PyInstaller.utils.hooks import collect_all
 
 root = Path(SPECPATH)
 
+scripts = root / "scripts"
 datas = [
     (str(root / "glossary.txt"), "."),
-    (str(root / "scripts" / "setup_models.py"), "scripts"),
+    (str(scripts / "setup_models.py"), "scripts"),
+    (str(scripts / "setup_data.py"), "scripts"),
+    (str(scripts / "setup_fetch.py"), "scripts"),
+    (str(scripts / "setup_install.py"), "scripts"),
+    (str(root.parents[1] / "catalog" / "hashes.json"), "catalog"),
 ]
 binaries = []
 hiddenimports = [
@@ -18,7 +23,6 @@ hiddenimports = [
     "wave",
     "faster_whisper",
     "onnxruntime",
-    "yt_dlp",
 ]
 
 conversion_only = ("ctranslate2.converters", "ctranslate2.specs")
@@ -30,7 +34,6 @@ for package in (
     "ctranslate2",
     "tokenizers",
     "huggingface_hub",
-    "yt_dlp",
 ):
     try:
         package_datas, package_binaries, package_hidden = collect_all(package)

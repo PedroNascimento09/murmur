@@ -2,7 +2,7 @@
 
 ## What is Murmur
 
-Murmur is a Windows app with two modes: voice dictation into any app, and a voice co-pilot that uses your PC with you. It is the open-source Skydive alternative for Windows.
+Murmur is a Windows app with two modes: voice dictation into any app, and a desktop assistant that can see the screen and act in apps with you. It is local-first and open source under AGPL-3.0-only.
 
 ## Is Murmur free
 

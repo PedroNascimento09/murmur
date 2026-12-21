@@ -63,15 +63,15 @@ Other output switches are **Trailing space** (`trailing_space`), **Press Enter w
 
 Language settings:
 
-- `from` is the spoken language code. Its default is `en`. The Dictation page calls it **Spoken language**, and the island language menu posts `{ "from": "<code>" }` to `/settings`.
-- **Detect spoken language** (`auto_language`) guesses the language from the audio. When the language list is empty, Murmur tries all languages it can tell apart with `from` first. If `languages` is set, only that list is used, with its first entry as the fallback.
-- The detected or chosen language drives cleanup, casing and punctuation rules. After detection, the session returns to the configured default language.
+- `from` is the main language code, default `en`. The Dictation page calls it **Main language**, and the island language menu posts `{ "from": "<code>" }` to `/settings`. It is the fallback for cleanup and the usual writing language in AI Writer.
+- **Detection is always on.** `/dictate` sends `auto` to the recogniser unless the request names an explicit `x-dictate-language` code. Whisper models detect the language from the audio. Parakeet v3 declares pt-PT, en, es, fr, de and it in its manifest, with pt-PT validated; it has no language selector. The old `auto_language` setting is ignored.
+- Murmur reads the language from the transcript for the 26 languages it can tell apart and keeps every language it finds. A sentence that mixes languages, or switches mid-sentence, applies the spoken punctuation commands of each language and skips filler removal for ambiguous words such as `um` (article in Portuguese, filler in English). Recognition is limited to the languages the installed voice model supports. When `languages` is set, detection is limited to that list, with its first entry as the fallback.
 
-### Hands-free dictation and the 700 ms auto-commit
+### Hands-free dictation and the 1100 ms auto-commit
 
 - Dictate’s own hands-free mode (`Ctrl+Alt+Shift+D`) toggles a recording: press once to start, press again to stop, transcribe and insert. It does not wait for silence by itself.
-- The **700 ms auto-commit** belongs to Murmur’s continuous microphone loop in `companion.js`. That loop keeps the microphone open, keeps about 350 ms of pre-roll audio, and commits an utterance automatically after **700 ms of silence**.
-- The continuous loop caps one utterance at **25 seconds while listening** and **12 seconds while a task is busy**. Voice activity below 90 ms is ignored.
+- The **1100 ms auto-commit** belongs to Murmur’s continuous microphone loop in `companion.js`. That loop keeps the microphone open, keeps about 350 ms of pre-roll audio, and commits an utterance automatically after **1100 ms of silence**. Longer pauses let a sentence finish instead of breaking into fragments.
+- The continuous loop caps one utterance at **30 seconds while listening** and **20 seconds while a task is busy**. Voice activity below 90 ms is ignored, and transcripts made only of fillers or noise (`um`, `uh`, `hmm`, `erm`…) are discarded.
 - In continuous mode, the final transcript is sent to `/dictate` with cleanup headers off (`x-dictate-clean: off`) and passed to the agent or AI Writer. Dictate’s normal cleanup pipeline is used by the island and hands-free Dictate path instead.
 
 ### Cleanup pipeline
@@ -79,8 +79,8 @@ Language settings:
 A finished dictation passes through cleanup before it lands in the app:
 
 1. The speech engine transcribes the audio. Selecting **Cleanup** off on the island sends `x-dictate-clean: off`, which forces the **Keep the words** strength for that request.
-2. The speech sidecar applies cleanup strength, vocabulary replacements and, when enabled, a model-backed smart rewrite.
-3. The Rust route applies saved phrases, tone, local deterministic cleanup and an optional cleanup hook.
+2. The route detects the transcript language or languages, then the speech sidecar applies cleanup strength for that language, vocabulary replacements and, when enabled, a model-backed smart rewrite.
+3. The Rust route applies saved phrases, tone, local deterministic cleanup and an optional cleanup hook. The **Cleanup → Rules** switches control filler removal, punctuation/casing and technical-term preservation.
 
 The deterministic cleanup rules on the **Cleanup → Rules** tab are:
 
@@ -160,7 +160,7 @@ Vocabulary lives in `vocabulary.json` in the Murmur data folder. Replacements ar
 4. Keep **Let Murmur click and type in your apps** (`writer_actions`) off for pure writing; turn it on only when you also want desktop control and annotations.
 5. Press `Ctrl+Alt+M` in any app to start Murmur listening, then say your writing request and pause. You can also test requests on the AI Writer page under **Try it**, with **Insert at cursor** and **Copy**.
 
-The AI Writer context includes the active app name, selected text (up to 1800 characters), clipboard text (up to 800 characters when different from the selection), the last three dictations, preferred terms and phrases, the active window’s accessibility summary (when app actions are on), preferred tone, the request language, the usual writing language, and saved task memory when resuming a task.
+The AI Writer context includes the active app name, selected text (up to 1800 characters), clipboard text (up to 800 characters when different from the selection), the last three dictations, preferred terms and phrases, the active window’s accessibility summary (when app actions are on), preferred tone, the request language, every language mixed into the request, the usual writing language, and saved task memory when resuming a task.
 
 ### How a text result lands
 
@@ -168,7 +168,7 @@ The AI Writer context includes the active app name, selected text (up to 1800 ch
 - If **Show me the draft before it lands** is on, or if the focused window changed while the model was writing, the draft stays in the companion card and asks **“Insert this draft at the cursor?”**. Press **Confirm** to insert it or **Decline** to keep it out of the app.
 - If the window is still focused and review is off, the result is delivered to the original field using the dictation delivery mode (`paste`, `type` or `clipboard`).
 - If the request needs clicks, typing into another app, files, notes on screen or commands, Murmur routes it to the Desktop Co-Pilot instead and does not insert it as plain text. For example, “Write on screen: buy milk” is a screen note, not cursor text.
-- The response follows the language of the request. A translation request uses the language named in the request; when no language is named, it falls back to the usual writing language (or English when no usual language is set).
+- The response follows the language of the request. If the request mixes languages or switches mid-sentence, each part keeps the language it was spoken or written in; Murmur never translates, merges or flattens the languages. A translation request uses the language named in the request; when no language is named, it falls back to the main language (or English when no main language is set).
 
 ### Task modes in AI Writer
 
@@ -248,6 +248,7 @@ Browser content uses the same Windows accessibility tree as desktop apps. Murmur
 Use `inspect_screen(question, region?, seconds_ago?)` when the accessibility tree is not enough: images, icons, charts, dialogs rendered on screen, or “where is…” questions.
 
 - `region` (optional, string `"x,y,width,height"` in screen pixels) limits the answer to one screen rectangle. `seconds_ago` (optional, 0 to 30) looks at a recent frame from the screen ring instead of the live screen. If the ring has no frame old enough, Murmur says so instead of guessing; it never takes a fresh GDI screenshot for a past time.
+- **Screen memory is off by default.** Turn on **Keep a short screen memory** in AI Writer settings (`screen_memory` in the config) to keep the last four frames of the front window in memory only. While it is off, no background frame capture runs and Murmur captures the screen only for a screen question you asked; `seconds_ago` older than live needs screen memory on. Nothing is written to disk.
 - **Silent router**: the question decides the cheapest path. Control and location questions (“where is the Save button”, “what should I click”) use the accessibility tree from a 4-second cache (no screenshot). Text questions (“read the screen”, “what does the error say”) use Windows OCR on the changed part of the screen. Image, video, colour and picture questions use the screen vision model. One screenshot is reused from the ring buffer when the last frame is under 10 seconds old; GDI capture is only a fallback.
 - **Screen vision model on port `8178`**: loaded only when needed, from the AI Writer page (**Screen vision → See the screen in more detail — install**). It stays in memory while in use and unloads after 120 seconds idle, or at once when Murmur is busy with a task; the writer model on `8177` is not touched. Profiles pick themselves from RAM (`GlobalMemoryStatusEx`): under 8 GB uses UIA and OCR only; 8–16 GB recommends SmolVLM2 2.2B; 16 GB or more recommends Qwen2.5-VL 3B (Moondream 2 is also listed). The JSON state is at `GET /eyes/vision`; a download starts with `POST /eyes/vision/install` (body `{"id":"qwen25vl3b"}` is optional; 202 on start, 409 when a download is already running or RAM is under 8 GB).
 - **Set-of-Mark overlay**: before a vision request, Murmur draws high-contrast numbered markers (`[1]`, `[2]`, ...) on candidate regions found by UIA and Windows OCR. The markers exist only in the private image sent to the model; the user’s screen is not changed. The prompt lists each mark with its centre, and the model can answer with `click_mark(id=N)`. `click_mark(id)` clicks the centre of mark N from the latest `inspect_screen` for the same window (marks expire after 5 minutes).
@@ -268,7 +269,7 @@ Use `inspect_screen(question, region?, seconds_ago?)` when the accessibility tre
 
 #### Proactive tips on screen
 
-Murmur can show a short help note when the accessibility policy notices a window showing an error dialog or a window that came back after being closed (`eyes/policy.rs`). Tips follow strict silence rules: never while you are typing or moving the mouse, never while the coordinator is busy, a cooldown between tips, a soft fade-out, and a tip disappears as soon as you click or press a key. Turn them off with **Show tips** (`show_tips` in the config, default on). The app listens on `GET /eyes/events` (token required, Server-Sent Events with `{"observation":{"kind","window","message"}}`); `GET /eyes` shows the current ring state and last tip. The note appears in the island/`screen_note` overlay as a non-persistent tip.
+Murmur can show a short help note when the accessibility policy notices a window showing an error dialog or a window that came back after being closed (`eyes/policy.rs`). Tips follow strict silence rules: never while you are typing or moving the mouse, never while the coordinator is busy, a cooldown between tips, a soft fade-out, and a tip disappears as soon as you click or press a key. Turn them off with **Show tips** (`show_tips` in the config, default on). The app listens on `GET /eyes/events` (token required, Server-Sent Events with `{"observation":{"kind","window","message"}}`); `GET /eyes` shows whether screen memory is enabled, the current ring state and last tip. The note appears in the island/`screen_note` overlay as a non-persistent tip.
 
 #### Files with undo
 
@@ -336,6 +337,8 @@ While a task is running or paused, the companion keeps listening with voice acti
 2. If the phrase is not a reflex, it must last at least 450 ms and contain at least two words (or start with `rule`, `regra` or `lembra`). Murmur then commits it with `commit: true`.
 3. With an active task, a non-reflex phrase becomes a **session rule**. The coordinator adds the rule, saves a checkpoint **“Paused for a new rule.”**, pauses the running task and resumes it. The old task goal, steps, rules, checkpoint, done steps and action log stay in task memory.
 4. The next turn uses `collect_resume`: it finds the current foreground window and app, reloads the task memory, and refreshes the screen context while keeping the session rules.
+
+Typing alone does not change the screen fingerprint, and Murmur’s own companion window is ignored, so the task stays running while you speak or the companion updates.
 
 Examples:
 
@@ -636,7 +639,7 @@ These six features are on by default (voice replies is off) and stay local: none
 While live captions arrive (the Murmur overlay's partial transcript), `early_intent.rs` checks each partial for two safe intents:
 
 - **Open an app** (“abre o bloco de notas”, “open notepad”): lists windows to warm the local app index and, when the active writer is the local engine, calls the local writer once with a one-token prompt so the model loads and its shared system prefix fills the KV cache.
-- **Look at the screen** (“onde está…”, “where is…”, “circula…”, “circle…”): reads the cached accessibility tree and runs one OCR pass on the newest ring frame.
+- **Look at the screen** (“onde está…”, “where is…”, “circula…”, “circle…”): reads the cached accessibility tree and runs one OCR pass on the newest ring frame, or on a fresh capture when screen memory is off.
 
 It never clicks, types, opens, or calls a cloud provider, and repeats are rate-limited (one pre-warm per intent every 900 ms). A new request still starts the real turn only after endpointing. Partial captions from `/live/captions` feed it; the hands-free companion sends one finished utterance per request, so its pre-warm only starts with live partial captions.
 

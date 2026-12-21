@@ -56,7 +56,6 @@
       '<div class="section-pad"><div class="field-grid">' +
       selectField("Inference", "inference", [["auto", "Auto"], ["cuda", "CUDA"], ["directml", "DirectML"], ["vulkan", "Vulkan"], ["cpu", "CPU"]], settings.inference || "auto") +
       selectField("Voice activity", "vad", [["silero", "Silero"], ["energy", "Energy"], ["off", "Off"]], settings.vad || "silero") +
-      selectField("Compute", "compute", [["auto", "Auto"], ["cpu", "CPU only"]], settings.compute || "auto") +
       "</div>" +
       '<div class="field-grid">' +
       numberField("Unload after (seconds idle)", "unload", settings.unload) +
@@ -108,13 +107,15 @@
     var writerName = [writer.provider_label || writer.provider || "AI provider", writer.model].filter(Boolean).join(" · ");
     var writerNote = writerReady ? writerName : (writer.error || "No model or key yet. Choose a local model, Ollama, an API key or a CLI.");
     var actions = Boolean(settings.writer_actions);
+    var screenMemory = Boolean(settings.screen_memory);
     function healthRow(ok, tone, title, text, href, link) {
       return '<div class="row"><span class="dot ' + tone + '" aria-hidden="true"></span><div class="row-text"><strong>' + esc(title) + '</strong><span>' + esc(text) + '</span></div><div class="row-end"><a class="btn btn-sm" href="' + href + '">' + esc(link) + "</a></div></div>";
     }
     return healthRow(voiceReady, voiceReady ? "is-ok" : "is-bad", "Voice engine", voiceNote, "#/dictate", "Open Dictation") +
       healthRow(writerReady, writerReady ? "is-ok" : "is-bad", "AI Writer & BYOM", writerNote, "#/writer", "Open AI Writer") +
       healthRow(true, "is-ok", "Overlay & permissions", "On-screen notes, circles and click-through overlays are built in. Windows asks for the microphone on first use; for apps run as administrator, start Murmur as administrator too.", "#/companion", "Open Murmur") +
-      '<div class="row"><span class="dot ' + (actions ? "is-ok" : "is-off") + '" aria-hidden="true"></span><div class="row-text"><strong>Murmur actions</strong><span>' + (actions ? "Clicking, typing and screen notes are on. Murmur still asks before anything you did not name." : "Clicking and typing are off. Turn them on in AI Writer to let Murmur act in apps.") + '</span></div><div class="row-end"><a class="btn btn-sm" href="#/writer">Open AI Writer</a></div></div>';
+      '<div class="row"><span class="dot ' + (actions ? "is-ok" : "is-off") + '" aria-hidden="true"></span><div class="row-text"><strong>Murmur actions</strong><span>' + (actions ? "Clicking, typing and screen notes are on. Murmur still asks before anything you did not name." : "Clicking and typing are off. Turn them on in AI Writer to let Murmur act in apps.") + '</span></div><div class="row-end"><a class="btn btn-sm" href="#/writer">Open AI Writer</a></div></div>' +
+      healthRow(screenMemory, screenMemory ? "is-ok" : "is-off", "Screen memory", screenMemory ? "On. Murmur keeps the last four frames of the front window in memory only, for screen questions." : "Off. Murmur captures the screen only when you ask a screen question.", "#/writer", "Open AI Writer");
   }
 
   function paintSettings(page) {

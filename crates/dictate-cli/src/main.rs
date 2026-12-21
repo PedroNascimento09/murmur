@@ -124,19 +124,19 @@ pub(crate) fn set_language(from: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn build_engine(name: &str) -> Result<Box<dyn Engine>, String> {
+pub(crate) fn build_engine(name: &str, stt: &str) -> Result<Box<dyn Engine>, String> {
     match name {
         "echo" => Ok(Box::new(EchoEngine::new("echo", ENGINE_LATENCY_MS, 1.0))),
-        "cascade" => spawn_sidecar("DICTATE_CASCADE_DIR", &crate::models::cascade_dir()),
+        "cascade" => spawn_sidecar("DICTATE_CASCADE_DIR", &crate::models::cascade_dir(), stt),
         other => Err(format!("unknown engine: {other}, expected echo or cascade")),
     }
 }
 
-fn spawn_sidecar(variable: &str, fallback: &Path) -> Result<Box<dyn Engine>, String> {
+fn spawn_sidecar(variable: &str, fallback: &Path, stt: &str) -> Result<Box<dyn Engine>, String> {
     let dir = env::var(variable)
         .map(PathBuf::from)
         .unwrap_or_else(|_| fallback.to_path_buf());
-    let engine = sidecar::SidecarEngine::spawn(&dir).map_err(|error| error.to_string())?;
+    let engine = sidecar::SidecarEngine::spawn_for(&dir, stt).map_err(|error| error.to_string())?;
     Ok(Box::new(engine))
 }
 

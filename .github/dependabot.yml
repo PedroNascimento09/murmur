@@ -8,6 +8,10 @@ updates:
     directory: /crates/dictate-cli/web
     schedule:
       interval: monthly
+  - package-ecosystem: pip
+    directory: /engines/cascade
+    schedule:
+      interval: monthly
   - package-ecosystem: github-actions
     directory: /
     schedule:

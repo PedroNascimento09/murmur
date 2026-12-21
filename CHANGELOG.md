@@ -2,6 +2,38 @@
 
 All notable changes to Murmur are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Keep a short screen memory** switch in AI Writer settings, off by default. When off, no background screen capture runs and Murmur captures the screen only for a screen question you ask; when on, the last four frames of the front window stay in memory only.
+
+### Changed
+
+- README rewritten as a concise project overview with verified setup and verification steps; removed outdated screenshots, marketing images and competitor comparisons from the README.
+- The setup scripts keep only the speech model installers that `setup_models.py` exposes, dropping the unused TTS, translation, speaker and streaming installer code.
+
+### Fixed
+
+- Dictation refuses to type, insert or press Enter in focused password fields, including silent actions and live text.
+- The local API checks a valid token before the wrong-token lockout, so a valid request is never blocked by failures from another client.
+- Update and AI Writer commands refuse paths and arguments that could break out of Windows batch or Unix shell quoting.
+- The updater creates its temporary script with an unpredictable name and exclusive creation, and refuses install paths with shell metacharacters.
+- The packaged speech engine now includes every setup script and the model hash catalog it needs to download models.
+- The release workflow signs binaries, the installer and then generates `SHA256SUMS.txt`, and it runs the full CI checks before publishing.
+- The catalog now marks only models with a validated manifest as `verified`, aligns Parakeet v3 languages with its manifest, and validation checks hashes, manifests and unbuilt notes.
+- Checking for a screen question no longer starts a background capture unless **Keep a short screen memory** is on.
+- Settings no longer mutate the process environment to change dictation language; the engine always starts with automatic language detection.
+- Companion watcher no longer pauses a running task on typing alone or on Murmur’s own window, so the dot stops staying on **Needs a look** after speech.
+- Speech recognition sends `auto` to the engine on every dictation. Whisper models detect the language from the audio; Parakeet v3 accepts the languages its manifest declares (pt-PT, en, es, fr, de, it; pt-PT validated). An explicit `x-dictate-language` header still pins a language.
+- Mixed-language sentences and mid-sentence language switches keep every language the model supports: cleanup uses `und` for ambiguous fillers, and spoken punctuation commands apply for each detected language.
+- The transcript language guess covers 26 language codes and their scripts (Latin, Cyrillic, Greek, Arabic, Devanagari, Han, Kana and Hangul).
+- AI Writer recognises every language in a mixed request and is told to keep each part in its spoken language.
+- Companion VAD waits 1100 ms of silence instead of 700 ms, discards filler-only transcripts, and accepts stop phrases in Portuguese, English and Spanish.
+- Automatic dictation cleans the transcript after language detection, so language-specific fillers and self-corrections apply while ambiguous words such as `um` stay in mixed sentences.
+- Turning off **Fix punctuation & casing**, **Remove filler words** or **Preserve code & technical terms** now affects punctuation, casing and filler removal in both the sidecar and Rust cleanup.
+- Changing the voice model, inference backend, speech detector or CPU-only compute applies without restarting Murmur; the island no longer runs smart cleanup twice, and the duplicate Compute selector is gone.
+
 ## [0.1.1] - 2026-12-21
 
 ### Added

@@ -11,8 +11,15 @@ permissions:
   attestations: write
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   release:
+    needs: checks
     runs-on: windows-latest
+    env:
+      WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+      WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -44,12 +51,40 @@ jobs:
       - name: Build Rust release binaries
         run: cargo build --release --locked --workspace
 
+      - name: Sign program binaries with code-signing certificate
+        if: env.WINDOWS_PFX_BASE64 != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          pfx="$RUNNER_TEMP/murmur-cert.pfx"
+          trap 'rm -f "$pfx"' EXIT
+          echo "$WINDOWS_PFX_BASE64" | base64 --decode > "$pfx"
+          for file in \
+            "target/release/dictate.exe" \
+            "target/release/dictate-app.exe" \
+            "engines/cascade/dist/dictate-engine/dictate-engine.exe"; do
+            test -f "$file"
+            signtool sign /fd SHA256 /f "$pfx" /p "$WINDOWS_PFX_PASSWORD" /tr http://timestamp.digicert.com /td SHA256 "$file"
+          done
+
       - name: Stage bundled runtime
         run: python scripts/package_release.py stage
 
       - name: Build Windows installer
         working-directory: crates/dictate-app
         run: npx --yes @tauri-apps/cli@2.12.5 build --ci --bundles nsis --config tauri.release.conf.json
+
+      - name: Sign installer with code-signing certificate
+        if: env.WINDOWS_PFX_BASE64 != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          pfx="$RUNNER_TEMP/murmur-cert.pfx"
+          trap 'rm -f "$pfx"' EXIT
+          echo "$WINDOWS_PFX_BASE64" | base64 --decode > "$pfx"
+          installer="$(find target -path "*/bundle/nsis/*-setup.exe" -type f | head -n 1)"
+          test -n "$installer"
+          signtool sign /fd SHA256 /f "$pfx" /p "$WINDOWS_PFX_PASSWORD" /tr http://timestamp.digicert.com /td SHA256 "$installer"
 
       - name: Package release assets
         shell: bash
@@ -63,18 +98,6 @@ jobs:
           test -s release/SHA256SUMS.txt
           cd release
           sha256sum -c SHA256SUMS.txt
-
-      - name: Sign installer with code-signing certificate
-        if: env.WINDOWS_PFX_BASE64 != ''
-        env:
-          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
-          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "$WINDOWS_PFX_BASE64" | base64 --decode > cert.pfx
-          signtool sign /fd SHA256 /a /f cert.pfx /p "$WINDOWS_PFX_PASSWORD" /tr http://timestamp.digicert.com /td SHA256 release/Murmur-Windows-Setup.exe
-          rm -f cert.pfx
 
       - name: Sign checksums with Sigstore
         uses: sigstore/cosign-installer@v3

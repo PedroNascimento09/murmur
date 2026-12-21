@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Mutex, OnceLock};
@@ -8,6 +9,27 @@ use std::sync::{Mutex, OnceLock};
 use super::*;
 
 const WAIT_LIMIT: u32 = 30;
+
+pub(super) fn check_script_paths(paths: &[&Path]) -> Result<(), String> {
+    let forbidden: &[char] = if cfg!(target_os = "windows") {
+        &['"', '%', '&', '|', '<', '>', '^', '!', '\r', '\n', '\0']
+    } else {
+        &['\'', '\r', '\n', '\0']
+    };
+    for path in paths {
+        if path
+            .to_string_lossy()
+            .chars()
+            .any(|ch| forbidden.contains(&ch))
+        {
+            return Err(format!(
+                "the update cannot continue from a path with characters the replacement script cannot handle: {}",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
 
 static STAGED: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 
@@ -167,13 +189,20 @@ fn spawn_script(staging: &Path, restart: &Path) -> Result<PathBuf, String> {
         .parent()
         .ok_or_else(|| format!("{} has no folder", restart.display()))?
         .to_path_buf();
+    check_script_paths(&[staging, &install, restart])?;
     let extension = if cfg!(target_os = "windows") {
         "cmd"
     } else {
         "sh"
     };
-    let script =
-        std::env::temp_dir().join(format!("dictate-update-{}.{extension}", std::process::id()));
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    let script = std::env::temp_dir().join(format!(
+        "dictate-update-{}-{nonce}.{extension}",
+        std::process::id()
+    ));
     let app_pid = std::env::var("DICTATE_APP_PID")
         .ok()
         .and_then(|value| value.trim().parse::<u32>().ok());
@@ -182,7 +211,15 @@ fn spawn_script(staging: &Path, restart: &Path) -> Result<PathBuf, String> {
     } else {
         unix_replacement_script(std::process::id(), app_pid, staging, &install, restart)
     };
-    fs::write(&script, body).map_err(|error| error.to_string())?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&script)
+        .map_err(|error| format!("cannot create the replacement script: {error}"))?;
+    if let Err(error) = file.write_all(body.as_bytes()) {
+        let _ = fs::remove_file(&script);
+        return Err(format!("cannot write the replacement script: {error}"));
+    }
     let program = if cfg!(target_os = "windows") {
         "cmd"
     } else {

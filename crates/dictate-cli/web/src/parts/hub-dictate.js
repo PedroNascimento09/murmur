@@ -87,12 +87,11 @@
         return '<button type="button" class="seg-btn" data-dictate-filter="' + pair[0] + '" aria-pressed="' + (dictateFilter === pair[0] ? "true" : "false") + '">' + esc(pair[1]) + "</button>";
       }).join("") + "</div></div>" +
       '<div id="dictate-groups">' + renderCatalog(installing, anyDownload) + "</div></details>" +
-      section("Language", "The language you speak. Murmur can also guess it for you.",
-        '<div class="row"><div class="row-text"><strong>Spoken language</strong></div>' +
-        '<select class="input select" id="dictate-language" aria-label="Spoken language">' +
+      section("Language", "Murmur asks the voice model to detect the language. Parakeet v3 declares pt-PT, en, es, fr, de and it.",
+        '<div class="row"><div class="row-text"><strong>Main language</strong><span>Used for cleanup and AI Writer. The voice model gets the language automatically.</span></div>' +
+        '<select class="input select" id="dictate-language" aria-label="Main language">' +
         LANGUAGES.map(function (pair) { return '<option value="' + pair[0] + '"' + (pair[0] === settings.from ? " selected" : "") + ">" + esc(pair[1]) + "</option>"; }).join("") +
-        "</select></div>" +
-        switchRow("Detect spoken language", "auto_language", Boolean(settings.auto_language), "Guess the language from each dictation.")) +
+        "</select></div>") +
       section("Output", "how the finished text is delivered",
         '<div class="row"><div class="row-text"><strong>Insert method</strong><span>Paste is fastest. Type works where paste is blocked.</span></div>' +
         '<div class="seg" id="dictate-insert">' + choiceButtons([["paste", "Paste"], ["type", "Type"], ["clipboard", "Clipboard"]], settings.insert_mode || "paste", "data-insert") + "</div></div>" +

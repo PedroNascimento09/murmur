@@ -54,6 +54,19 @@ class CleanTextTest(unittest.TestCase):
 
         self.assertEqual(cleaned.strip(), "Podemos começar amanhã.")
 
+    def test_explicit_cleanup_language_keeps_ambiguous_words(self):
+        engine = self.engine()
+        engine.source = "auto"
+        with patch("dictate_cascade.engine.settings_from_config", return_value=Settings(clean="light")):
+            self.assertEqual(
+                engine.clean_text("write me um poema", "light", "und"),
+                "write me um poema",
+            )
+            self.assertEqual(
+                engine.clean_text("hum, hello there", "light", "pt"),
+                "hello there",
+            )
+
 
 @unittest.skipUnless(HAS_NUMPY, "numpy is required for the numeric helpers")
 class HelpersTest(unittest.TestCase):

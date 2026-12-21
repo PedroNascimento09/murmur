@@ -9,9 +9,15 @@ sys.path.insert(0, str(ROOT))
 def download_models() -> int:
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location(
-        "dictate_setup_models", ROOT / "scripts" / "setup_models.py"
-    )
+    scripts = ROOT / "scripts"
+    script = scripts / "setup_models.py"
+    if not script.is_file():
+        raise SystemExit(f"the model setup script is missing: {script}")
+    if str(scripts) not in sys.path:
+        sys.path.insert(0, str(scripts))
+    spec = importlib.util.spec_from_file_location("dictate_setup_models", script)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"cannot load the model setup script: {script}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     arguments = sys.argv[sys.argv.index("--download-models") + 1 :]

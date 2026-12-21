@@ -5,7 +5,7 @@
   var islandLiveBusy = false, islandLiveTimer = 0, islandSheetTimer = 0, islandInsertMode = "paste", islandLiveInsert = false, islandStyle = "", islandLang = "en";
   var islandRun = 0, islandStopPending = false, islandPeek = false;
   var ISLAND_TONES = [["formal", "Formal", "Capitals, full stop.", "Meet me at ten?"], ["casual", "Casual", "Lowercase, no full stop.", "meet me at ten"], ["excited", "Excited", "Ends with an exclamation.", "Meet me at ten!"]];
-  var ISLAND_LANGUAGES = [["en", "English"], ["es", "Spanish"], ["fr", "French"], ["de", "German"], ["it", "Italian"], ["pt", "Portuguese"], ["nl", "Dutch"], ["pl", "Polish"], ["ru", "Russian"], ["tr", "Turkish"], ["uk", "Ukrainian"], ["sv", "Swedish"], ["da", "Danish"], ["fi", "Finnish"], ["cs", "Czech"], ["el", "Greek"], ["hu", "Hungarian"], ["ro", "Romanian"], ["ca", "Catalan"], ["ar", "Arabic"], ["hi", "Hindi"], ["ja", "Japanese"], ["ko", "Korean"], ["zh", "Chinese"]];
+  var ISLAND_LANGUAGES = [["en", "English"], ["es", "Spanish"], ["fr", "French"], ["de", "German"], ["it", "Italian"], ["pt", "Portuguese"], ["nl", "Dutch"], ["pl", "Polish"], ["ru", "Russian"], ["tr", "Turkish"], ["uk", "Ukrainian"], ["sv", "Swedish"], ["da", "Danish"], ["no", "Norwegian"], ["fi", "Finnish"], ["cs", "Czech"], ["sk", "Slovak"], ["el", "Greek"], ["hu", "Hungarian"], ["ro", "Romanian"], ["ca", "Catalan"], ["ar", "Arabic"], ["hi", "Hindi"], ["ja", "Japanese"], ["ko", "Korean"], ["zh", "Chinese"]];
   function islandStored(key, on) { try { if (on === undefined) return localStorage.getItem(key); localStorage.setItem(key, on ? "on" : "off"); } catch (error) { void error; } }
   function islandReset() { islandRun += 1; islandStopPending = false; islandLiveToken += 1; islandLiveStop(); islandLiveText = ""; islandLiveShown = ""; islandLiveStable = ""; islandLiveSent = 0; islandShowLive(""); }
   function islandShowLive(text) { var node = el("island-live-text"); if (node) node.textContent = text || ""; }
@@ -142,7 +142,7 @@
       var text = String((heard && heard.text) || "").trim();
       if (!text) throw new Error("No words were heard. Try again, closer to the microphone.");
       await islandLiveWait();
-      var ins = await api("/insert", { method: "POST", body: JSON.stringify({ text: text, replace: islandLiveText, polish: islandPolish(), double_enter: islandNewline() }) });
+      var ins = await api("/insert", { method: "POST", body: JSON.stringify({ text: text, replace: islandLiveText, double_enter: islandNewline() }) });
       islandLiveText = ""; islandLastText = text; islandShowLive(""); islandTone("done");
       var stamp = [], heardLang = heard && heard.language ? String(heard.language) : ""; if (heard && heard.blocks && heard.blocks.length > 1) stamp.push(heard.blocks.length + " blocks (" + heard.blocks.join(", ") + "s).");
       if (heard && heard.detected && heardLang) stamp.push("Detected " + heardLang + ".");

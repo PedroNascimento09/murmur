@@ -103,6 +103,13 @@ class IntelligentTests(unittest.TestCase):
         text = "preciso de enviar o relatório"
         self.assertEqual(clean(text, "light").cleaned, text)
 
+    def test_tidy_respects_the_punctuation_switch(self):
+        text = "preciso  de enviar o relatório"
+        self.assertEqual(
+            clean(text, "intelligent", "pt", apply_corrections=False).cleaned,
+            text,
+        )
+
     def test_several_corrections_in_one_long_sentence(self):
         text = (
             "Amanhã vou... afinal, na sexta vou ao escritório, quer dizer, "

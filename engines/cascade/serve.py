@@ -30,7 +30,7 @@ def answer(line: str, engine) -> dict:
 def main() -> int:
     sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    engine = CascadeEngine(source=os.environ.get("DICTATE_CASCADE_SOURCE", "pt"))
+    engine = CascadeEngine(source=os.environ.get("DICTATE_CASCADE_SOURCE", "auto"))
     busy = threading.Lock()
     warm = os.environ.get("DICTATE_CASCADE_WARMUP", "1") != "0"
     warmed = False

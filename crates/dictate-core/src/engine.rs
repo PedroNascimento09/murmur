@@ -142,7 +142,12 @@ pub trait Engine: Send {
         ))
     }
 
-    fn clean_text(&mut self, _text: &str, _clean: Option<&str>) -> Result<String, EngineError> {
+    fn clean_text(
+        &mut self,
+        _text: &str,
+        _clean: Option<&str>,
+        _language: Option<&str>,
+    ) -> Result<String, EngineError> {
         Err(EngineError::Rejected(
             "this engine cannot clean text".to_string(),
         ))

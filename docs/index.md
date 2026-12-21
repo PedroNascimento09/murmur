@@ -1,6 +1,6 @@
 # Murmur docs
 
-Murmur is local-first voice dictation and a desktop co-pilot for Windows 10 and 11.
+Murmur is local-first voice dictation and a desktop assistant for Windows 10 and 11.
 
 - [Commands and setup](COMMANDS.md) — tools, providers, screen eyes, settings and examples.
 - [Keyboard shortcuts](KEYBOARD-SHORTCUTS.md)

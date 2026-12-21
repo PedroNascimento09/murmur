@@ -33,6 +33,8 @@ pub(super) struct CleanRequest<'a> {
     pub(super) seq: u64,
     pub(super) text: &'a str,
     pub(super) clean: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) language: Option<&'a str>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]

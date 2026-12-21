@@ -75,6 +75,7 @@
       switchRow("Let Murmur click and type in your apps", "writer_actions", Boolean(settings.writer_actions), "It reads the window, clicks, types, opens files and runs commands. It asks before anything you did not name.") +
       switchRow("Remember notes", "manage_memory", Boolean(settings.manage_memory), "Keep notes between requests.") +
       switchRow("Show tips", "show_tips", settings.show_tips !== false, "A short help note on screen when a window shows an error or opens again. It never shows while you type.") +
+      switchRow("Keep a short screen memory", "screen_memory", Boolean(settings.screen_memory), "Keeps the last four frames of the front window in memory only, so Murmur can answer questions about what just happened. Off captures the screen only when you ask a screen question.") +
       switchRow("Voice replies (TTS)", "voice_replies", Boolean(settings.voice_replies), "Speaks short Murmur replies aloud on this PC. It stops at once when you start talking.") +
       switchRow("Silent background actions", "silent_actions", Boolean(settings.silent_actions), "Presses controls and fills empty fields through Windows UI Automation without moving the pointer or taking focus. Falls back to the visible glide when a control does not support it.") +
       '<div class="row"><div class="row-text"><strong>Graphics card</strong><span>Which card runs Murmur.</span></div><select class="input select" id="writer-device" aria-label="Graphics card">' + deviceOptions + "</select></div>" +

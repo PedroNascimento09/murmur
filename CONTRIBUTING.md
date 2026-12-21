@@ -6,7 +6,7 @@ Thanks for helping make Murmur better. This guide covers the smallest path from 
 
 - **Report a bug.** Open a bug report issue. Include the Murmur version, Windows version, what you did, what you expected, and what happened. Do not paste API keys, tokens, or private dictation text.
 - **Request a feature.** Open a feature request issue. Describe the problem first, then the behavior you want.
-- **Improve docs.** README, `docs/COMMANDS.md`, and screenshots are always welcome.
+- **Improve docs.** README, `docs/COMMANDS.md`, and other guides are always welcome.
 - **Fix code.** Pick a small issue, fork the repo, and open a pull request.
 
 ## Set up

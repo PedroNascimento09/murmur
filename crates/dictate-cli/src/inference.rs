@@ -188,7 +188,12 @@ pub fn configure(stt: &str) -> Result<Choice, String> {
     crate::config::check_stt(stt)?;
     crate::vad::configure()?;
     let stored = crate::config::load();
-    let choice = choose(stt, &devices::detect(), Some(&stored.inference), built());
+    let asked = if stored.compute == "cpu" {
+        "cpu".to_string()
+    } else {
+        stored.inference.clone()
+    };
+    let choice = choose(stt, &devices::detect(), Some(&asked), built());
     let before = std::env::var("DICTATE_CASCADE_DEVICE").ok();
     std::env::set_var("DICTATE_CASCADE_DEVICE", choice.backend);
     if before.as_deref() != Some(choice.backend) {

@@ -56,11 +56,6 @@ pub fn engine_variables(chosen: &str) -> Vec<(&'static str, String)> {
     pairs
 }
 
-/// The language a dictation is spoken in, handed to the engine at start.
-pub fn language_variables(language: &str) -> Vec<(&'static str, String)> {
-    vec![("DICTATE_CASCADE_SOURCE", language.to_string())]
-}
-
 pub fn check_stt(value: &str) -> Result<(), String> {
     if RECOGNISERS.contains(&value) {
         Ok(())

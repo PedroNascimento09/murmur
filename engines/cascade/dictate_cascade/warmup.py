@@ -137,7 +137,7 @@ class WarmupMixin:
                 encoder=str(SHERPA_WHISPER_DIR / "tiny-encoder.int8.onnx"),
                 decoder=str(SHERPA_WHISPER_DIR / "tiny-decoder.int8.onnx"),
                 tokens=str(SHERPA_WHISPER_DIR / "tokens.txt"),
-                language=self.source or "en",
+                language=language_code(self.source) or "en",
                 task="transcribe",
                 num_threads=self.threads,
                 decoding_method="greedy_search",
@@ -169,20 +169,24 @@ class WarmupMixin:
                 raise EngineUnavailable(
                     "whisperx is not installed; run pip install whisperx"
                 ) from error
-            align = WHISPERX_ALIGN_DIR / self.source
-            missing = [
-                name for name in WHISPERX_ALIGN_FILES if not (align / name).is_file()
-            ]
-            if missing:
-                raise EngineUnavailable(
-                    f"missing whisperx alignment files {missing}; run engines/cascade/scripts/setup_models.py"
-                )
+            code = language_code(self.source)
             device = "cuda" if backend != "cpu" else "cpu"
-            self._aligner = whisperx.load_align_model(
-                language_code=self.source,
-                device=device,
-                model_name=str(align),
-            )
+            if code:
+                align = WHISPERX_ALIGN_DIR / code
+                missing = [
+                    name for name in WHISPERX_ALIGN_FILES if not (align / name).is_file()
+                ]
+                if missing:
+                    raise EngineUnavailable(
+                        f"missing whisperx alignment files {missing}; run engines/cascade/scripts/setup_models.py"
+                    )
+                self._aligner = whisperx.load_align_model(
+                    language_code=code,
+                    device=device,
+                    model_name=str(align),
+                )
+            else:
+                self._aligner = None
             return whisperx.load_model(
                 self.model_name,
                 device,

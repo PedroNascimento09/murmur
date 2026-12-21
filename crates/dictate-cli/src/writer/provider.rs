@@ -1186,6 +1186,17 @@ fn locate_program(program: &str) -> String {
         .unwrap_or_else(|| program.to_string())
 }
 
+#[cfg(any(windows, test))]
+fn check_cmd_text(text: &str) -> Result<(), String> {
+    if text.chars().any(|ch| "\"%&|<>^!\r\n\0".contains(ch)) {
+        return Err(
+            "the command contains characters that cannot pass safely through the Windows shell"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 fn quote_windows_arg(arg: &str) -> String {
     if !arg.is_empty() && !arg.chars().any(|ch| " \t\"".contains(ch)) {
@@ -1218,6 +1229,10 @@ fn build_command(program: &str, args: &[String]) -> Result<std::process::Command
         use std::os::windows::process::CommandExt;
         let lower = program.to_ascii_lowercase();
         if lower.ends_with(".cmd") || lower.ends_with(".bat") {
+            check_cmd_text(&program)?;
+            for arg in args {
+                check_cmd_text(arg)?;
+            }
             let mut line = quote_windows_arg(&program);
             for arg in args {
                 line.push(' ');

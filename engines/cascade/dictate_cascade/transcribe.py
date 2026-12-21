@@ -2,11 +2,16 @@ import uuid
 
 from .engine import *
 
-class TranscribeMixin:
-    def _transcribe(self, samples) -> str:
-        return self._transcribe_timed(samples)[0]
 
-    def _transcribe_timed(self, samples) -> tuple[str, list[dict]]:
+class TranscribeMixin:
+    def _transcribe(self, samples, language: str | None = None) -> str:
+        if language is None:
+            return self._transcribe_timed(samples)[0]
+        return self._transcribe_timed(samples, language)[0]
+
+    def _transcribe_timed(
+        self, samples, language: str | None = None
+    ) -> tuple[str, list[dict]]:
         import numpy as np
 
         from .words import from_aligned, from_chunks, from_whisper, merge
@@ -17,34 +22,43 @@ class TranscribeMixin:
             return "", []
         model = self._load_stt()
         self._touch("recognition")
+        requested = self.source if language is None else language
+        code = language_code(requested)
         if self.stt == "remote":
-            return self._transcribe_remote(samples, model)
+            return self._transcribe_remote(samples, model, code)
         if self.stt == "whispercpp":
-            return self._transcribe_cpp(samples, model)
+            return self._transcribe_cpp(samples, model, code)
         if self.stt == "whisperx":
             import whisperx
 
-            result = model.transcribe(samples, batch_size=8, language=self.source)
-            aligned = whisperx.align(
-                result["segments"],
-                self._aligner[0],
-                self._aligner[1],
-                samples,
-                self.device,
-                return_char_alignments=False,
-            )
+            whisperx_options: dict[str, object] = {"batch_size": 8}
+            if code:
+                whisperx_options["language"] = code
+            result = model.transcribe(samples, **whisperx_options)
+            aligner = getattr(self, "_aligner", None)
+            if aligner:
+                aligned = whisperx.align(
+                    result["segments"],
+                    aligner[0],
+                    aligner[1],
+                    samples,
+                    self.device,
+                    return_char_alignments=False,
+                )
+                segments = aligned["segments"]
+                words = from_aligned(segments)
+            else:
+                segments = result.get("segments") or []
+                words = []
             text = " ".join(
-                str(segment.get("text", "")).strip()
-                for segment in aligned["segments"]
+                str(segment.get("text", "")).strip() for segment in segments
             ).strip()
-            words = from_aligned(aligned["segments"])
             return apply_glossary(text, self.glossary), words
         if self.stt == "torch-whisper":
-            result = model(
-                samples,
-                return_timestamps="word",
-                generate_kwargs={"language": self.source},
-            )
+            torch_options: dict[str, object] = {"return_timestamps": "word"}
+            if code:
+                torch_options["generate_kwargs"] = {"language": code}
+            result = model(samples, **torch_options)
             text = str(result.get("text", "")).strip()
             words = from_chunks(result.get("chunks") or [])
             return apply_glossary(text, self.glossary), words
@@ -65,20 +79,25 @@ class TranscribeMixin:
             durations = getattr(result, "durations", None)
             words = merge(tokens, starts, list(durations) if durations else None)
         else:
+            whisper_options: dict[str, object] = {
+                "vad_filter": False,
+                "beam_size": 1,
+                "condition_on_previous_text": False,
+                "word_timestamps": True,
+            }
+            if code:
+                whisper_options["language"] = code
             segments, _ = model.transcribe(
-                np.asarray(samples, dtype="float32"),
-                language=self.source,
-                vad_filter=False,
-                beam_size=1,
-                condition_on_previous_text=False,
-                word_timestamps=True,
+                np.asarray(samples, dtype="float32"), **whisper_options
             )
             segments = list(segments)
             text = " ".join(segment.text.strip() for segment in segments).strip()
             words = from_whisper(segments)
         return apply_glossary(text, self.glossary), words
 
-    def _transcribe_remote(self, samples, server: dict) -> tuple[str, list[dict]]:
+    def _transcribe_remote(
+        self, samples, server: dict, language: str | None = None
+    ) -> tuple[str, list[dict]]:
         import json
         import urllib.error
         import urllib.request
@@ -89,8 +108,8 @@ class TranscribeMixin:
         ]
         if server["model"]:
             fields.append(("model", None, server["model"].encode(), None))
-        if self.source:
-            fields.append(("language", None, self.source.encode(), None))
+        if language:
+            fields.append(("language", None, language.encode(), None))
         body = bytearray()
         for name, filename, value, kind in fields:
             body.extend(f"--{boundary}\r\n".encode())
@@ -126,13 +145,15 @@ class TranscribeMixin:
         text = str(report.get("text", "")).strip()
         return apply_glossary(text, self.glossary), []
 
-    def _transcribe_cpp(self, samples, binary: Path) -> tuple[str, list[dict]]:
+    def _transcribe_cpp(
+        self, samples, binary: Path, language: str | None = None
+    ) -> tuple[str, list[dict]]:
         import json
         import subprocess
         import tempfile
         import wave
 
-        language = self.source if self.source else "auto"
+        language = language or "auto"
         with tempfile.TemporaryDirectory() as folder:
             audio = Path(folder) / "audio.wav"
             with wave.open(str(audio), "wb") as handle:
@@ -169,4 +190,3 @@ class TranscribeMixin:
             for segment in report.get("transcription") or []
         ).strip()
         return apply_glossary(text, self.glossary), []
-

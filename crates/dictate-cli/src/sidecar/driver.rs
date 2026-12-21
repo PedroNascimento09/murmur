@@ -69,8 +69,13 @@ impl Engine for SidecarEngine {
         SidecarEngine::close_stream(self).map(pieces)
     }
 
-    fn clean_text(&mut self, text: &str, clean: Option<&str>) -> Result<String, EngineError> {
-        SidecarEngine::clean_text(self, text, clean)
+    fn clean_text(
+        &mut self,
+        text: &str,
+        clean: Option<&str>,
+        language: Option<&str>,
+    ) -> Result<String, EngineError> {
+        SidecarEngine::clean_text(self, text, clean, language)
     }
 
     fn loaded_units(&mut self) -> Option<Vec<String>> {
