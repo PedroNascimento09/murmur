@@ -7,8 +7,8 @@ use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
 use super::{
-    download_active, download_pinned, download_runtime, downloading, file_progress, installing,
-    layers, request_body_vision, server_binary, stream_on, writer_dir, HOST,
+    download_pinned, download_runtime, downloading, file_progress, layers, release_download,
+    request_body_vision, reserve_download, server_binary, stream_on, writer_dir, HOST,
 };
 
 const VISION_PORT: u16 = 8178;
@@ -185,16 +185,22 @@ pub fn install(id: &str) -> Result<(), String> {
     if installed(target.id).0 {
         return Ok(());
     }
-    if download_active() {
-        return Err("Another model download is already running.".to_string());
+    if !reserve_download(target.id)? {
+        return Ok(());
     }
-    if installing().swap(true, Ordering::SeqCst) {
-        return Err("Another model download is already running.".to_string());
-    }
-    if let Ok(mut slot) = super::downloading_id().lock() {
-        *slot = Some(target.id);
-    }
+    install_reserved(target.id)
+}
+
+/// Runs the vision download after `reserve_download` claimed the slot.
+pub fn install_reserved(id: &'static str) -> Result<(), String> {
+    let Some(target) = profile(id) else {
+        release_download(id);
+        return Err(format!("there is no screen vision model called {id}"));
+    };
     let result = (|| {
+        if installed(target.id).0 {
+            return Ok(());
+        }
         if server_binary().is_none() {
             download_runtime()?;
         }
@@ -208,11 +214,18 @@ pub fn install(id: &str) -> Result<(), String> {
         }
         Ok(())
     })();
-    if let Ok(mut slot) = super::downloading_id().lock() {
-        *slot = None;
-    }
-    installing().store(false, Ordering::SeqCst);
+    release_download(id);
     result
+}
+
+/// Installs the vision model this computer can run when none is ready yet, so
+/// screen vision works right after AI Writer is set up.
+pub fn auto_install() -> Option<Result<(), String>> {
+    if selected().is_some() {
+        return None;
+    }
+    let id = recommended()?;
+    Some(install(id))
 }
 
 struct Running {

@@ -121,44 +121,29 @@ fn provider_settings_are_validated() {
 }
 
 #[test]
-fn vision_routing_guesses_models_and_providers() {
-    for model in [
-        "gpt-4o-mini",
-        "anthropic/claude-sonnet-4",
-        "google/gemini-2.5-flash",
-        "qwen2.5-vl-7b-instruct",
-        "llava:13b",
-        "o4-mini",
-    ] {
-        assert!(super::model_looks_vision(model), "{model}");
-    }
-    for model in ["Qwen3 4B", "gpt-3.5-turbo", "meta-llama/llama-3.1-8b"] {
-        assert!(!super::model_looks_vision(model), "{model}");
-    }
+fn vision_routing_is_on_for_every_provider_until_turned_off() {
     let mut config = Config {
         writer_provider: "openai".to_string(),
-        writer_model: "gpt-4o-mini".to_string(),
+        writer_model: "gpt-3.5-turbo".to_string(),
         ..Config::default()
     };
     assert!(super::vision_for(&config));
-    config.writer_model = "gpt-3.5-turbo".to_string();
-    assert!(!super::vision_for(&config));
-    config.writer_vision = "on".to_string();
+    config.writer_provider = "anthropic".to_string();
+    config.writer_model = "claude-sonnet-4-5".to_string();
     assert!(super::vision_for(&config));
-    config.writer_vision = "off".to_string();
-    assert!(!super::vision_for(&config));
+    config.writer_provider = "custom".to_string();
+    config.writer_model = "my-local-model".to_string();
+    assert!(super::vision_for(&config));
     let cli = Config {
-        writer_provider: "cli".to_string(),
-        writer_command: "claude".to_string(),
-        ..Config::default()
-    };
-    assert!(super::vision_for(&cli));
-    let custom = Config {
         writer_provider: "cli".to_string(),
         writer_command: "my-tool --flag".to_string(),
         ..Config::default()
     };
-    assert!(!super::vision_for(&custom));
+    assert!(super::vision_for(&cli));
+    config.writer_vision = "on".to_string();
+    assert!(super::vision_for(&config));
+    config.writer_vision = "off".to_string();
+    assert!(!super::vision_for(&config));
 }
 
 #[test]
@@ -677,4 +662,31 @@ fn ollama_tag_lists_are_read_when_the_openai_list_is_empty() {
     );
     assert!(super::tag_ids("not json").is_empty());
     assert!(super::tag_ids("{}").is_empty());
+}
+
+#[test]
+fn an_api_provider_without_a_key_is_not_ready() {
+    let missing_key = Config {
+        writer_provider: "openai".to_string(),
+        writer_api_key: String::new(),
+        writer_model: "gpt-4o-mini".to_string(),
+        ..Config::default()
+    };
+    let reason = super::config_missing(&missing_key).expect("a missing key is reported");
+    assert!(reason.contains("needs an API key"), "{reason}");
+    let with_key = Config {
+        writer_provider: "openai".to_string(),
+        writer_api_key: "sk-test".to_string(),
+        writer_model: "gpt-4o-mini".to_string(),
+        ..Config::default()
+    };
+    assert!(super::config_missing(&with_key).is_none());
+    let local_server = Config {
+        writer_provider: "custom".to_string(),
+        writer_api_key: String::new(),
+        writer_base_url: "http://127.0.0.1:1234/v1".to_string(),
+        writer_model: "local-model".to_string(),
+        ..Config::default()
+    };
+    assert!(super::config_missing(&local_server).is_none());
 }

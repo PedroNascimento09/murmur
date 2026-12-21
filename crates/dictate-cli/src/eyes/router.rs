@@ -206,8 +206,8 @@ pub(crate) fn inspect(
         }
     }
     let local = crate::generate::vision::available();
-    let byom = crate::writer::provider::capabilities().supports_vision;
-    if local || byom {
+    let provider_vision = crate::writer::provider::capabilities().supports_vision;
+    if local || provider_vision {
         let marks = collect_marks(window, &frame, lines.as_ref().ok().map(Vec::as_slice));
         let marked = vision::annotate(&frame, &marks).unwrap_or_else(|_| frame.clone());
         remember_marks(window, marks.clone());
@@ -217,12 +217,18 @@ pub(crate) fn inspect(
             prompt.push_str("\n\n");
             prompt.push_str(&mark_text);
         }
-        let answer = if local {
+        let local_look = || {
             let encoded = base64::engine::general_purpose::STANDARD.encode(&marked.jpeg);
             crate::generate::vision::chat(VISION_SYSTEM, &prompt, &encoded, keep_going)
-        } else {
-            crate::writer::provider::look(&marked, VISION_SYSTEM, &prompt, keep_going)
         };
+        let mut answer = if provider_vision {
+            crate::writer::provider::look(&marked, VISION_SYSTEM, &prompt, keep_going)
+        } else {
+            local_look()
+        };
+        if answer.is_err() && provider_vision && local && !crate::writer::provider::is_local() {
+            answer = local_look();
+        }
         return match answer {
             Ok(answer) if !answer.trim().is_empty() => Ok(answer.trim().to_string()),
             Ok(_) => match lines {

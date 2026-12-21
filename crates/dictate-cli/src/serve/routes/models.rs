@@ -134,7 +134,7 @@ fn download(stream: &mut dyn Stream, id: &str) -> Result<Flow, String> {
             )
             .map(|()| Flow::Serve);
         }
-        if crate::generate::download_active() {
+        if crate::models::installing().is_some() {
             return respond_json(
                 stream,
                 "409 Conflict",
@@ -143,9 +143,18 @@ fn download(stream: &mut dyn Stream, id: &str) -> Result<Flow, String> {
             .map(|()| Flow::Serve);
         }
         let target = entry.id;
-        std::thread::spawn(move || {
-            let _ = crate::generate::download_model(target);
-        });
+        match crate::generate::reserve_download(target) {
+            Ok(true) => {
+                std::thread::spawn(move || {
+                    let _ = crate::generate::download_reserved(target);
+                });
+            }
+            Ok(false) => {}
+            Err(error) => {
+                return respond_json(stream, "409 Conflict", &error_json(&error))
+                    .map(|()| Flow::Serve);
+            }
+        }
         return respond_json(
             stream,
             "202 Accepted",

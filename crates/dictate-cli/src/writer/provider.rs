@@ -404,63 +404,17 @@ pub fn context_window() -> usize {
     context_window_for(&crate::config::load())
 }
 
-pub fn model_looks_vision(model: &str) -> bool {
-    let folded = model.trim().to_ascii_lowercase();
-    if folded.is_empty() {
-        return false;
-    }
-    if folded.contains("-vl") || folded.contains("_vl") {
-        return true;
-    }
-    for mark in [
-        "gpt-4o",
-        "gpt-4.1",
-        "gpt-4.5",
-        "gpt-5",
-        "chatgpt-4o",
-        "claude-3",
-        "claude-4",
-        "claude-sonnet",
-        "claude-opus",
-        "claude-haiku",
-        "gemini",
-        "vision",
-        "llava",
-        "pixtral",
-        "internvl",
-        "minicpm-v",
-        "gemma-3",
-        "gemma-4",
-        "llama-4",
-        "llama-3.2",
-        "glm-4v",
-        "kimi-vl",
-        "molmo",
-        "phi-3.5",
-        "phi-4-multimodal",
-        "mistral-small-3.1",
-        "mistral-medium-3",
-    ] {
-        if folded.contains(mark) {
-            return true;
-        }
-    }
-    folded
-        .split(|ch: char| !ch.is_ascii_alphanumeric())
-        .any(|part| matches!(part, "o3" | "o4"))
-}
-
+/// Vision is on by default for every provider. Local models use their own
+/// projector or the installed screen vision model; the rest fall back in `look`.
 fn vision_for(config: &Config) -> bool {
     match config.writer_vision.trim().to_ascii_lowercase().as_str() {
         "on" => true,
         "off" => false,
         _ => match normalize(&config.writer_provider).as_str() {
-            "local" => crate::generate::has_vision_projector(),
-            "cli" => parse_command(&config.writer_command)
-                .ok()
-                .and_then(|(program, _)| known_basename(&program))
-                .is_some(),
-            _ => model_looks_vision(config.writer_model.trim()),
+            "local" => {
+                crate::generate::has_vision_projector() || crate::generate::vision::available()
+            }
+            _ => true,
         },
     }
 }
@@ -520,19 +474,29 @@ pub fn budget_for(window: usize) -> Budget {
     }
 }
 
-pub fn missing() -> Option<String> {
-    let config = crate::config::load();
+fn config_missing(config: &Config) -> Option<String> {
     let name = normalize(&config.writer_provider);
-    if name == "local" {
-        return crate::generate::missing();
-    }
-    if let Err(reason) = check(&config) {
+    if let Err(reason) = check(config) {
         return Some(reason);
     }
     if name == "cli" {
-        return cli_missing(&config);
+        return cli_missing(config);
+    }
+    if kind(&name) == "api" && config.writer_api_key.trim().is_empty() {
+        return Some(format!(
+            "{} needs an API key. Add it on the AI Writer page.",
+            label(&name)
+        ));
     }
     None
+}
+
+pub fn missing() -> Option<String> {
+    let config = crate::config::load();
+    if normalize(&config.writer_provider) == "local" {
+        return crate::generate::missing();
+    }
+    config_missing(&config)
 }
 
 fn cli_missing(config: &Config) -> Option<String> {
@@ -745,7 +709,6 @@ pub fn state() -> serde_json::Value {
         state["providers"] = catalog();
         return state;
     }
-    let checked = check(&config);
     let base = base_url(&config, &name);
     let is_cli = name == "cli";
     let provider_label = if is_cli {
@@ -760,9 +723,7 @@ pub fn state() -> serde_json::Value {
     } else {
         config.writer_model.trim().to_string()
     };
-    let error = checked
-        .err()
-        .or_else(|| if is_cli { cli_missing(&config) } else { None });
+    let error = config_missing(&config);
     serde_json::json!({
         "ready": error.is_none(),
         "provider": name,

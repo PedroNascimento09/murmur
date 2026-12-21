@@ -44,7 +44,13 @@ impl AgentProvider for LocalDriver {
         keep: &dyn Fn() -> bool,
     ) -> Result<String, String> {
         let encoded = base64::engine::general_purpose::STANDARD.encode(&capture.jpeg);
-        crate::generate::chat_vision(system, prompt, &encoded, keep)
+        if crate::generate::has_vision_projector() {
+            return crate::generate::chat_vision(system, prompt, &encoded, keep);
+        }
+        if crate::generate::vision::available() {
+            return crate::generate::vision::chat(system, prompt, &encoded, keep);
+        }
+        Err("No screen vision model is installed. Install it in AI Writer.".to_string())
     }
 }
 

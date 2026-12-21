@@ -2,10 +2,12 @@
 //! Light detector that runs on live speech captions before endpointing.
 //! It only prepares things: local caches, the writer's KV prefix, a cached
 //! screen read and one OCR pass. It never clicks, types or sends anything.
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const GAP: Duration = Duration::from_millis(900);
+const WARM_GAP: Duration = Duration::from_secs(20);
 const MAX_CHARS: usize = 240;
 
 const OPEN_VERBS: &[&str] = &[
@@ -40,6 +42,8 @@ pub enum Intent {
 }
 
 static LAST: Mutex<Option<(Instant, Intent, String)>> = Mutex::new(None);
+static LAST_WARM: Mutex<Option<Instant>> = Mutex::new(None);
+static WARMING: AtomicBool = AtomicBool::new(false);
 
 pub fn classify(text: &str) -> Option<Intent> {
     let clean: String = text.chars().take(MAX_CHARS).collect();
@@ -134,8 +138,49 @@ fn admit(now: Instant, intent: Intent, text: &str) -> bool {
     true
 }
 
+fn warm_writer() {
+    if WARMING.load(Ordering::Acquire) {
+        return;
+    }
+    let now = Instant::now();
+    let Ok(slot) = LAST_WARM.lock() else {
+        return;
+    };
+    if slot.is_some_and(|at| now.saturating_duration_since(at) < WARM_GAP) {
+        return;
+    }
+    drop(slot);
+    let config = crate::config::load();
+    if !config.writer || crate::writer::provider::normalize(&config.writer_provider) != "local" {
+        return;
+    }
+    if crate::generate::state()["loading"].as_bool() == Some(true) {
+        return;
+    }
+    let Ok(mut slot) = LAST_WARM.lock() else {
+        return;
+    };
+    *slot = Some(now);
+    drop(slot);
+    if WARMING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("writer-warm".to_string())
+        .spawn(|| {
+            let _ = crate::generate::warm_prefix(&crate::writer::warm_prompt());
+            WARMING.store(false, Ordering::Release);
+        });
+    if spawned.is_err() {
+        WARMING.store(false, Ordering::Release);
+    }
+}
+
 /// Called for every live caption piece. Cheap when there is no intent.
 pub fn observe(text: &str) {
+    if !text.trim().is_empty() {
+        warm_writer();
+    }
     let Some(intent) = classify(text) else {
         return;
     };

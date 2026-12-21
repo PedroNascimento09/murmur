@@ -490,7 +490,7 @@ pub fn install(id: &str) -> Result<(), String> {
     }) {
         return Err(format!("{id} is already installed"));
     }
-    if crate::generate::download_active() {
+    if crate::generate::download_busy() {
         return Err("another download is already running".to_string());
     }
     let mut slot = install_slot()

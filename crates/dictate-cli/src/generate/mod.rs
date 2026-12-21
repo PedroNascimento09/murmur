@@ -339,7 +339,40 @@ fn downloading_id() -> &'static Mutex<Option<&'static str>> {
 }
 
 pub fn downloading(id: &str) -> bool {
-    download_active() && downloading_id().lock().ok().and_then(|slot| *slot) == Some(id)
+    installing().load(Ordering::SeqCst)
+        && downloading_id().lock().ok().and_then(|slot| *slot) == Some(id)
+}
+
+/// True from the moment a download slot is claimed until its worker releases it.
+pub fn download_busy() -> bool {
+    installing().load(Ordering::SeqCst) || download_active()
+}
+
+/// Claims the single model download slot before the worker thread starts, so
+/// the page sees the download at once and a second click on the same model is a no-op.
+pub fn reserve_download(id: &'static str) -> Result<bool, String> {
+    let Ok(mut slot) = downloading_id().lock() else {
+        return Err("another download is already running".to_string());
+    };
+    if installing().load(Ordering::SeqCst) {
+        return if *slot == Some(id) {
+            Ok(false)
+        } else {
+            Err("another download is already running".to_string())
+        };
+    }
+    installing().store(true, Ordering::SeqCst);
+    *slot = Some(id);
+    Ok(true)
+}
+
+pub(super) fn release_download(id: &'static str) {
+    if let Ok(mut slot) = downloading_id().lock() {
+        if *slot == Some(id) {
+            *slot = None;
+        }
+        installing().store(false, Ordering::SeqCst);
+    }
 }
 
 pub fn download_active() -> bool {
@@ -744,7 +777,15 @@ pub fn mark_starting() {
     starting().store(true, Ordering::Relaxed);
 }
 
+fn ensure_lock() -> &'static Mutex<()> {
+    static SLOT: OnceLock<Mutex<()>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(()))
+}
+
 pub fn ensure_for(id: &str) -> Result<(), String> {
+    let _guard = ensure_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     mark_starting();
     let result = ensure_inner(id);
     starting().store(false, Ordering::Relaxed);
@@ -779,23 +820,22 @@ pub fn download_model(id: &str) -> Result<(), String> {
     if installed(target.id).0 {
         return Ok(());
     }
-    let deadline = Instant::now() + Duration::from_secs(1800);
-    while download_active() {
+    if !reserve_download(target.id)? {
+        return Ok(());
+    }
+    download_reserved(target.id)
+}
+
+/// Runs the writer model download after `reserve_download` claimed the slot.
+pub fn download_reserved(id: &'static str) -> Result<(), String> {
+    let Some(target) = model(id) else {
+        release_download(id);
+        return Err(format!("there is no writer model called {id}"));
+    };
+    let result: Result<(), String> = (|| {
         if installed(target.id).0 {
             return Ok(());
         }
-        if Instant::now() > deadline {
-            return Err("the writer download is taking too long".to_string());
-        }
-        std::thread::sleep(Duration::from_millis(500));
-    }
-    if installing().swap(true, Ordering::SeqCst) {
-        return Err("Another writer model is already being installed.".to_string());
-    }
-    if let Ok(mut slot) = downloading_id().lock() {
-        *slot = Some(target.id);
-    }
-    let result: Result<(), String> = (|| {
         if server_binary().is_none() {
             download_runtime()?;
         }
@@ -815,10 +855,7 @@ pub fn download_model(id: &str) -> Result<(), String> {
         }
         Ok(())
     })();
-    if let Ok(mut slot) = downloading_id().lock() {
-        *slot = None;
-    }
-    installing().store(false, Ordering::SeqCst);
+    release_download(id);
     result
 }
 
@@ -880,10 +917,12 @@ fn request_body_json(system: &str, turns: &[(&str, &str)]) -> String {
     let mut body: serde_json::Value =
         serde_json::from_str(&request_body(system, turns)).unwrap_or(serde_json::Value::Null);
     if let Some(map) = body.as_object_mut() {
-        map.insert(
-            "grammar".to_string(),
-            serde_json::Value::String(crate::writer::grammar::tool_grammar()),
-        );
+        let grammar = if crate::writer::route_mode_active() {
+            crate::writer::grammar::route_grammar()
+        } else {
+            crate::writer::grammar::tool_grammar()
+        };
+        map.insert("grammar".to_string(), serde_json::Value::String(grammar));
     }
     body.to_string()
 }
