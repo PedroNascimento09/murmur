@@ -4,10 +4,17 @@ pub type Window = *mut c_void;
 
 const INPUT_MOUSE: u32 = 0;
 const INPUT_KEYBOARD: u32 = 1;
+const MOUSEEVENTF_MOVE: u32 = 0x0001;
 const MOUSEEVENTF_LEFTDOWN: u32 = 0x0002;
 const MOUSEEVENTF_LEFTUP: u32 = 0x0004;
 const MOUSEEVENTF_RIGHTDOWN: u32 = 0x0008;
 const MOUSEEVENTF_RIGHTUP: u32 = 0x0010;
+const MOUSEEVENTF_VIRTUALDESK: u32 = 0x4000;
+const MOUSEEVENTF_ABSOLUTE: u32 = 0x8000;
+pub const SM_XVIRTUALSCREEN: i32 = 76;
+pub const SM_YVIRTUALSCREEN: i32 = 77;
+pub const SM_CXVIRTUALSCREEN: i32 = 78;
+pub const SM_CYVIRTUALSCREEN: i32 = 79;
 const KEYEVENTF_KEYUP: u32 = 0x0002;
 const KEYEVENTF_UNICODE: u32 = 0x0004;
 const VK_RETURN: u16 = 0x0D;
@@ -164,6 +171,26 @@ impl Input {
         })
     }
 
+    pub fn mouse_move(x: i32, y: i32, left: i32, top: i32, width: i32, height: i32) -> Self {
+        let span_x = i64::from(width.max(2) - 1);
+        let span_y = i64::from(height.max(2) - 1);
+        let norm_x = ((i64::from(x - left) * 65535 + span_x / 2) / span_x).clamp(0, 65535) as i32;
+        let norm_y = ((i64::from(y - top) * 65535 + span_y / 2) / span_y).clamp(0, 65535) as i32;
+        Self {
+            kind: INPUT_MOUSE,
+            union: Union {
+                mouse: MouseInput {
+                    dx: norm_x,
+                    dy: norm_y,
+                    mouse_data: 0,
+                    flags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                    time: 0,
+                    extra: 0,
+                },
+            },
+        }
+    }
+
     fn mouse(flags: u32) -> Self {
         Self {
             kind: INPUT_MOUSE,
@@ -195,6 +222,7 @@ extern "system" {
     pub fn GetAsyncKeyState(key: i32) -> i16;
     pub fn SetCursorPos(x: i32, y: i32) -> i32;
     pub fn GetCursorPos(point: *mut Point) -> i32;
+    pub fn GetSystemMetrics(index: i32) -> i32;
 }
 
 #[link(name = "kernel32")]

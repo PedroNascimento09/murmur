@@ -89,3 +89,17 @@ fn a_newline_becomes_a_return_key() {
     assert_eq!(script.matches("keystroke").count(), 2);
     assert!(script.contains("key code 36"));
 }
+
+#[test]
+fn the_pointer_glide_eases_out_to_the_target() {
+    assert_eq!(cursor_eased(0, 10), 0.0);
+    assert_eq!(cursor_eased(10, 10), 1.0);
+    let first = cursor_eased(1, 10);
+    let last = cursor_eased(10, 10) - cursor_eased(9, 10);
+    assert!(first > 0.2, "the glide starts fast: {first}");
+    assert!(first > last, "the glide slows down near the target");
+    assert!(
+        cursor_eased(5, 10) > 0.5,
+        "most of the distance is done early"
+    );
+}

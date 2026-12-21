@@ -313,6 +313,44 @@ pub fn focus_window(window: usize) -> Result<(), String> {
     }
 }
 
+const CURSOR_NORMAL_MS: u32 = 190;
+const CURSOR_FAST_MS: u32 = 80;
+const DRAG_NORMAL_MS: u32 = 140;
+const DRAG_FAST_MS: u32 = 60;
+
+fn cursor_eased(step: u32, steps: u32) -> f64 {
+    let t = f64::from(step) / f64::from(steps);
+    1.0 - (1.0 - t).powi(3)
+}
+
+#[cfg(windows)]
+fn send_mouse(input: win::Input) -> Result<(), String> {
+    let sent = unsafe { win::SendInput(1, &input, std::mem::size_of::<win::Input>() as i32) };
+    if sent == 1 {
+        Ok(())
+    } else {
+        Err("the pointer could not be moved there".to_string())
+    }
+}
+
+#[cfg(windows)]
+fn check_glide(window: win::Window, last: (i32, i32)) -> Result<(), String> {
+    use win::*;
+    if unsafe { GetForegroundWindow() } != window {
+        return Err("the window you were writing in is not in front any more".to_string());
+    }
+    let mut here = Point {
+        x: last.0,
+        y: last.1,
+    };
+    if unsafe { GetCursorPos(&mut here) } != 0
+        && ((here.x - last.0).abs() > 2 || (here.y - last.1).abs() > 2)
+    {
+        return Err("You moved the pointer, so Murmur stopped before clicking.".to_string());
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 fn glide_cursor(window: win::Window, x: i32, y: i32) -> Result<(), String> {
     use win::*;
@@ -321,30 +359,73 @@ fn glide_cursor(window: win::Window, x: i32, y: i32) -> Result<(), String> {
         start.x = x;
         start.y = y;
     }
+    let fast = crate::config::load()
+        .cursor_speed
+        .eq_ignore_ascii_case("fast");
+    let total = if fast {
+        CURSOR_FAST_MS
+    } else {
+        CURSOR_NORMAL_MS
+    };
+    let settle = if fast { 30u64 } else { 70u64 };
+    let (left, top, width, height) = unsafe {
+        (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        )
+    };
     let dx = f64::from(x - start.x);
     let dy = f64::from(y - start.y);
+    let mut last = (start.x, start.y);
     if dx * dx + dy * dy >= 4.0 {
-        let steps = 12u32;
+        let steps = (total / 16).max(2);
+        let began = std::time::Instant::now();
         for step in 1..=steps {
-            if unsafe { GetForegroundWindow() } != window {
-                return Err("the window you were writing in is not in front any more".to_string());
+            let due = std::time::Duration::from_millis(
+                u64::from(total) * u64::from(step) / u64::from(steps),
+            );
+            if let Some(wait) = due.checked_sub(began.elapsed()) {
+                std::thread::sleep(wait);
             }
-            let t = f64::from(step) / f64::from(steps);
-            let eased = t * (2.0 - t);
+            check_glide(window, last)?;
+            let eased = cursor_eased(step, steps);
             let nx = start.x + (dx * eased).round() as i32;
             let ny = start.y + (dy * eased).round() as i32;
-            if unsafe { SetCursorPos(nx, ny) } == 0 {
-                return Err("the pointer could not be moved there".to_string());
-            }
+            send_mouse(Input::mouse_move(nx, ny, left, top, width, height))?;
             crate::pointer::move_to(nx, ny);
-            std::thread::sleep(std::time::Duration::from_millis(16));
+            last = (nx, ny);
         }
-    } else if unsafe { SetCursorPos(x, y) } == 0 {
-        return Err("the pointer could not be moved there".to_string());
     } else {
+        check_glide(window, last)?;
+        send_mouse(Input::mouse_move(x, y, left, top, width, height))?;
         crate::pointer::move_to(x, y);
     }
-    std::thread::sleep(std::time::Duration::from_millis(70));
+    std::thread::sleep(std::time::Duration::from_millis(settle));
+    Ok(())
+}
+
+#[cfg(windows)]
+fn guard_click_point(window: win::Window, x: i32, y: i32) -> Result<(), String> {
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(HWND(window), &mut rect) }.map_err(|_| {
+        "The window position could not be read, so Murmur did not click.".to_string()
+    })?;
+    if x < rect.left || y < rect.top || x >= rect.right || y >= rect.bottom {
+        return Err(
+            "The click point is outside the visible window, so Murmur did not click.".to_string(),
+        );
+    }
+    let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL) };
+    if monitor.0.is_null() {
+        return Err(
+            "The click point is outside the active monitors, so Murmur did not click.".to_string(),
+        );
+    }
     Ok(())
 }
 
@@ -355,6 +436,7 @@ pub fn click_point(target: usize, x: i32, y: i32, right: bool, count: u8) -> Res
     if unsafe { GetForegroundWindow() } != window {
         return Err("the window you were writing in is not in front any more".to_string());
     }
+    guard_click_point(window, x, y)?;
     glide_cursor(window, x, y)?;
     for index in 0..count.clamp(1, 2) {
         if unsafe { GetForegroundWindow() } != window {
@@ -390,6 +472,8 @@ pub fn drag_pointer(target: usize, x1: i32, y1: i32, x2: i32, y2: i32) -> Result
     if gone() {
         return Err("the window you were writing in is not in front any more".to_string());
     }
+    guard_click_point(window, x1, y1)?;
+    guard_click_point(window, x2, y2)?;
     glide_cursor(window, x1, y1)?;
     if gone() {
         return Err("the window you were writing in is not in front any more".to_string());
@@ -400,23 +484,46 @@ pub fn drag_pointer(target: usize, x1: i32, y1: i32, x2: i32, y2: i32) -> Result
         crate::pointer::down(false);
         return Err(error);
     }
+    let fast = crate::config::load()
+        .cursor_speed
+        .eq_ignore_ascii_case("fast");
+    let total = if fast { DRAG_FAST_MS } else { DRAG_NORMAL_MS };
+    let steps = (total / 14).max(2);
+    let (left, top, width, height) = unsafe {
+        (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        )
+    };
+    let began = std::time::Instant::now();
+    let mut last = (x1, y1);
     let mut failure = None;
-    for step in 1..=10 {
-        let x = x1 + (x2 - x1) * step / 10;
-        let y = y1 + (y2 - y1) * step / 10;
-        if unsafe { SetCursorPos(x, y) } == 0 {
-            failure = Some("the pointer could not be moved there".to_string());
+    for step in 1..=steps {
+        let due =
+            std::time::Duration::from_millis(u64::from(total) * u64::from(step) / u64::from(steps));
+        if let Some(wait) = due.checked_sub(began.elapsed()) {
+            std::thread::sleep(wait);
+        }
+        if let Err(error) = check_glide(window, last) {
+            failure = Some(error);
+            break;
+        }
+        let x = x1 + (x2 - x1) * step as i32 / steps as i32;
+        let y = y1 + (y2 - y1) * step as i32 / steps as i32;
+        if let Err(error) = send_mouse(Input::mouse_move(x, y, left, top, width, height)) {
+            failure = Some(error);
             break;
         }
         crate::pointer::move_to(x, y);
-        if gone() {
-            failure = Some("the window you were writing in is not in front any more".to_string());
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(14));
+        last = (x, y);
+    }
+    if failure.is_none() && gone() {
+        failure = Some("the window you were writing in is not in front any more".to_string());
     }
     if failure.is_none() {
-        std::thread::sleep(std::time::Duration::from_millis(80));
+        std::thread::sleep(std::time::Duration::from_millis(if fast { 40 } else { 80 }));
     }
     let released = send(&[Input::mouse_up(false)]);
     crate::pointer::down(false);
@@ -478,7 +585,7 @@ fn focus(window: win::Window) -> Result<(), ()> {
 }
 
 #[cfg(windows)]
-pub fn type_text(target: usize, text: &str) -> Result<(), String> {
+fn type_raw(target: usize, text: &str) -> Result<(), String> {
     use win::*;
     let window = target as Window;
     wait_modifiers_released()?;
@@ -503,8 +610,58 @@ pub fn type_text(target: usize, text: &str) -> Result<(), String> {
     if !batch.is_empty() {
         send(&batch)?;
     }
+    Ok(())
+}
+
+fn prefers_clipboard(text: &str) -> bool {
+    text.contains("\n\n")
+        || text.contains('\u{FE0F}')
+        || text.chars().any(|character| (character as u32) > 0xFFFF)
+}
+
+#[cfg(windows)]
+fn paste_quick(target: usize, text: &str) -> Result<(), String> {
+    use win::*;
+    let window = target as Window;
+    wait_modifiers_released()?;
+    ensure_front(window)?;
+    crate::clipboard::copy_for(text, std::time::Duration::from_millis(80))?;
+    send(&[Input::control(false), Input::key(VK_V, false)])?;
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    send(&[Input::key(VK_V, true), Input::control(true)])
+}
+
+#[cfg(windows)]
+pub fn type_text(target: usize, text: &str) -> Result<(), String> {
+    if prefers_clipboard(text) {
+        paste_quick(target, text)?;
+        remember_last(target, text);
+        return Ok(());
+    }
+    if type_raw(target, text).is_ok() {
+        remember_last(target, text);
+        return Ok(());
+    }
+    paste_quick(target, text)?;
     remember_last(target, text);
     Ok(())
+}
+
+#[cfg(windows)]
+pub fn type_chunk(target: usize, text: &str) -> Result<(), String> {
+    type_raw(target, text).or_else(|_| paste_quick(target, text))
+}
+
+#[cfg(not(windows))]
+pub fn type_chunk(_target: usize, _text: &str) -> Result<(), String> {
+    Err("streaming into a field is Windows only for now".to_string())
+}
+
+/// Records a reply that was typed in chunks as one undo step.
+pub fn record_stream(target: usize, text: &str) {
+    if !text.is_empty() {
+        remember_last(target, text);
+    }
 }
 
 #[cfg(windows)]
@@ -532,6 +689,24 @@ pub fn press_key(target: usize, vk: u16, shift: bool) -> Result<(), String> {
         batch.push(Input::shift(true));
     }
     send(&batch)
+}
+
+#[cfg(windows)]
+pub fn undo_text(target: usize) -> Result<(), String> {
+    use win::*;
+    let window = target as Window;
+    wait_modifiers_released()?;
+    ensure_front(window)?;
+    const VK_Z: u16 = 0x5A;
+    send(&[Input::control(false), Input::key(VK_Z, false)])?;
+    // Some apps read the modifier state when they handle Z, so Control stays down briefly.
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    send(&[Input::key(VK_Z, true), Input::control(true)])
+}
+
+#[cfg(not(windows))]
+pub fn undo_text(_target: usize) -> Result<(), String> {
+    Err("Undoing text is Windows only for now".to_string())
 }
 
 #[cfg(not(windows))]
@@ -964,6 +1139,21 @@ pub fn replace_span(
         field.write(window, cleaned)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod clipboard_tests {
+    use super::prefers_clipboard;
+
+    #[test]
+    fn complex_text_uses_the_clipboard_and_short_text_stays_direct() {
+        assert!(prefers_clipboard("first\n\nsecond"));
+        assert!(prefers_clipboard("hello \u{1F600}"));
+        assert!(!prefers_clipboard(
+            "short single line with accents: \u{e3}\u{e7}\u{e9}"
+        ));
+        assert!(!prefers_clipboard("one\ntwo"));
+    }
 }
 
 #[cfg(test)]
