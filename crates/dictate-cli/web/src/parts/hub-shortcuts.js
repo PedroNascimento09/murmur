@@ -11,11 +11,13 @@
       ["", "Keyboard shortcuts", "?", "Open the shortcut list."]
     ]]
   ];
+  var SHORTCUT_DEFAULTS = { shortcut: "Ctrl+Shift+D", hands_free: "Ctrl+Alt+Shift+D", command: "Ctrl+Alt+M", undo: "Ctrl+Alt+Z", copy_shortcut: "Ctrl+Alt+F10" };
   var shortcutCapture = "";
   var shortcutsKeyboardBound = false;
 
   async function bootShortcuts() {
     var page = document.getElementById("page");
+    shortcutCapture = "";
     await hubLoadSettings(true);
     paintShortcuts(page);
   }
@@ -50,15 +52,17 @@
 
   function editableRow(key, label, hint, settings, conflicts) {
     var value = String(settings[key] || "").trim();
+    var fallback = SHORTCUT_DEFAULTS[key] || "";
     var rivals = value ? conflicts[normalizeShortcut(value)].filter(function (name) { return name !== label; }) : [];
     var conflict = rivals.length ? '<span class="conflict">Also used by ' + esc(rivals.join(", ")) + "</span>" : "";
+    var shown = shortcutCapture === key ? '<span class="row-val">Press keys…</span>' : value ? keysHtml(value) : '<span class="row-val">Set shortcut</span>';
     return (
       '<div class="shortcut-row" data-shortcut-row="' + esc(key) + '"><span class="shortcut-text"><strong>' + esc(label) + "</strong><small>" + esc(hint) + "</small></span>" +
       '<span class="shortcut-end">' + conflict +
       '<button type="button" class="keycap-btn" data-shortcut-capture="' + esc(key) + '" data-capturing="' + (shortcutCapture === key ? "1" : "0") + '" aria-label="Change shortcut for ' + esc(label) + '" title="Click, then press the keys">' +
-      (value ? keysHtml(value) : '<span class="row-val">Set shortcut</span>') + "</button>" +
+      shown + "</button>" +
       '<input type="hidden" data-shortcut="' + esc(key) + '" value="' + esc(value) + '" />' +
-      '<button type="button" class="btn btn-sm btn-ghost" data-shortcut-reset="' + esc(key) + '" aria-label="Reset shortcut for ' + esc(label) + '" title="Reset"' + (value ? "" : " disabled") + ">Reset</button>" +
+      '<button type="button" class="btn btn-sm btn-ghost" data-shortcut-reset="' + esc(key) + '" aria-label="Reset shortcut for ' + esc(label) + ' to default" title="Reset to default' + (fallback ? " " + esc(fallback) : "") + '"' + (value && value !== fallback ? "" : " disabled") + ">Reset</button>" +
       "</span></div>"
     );
   }
@@ -86,29 +90,33 @@
   }
 
   function bindShortcuts(page) {
+    var settings = hub.settings || {};
     page.oncontextmenu = function (event) {
       var row = event.target.closest("[data-shortcut-row]");
       if (!row) return;
       var key = row.dataset.shortcutRow;
+      var fallback = SHORTCUT_DEFAULTS[key] || "";
       openContextMenu(event, [
         { label: "Change shortcut", hint: "click", run: function () { startShortcutCapture(page, key); } },
-        { label: "Reset", danger: true, run: function () { saveShortcut(page, key, ""); } }
+        { label: "Reset to default", danger: true, disabled: !settings[key] || settings[key] === fallback, run: function () { saveShortcut(page, key, fallback); } }
       ]);
     };
     page.querySelectorAll("[data-shortcut-capture]").forEach(function (button) {
       button.addEventListener("click", function () { startShortcutCapture(page, button.dataset.shortcutCapture); });
     });
-    bindChoice(page, "[data-shortcut-reset]", function (button) { return saveShortcut(page, button.dataset.shortcutReset, ""); });
+    bindChoice(page, "[data-shortcut-reset]", function (button) {
+      return saveShortcut(page, button.dataset.shortcutReset, SHORTCUT_DEFAULTS[button.dataset.shortcutReset] || "");
+    });
     if (shortcutsKeyboardBound) return;
     shortcutsKeyboardBound = true;
     document.addEventListener("keydown", function (event) {
       if (!shortcutCapture) return;
+      if (hub.route !== "shortcuts") { shortcutCapture = ""; return; }
       var key = shortcutCapture;
       if (event.key === "Escape") {
         event.preventDefault();
         shortcutCapture = "";
-        var active = document.querySelector('.keycap-btn[data-capturing="1"]');
-        if (active) active.dataset.capturing = "0";
+        paintShortcuts(document.getElementById("page"));
         return;
       }
       if (["Control", "Alt", "Shift", "Meta"].indexOf(event.key) !== -1) return;
@@ -133,10 +141,9 @@
 
   function startShortcutCapture(page, key) {
     shortcutCapture = key;
-    page.querySelectorAll("[data-shortcut-capture]").forEach(function (button) {
-      button.dataset.capturing = button.dataset.shortcutCapture === key ? "1" : "0";
-      if (button.dataset.capturing === "1") button.focus();
-    });
+    paintShortcuts(page);
+    var active = page.querySelector('[data-shortcut-capture="' + CSS.escape(key) + '"]');
+    if (active) active.focus();
   }
 
   async function saveShortcut(page, key, value) {

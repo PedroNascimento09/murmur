@@ -2,10 +2,12 @@
     var page = document.getElementById("page");
     var results = await Promise.allSettled([
       hubLoadSettings(true),
-      api("/api/diagnostics")
+      api("/api/diagnostics"),
+      api("/eyes/vision")
     ]);
     if (!hub.settings) throw results[0].reason;
     hub.diagnostics = results[1].status === "fulfilled" ? results[1].value : null;
+    hub.vision = results[2].status === "fulfilled" ? results[2].value : null;
     paintSettings(page);
   }
 
@@ -23,32 +25,6 @@
 
   function aboutRow(label, value) {
     return "<div><dt>" + esc(label) + "</dt><dd>" + esc(value || "—") + "</dd></div>";
-  }
-
-  function micRow(settings) {
-    return (
-      '<div class="row"><div class="row-text"><strong>Microphone</strong><span>Used for the next dictation. Device names appear after Murmur has microphone permission.</span></div>' +
-      '<select class="input select" id="settings-mic" aria-label="Microphone"><option value="">System default</option>' +
-      (settings.microphone ? '<option value="' + esc(settings.microphone) + '" selected>' + esc(settings.microphone) + "</option>" : "") + "</select></div>"
-    );
-  }
-
-  async function fillMicOptions(page) {
-    var select = page.querySelector("#settings-mic");
-    if (!select || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
-    try {
-      var devices = (await navigator.mediaDevices.enumerateDevices()).filter(function (device) { return device.kind === "audioinput"; });
-      var current = (hub.settings && hub.settings.microphone) || "";
-      var list = devices.filter(function (device) { return device.deviceId; });
-      var options = '<option value="">System default</option>' + list.map(function (device, index) {
-        var name = device.label || "Microphone " + (index + 1);
-        return '<option value="' + esc(device.deviceId) + '"' + (device.deviceId === current ? " selected" : "") + ">" + esc(name) + "</option>";
-      }).join("");
-      if (current && !list.some(function (device) { return device.deviceId === current; })) options += '<option value="' + esc(current) + '" selected>' + esc(current) + "</option>";
-      select.innerHTML = options;
-    } catch (error) {
-      void error;
-    }
   }
 
   function settingsEngineHtml(settings) {
@@ -98,6 +74,19 @@
     );
   }
 
+  function settingsFindHtml() {
+    var rows = [
+      ["Change the shortcut keys", "The Shortcuts page lists every shortcut and records a new one when you click it.", "#/shortcuts", "Open Shortcuts"],
+      ["Change language, microphone or how words land", "The Dictation page holds the voice model, language, insert method and dictation options.", "#/dictate", "Open Dictation"],
+      ["Fix filler words, tone or rewrites", "The Cleanup page holds cleanup switches, your vocabulary and saved phrases.", "#/post", "Open Cleanup"],
+      ["Pick the AI, model or API key", "The AI Writer page holds local models, API keys, CLIs, screen vision and Murmur actions.", "#/writer", "Open AI Writer"],
+      ["Show or hide the Dot, or change its look", "The Murmur Co-Pilot page picks the Dot character and screen edge, and explains how Murmur starts.", "#/companion", "Open Murmur"]
+    ];
+    return rows.map(function (row) {
+      return '<div class="row"><div class="row-text"><strong>' + esc(row[0]) + '</strong><span>' + esc(row[1]) + '</span></div><div class="row-end"><a class="btn btn-sm" href="' + row[2] + '">' + esc(row[3]) + "</a></div></div>";
+    }).join("");
+  }
+
   function settingsHealthHtml(settings, diag) {
     var voiceReady = Boolean(diag.ready);
     var voiceName = (diag.engine || settings.engine || "voice engine") + " · " + (diag.stt || settings.stt || "no voice model");
@@ -111,11 +100,15 @@
     function healthRow(ok, tone, title, text, href, link) {
       return '<div class="row"><span class="dot ' + tone + '" aria-hidden="true"></span><div class="row-text"><strong>' + esc(title) + '</strong><span>' + esc(text) + '</span></div><div class="row-end"><a class="btn btn-sm" href="' + href + '">' + esc(link) + "</a></div></div>";
     }
+    var vision = hub.vision || {};
+    var visionInstalled = (vision.profiles || []).some(function (row) { return row.installed; });
+    var visionNote = visionInstalled ? "Installed. Murmur can look at screens, pictures and video on this computer." : "Not installed yet. It installs on its own with AI Writer, or start it on the AI Writer page.";
     return healthRow(voiceReady, voiceReady ? "is-ok" : "is-bad", "Voice engine", voiceNote, "#/dictate", "Open Dictation") +
       healthRow(writerReady, writerReady ? "is-ok" : "is-bad", "AI Writer & BYOM", writerNote, "#/writer", "Open AI Writer") +
       healthRow(true, "is-ok", "Overlay & permissions", "On-screen notes, circles and click-through overlays are built in. Windows asks for the microphone on first use; for apps run as administrator, start Murmur as administrator too.", "#/companion", "Open Murmur") +
       '<div class="row"><span class="dot ' + (actions ? "is-ok" : "is-off") + '" aria-hidden="true"></span><div class="row-text"><strong>Murmur actions</strong><span>' + (actions ? "Clicking, typing and screen notes are on. Murmur still asks before anything you did not name." : "Clicking and typing are off. Turn them on in AI Writer to let Murmur act in apps.") + '</span></div><div class="row-end"><a class="btn btn-sm" href="#/writer">Open AI Writer</a></div></div>' +
-      healthRow(screenMemory, screenMemory ? "is-ok" : "is-off", "Screen memory", screenMemory ? "On. Murmur keeps the last four frames of the front window in memory only, for screen questions." : "Off. Murmur captures the screen only when you ask a screen question.", "#/writer", "Open AI Writer");
+      healthRow(screenMemory, screenMemory ? "is-ok" : "is-off", "Screen memory", screenMemory ? "On. Murmur keeps the last four frames of the front window in memory only, for screen questions." : "Off. Murmur captures the screen only when you ask a screen question.", "#/writer", "Open AI Writer") +
+      healthRow(visionInstalled, visionInstalled ? "is-ok" : "is-off", "Screen vision", visionNote, "#/writer", "Open AI Writer");
   }
 
   function paintSettings(page) {
@@ -123,24 +116,21 @@
     var diag = hub.diagnostics || {};
     var modelsDir = diag.models_dir || settings.models_dir || "";
     page.innerHTML =
-      pageHead("Settings", null, null) +
-      section("Health check", "What is ready right now on this computer.", settingsHealthHtml(settings, diag)) +
+      pageHead("Settings", "Everything that keeps Murmur running. Daily choices live on the Murmur, AI Writer and Dictation pages.", null) +
+      section("Where to change things", "The five places people look for most. Each one opens the page that changes it.", settingsFindHtml()) +
+      section("Health check", "What is ready right now on this computer. Each row links to where you change it.", settingsHealthHtml(settings, diag)) +
       section("Startup", null,
         switchRow("Run at login", "autostart", Boolean(settings.autostart), "Start Murmur when you sign in to Windows.") +
         switchRow("Start hidden in tray", "start_hidden", Boolean(settings.start_hidden), "Keep the window hidden until you open it.")) +
-      section("Dictation", null,
-        micRow(settings) +
-        switchRow("Tap records", "tap_records", Boolean(settings.tap_records), "A short shortcut press records at once; hold still opens the options.") +
-        switchRow("Compact island", "compact_island", Boolean(settings.compact_island), "Show only the level and timer while recording.") +
-        switchRow("Mute audio while dictating", "mute_playing", Boolean(settings.mute_playing), "Pause playback, then restore it.") +
-        switchRow("Cancel echo", "echo_cancel", Boolean(settings.echo_cancel), "Let the browser remove speaker sound from the microphone.")) +
-      section("Engine", "You do not need to change these. They only matter if something sounds wrong.", settingsEngineHtml(settings)) +
+      section("Engine", null,
+        '<details class="adv"><summary>Advanced engine settings<span class="adv-state">Only if something sounds wrong</span></summary><div class="adv-body">' +
+        '<p class="note">You do not need to change these. They only matter if something sounds wrong.</p>' +
+        settingsEngineHtml(settings) + "</div></details>") +
       section("Storage", null, settingsStorageHtml(settings, modelsDir)) +
       section("About & updates", null, settingsAboutHtml(settings, diag));
 
     bindSettings(page);
     renderUpdateSlots();
-    fillMicOptions(page);
   }
 
   function bindSettings(page) {
@@ -222,16 +212,6 @@
     if (rollback) rollback.addEventListener("click", function () { hubUpdateRollback(); });
     var check = page.querySelector("#settings-update-check");
     if (check) check.addEventListener("click", function () { hubCheckUpdate(true); });
-    var mic = page.querySelector("#settings-mic");
-    if (mic) mic.addEventListener("change", async function () {
-      try {
-        await saveSettings({ microphone: mic.value });
-      } catch (error) {
-        reportError(error);
-        await hubLoadSettings(false).catch(function () {});
-        paintSettings(page);
-      }
-    });
     var setup = page.querySelector("#settings-setup");
     if (setup) setup.addEventListener("click", async function () {
       try {
