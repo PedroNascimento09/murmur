@@ -55,13 +55,9 @@
       section("Position", "where the dot rests above the desktop",
         '<div class="row"><div class="row-text"><strong>Screen edge</strong><span>The dot stays at the top and never takes focus from your app.</span></div>' +
         '<div class="seg" id="companion-position" role="group" aria-label="Dot position">' + choiceButtons(positions, prefs.position, "data-position") + "</div></div>") +
-      section("Behaviour", "dictation, AI Writer and Murmur switches",
-        switchRow("Tap records", "tap_records", Boolean(settings.tap_records), "A short shortcut press records at once; hold still opens the options.") +
-        switchRow("Compact island", "compact_island", Boolean(settings.compact_island), "Show only the level and timer while recording.") +
-        switchRow("Let Murmur act in the app window", "writer_actions", Boolean(settings.writer_actions), "It asks before anything you did not name.")) +
       section("How it starts", null,
         '<ul class="steps-list">' +
-        '<li><span class="step-mark">01</span><span><strong>Start listening</strong>Press ' + esc(settings.shortcut || "Ctrl+Alt+D") + ' to dictate or ' + esc(settings.command || "Ctrl+Alt+M") + ' to start Murmur listening in any app. The dot at the top says Listening.</span></li>' +
+        '<li><span class="step-mark">01</span><span><strong>Start listening</strong>Press ' + esc(settings.shortcut || "Ctrl+Shift+D") + ' to dictate or ' + esc(settings.command || "Ctrl+Alt+M") + ' to start Murmur listening in any app. The dot at the top says Listening.</span></li>' +
         '<li><span class="step-mark">02</span><span><strong>Speak, then pause</strong>Murmur waits through a short silence and sends the request by itself. The dot shows Generating and Acting while it works, then returns to Listening.</span></li>' +
         '<li><span class="step-mark">03</span><span><strong>Stop or close</strong>Double-click the dot or press Esc twice. You can also say "stop listening" or "desliga o murmur".</span></li></ul>');
 

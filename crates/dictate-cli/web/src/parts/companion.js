@@ -1,13 +1,12 @@
   var companionPhase = "ready", companionOpen = false, companionWorking = false, companionDrawKey = "", companionConfirm = "", companionDraft = "", companionDot = null;
   var companionCtl = null, companionRun = 0, companionReply = "Tell Murmur what to do.";
   var companionSession = false, companionMic = null, companionVad = null, companionUtterBusy = false, companionPaused = false, companionComputer = false, companionSpeaking = false, companionVoiceTimer = 0, companionNoiseFloor = 0;
-  var companionPoll = 0, companionDoneTimer = 0, companionStartToken = 0, companionResumePending = false, companionSettle = 0;
-  var COMPANION_LABELS = { ready: "Ready", listening: "Listening", generating: "Generating", acting: "Acting", working: "Working", done: "Done", attention: "Needs a look" };
+  var companionPoll = 0, companionDoneTimer = 0, companionStartToken = 0, companionResumePending = false, companionSettle = 0, companionConfirmTimer = 0;
+  var COMPANION_LABELS = { ready: "Ready", listening: "Listening", generating: "Generating", acting: "Acting", working: "Working", done: "Done", attention: "Waiting for you", error: "Failed" };
   var COMPANION_MOODS = { ready: "neutral", listening: "neutral", generating: "thinking", acting: "thinking", working: "thinking", done: "happy", attention: "surprised" };
   function companionVadGates(vad) { var f = vad.floor || 0; return { idle: Math.max(0.018, Math.min(0.12, f * 3 + 0.018)), busy: Math.max(0.04, Math.min(0.16, f * 4 + 0.03)), hot: Math.max(0.16, Math.min(0.35, f * 5 + 0.14)) }; }
   function companionInvoke(cmd, args) {
-    var core = window.__TAURI__ && window.__TAURI__.core;
-    var invoke = core && core.invoke ? core.invoke : window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
+    var invoke = surfaceInvoke();
     if (!invoke) return Promise.reject(new Error("Open this inside Murmur."));
     return invoke(cmd, args || {});
   }
@@ -44,7 +43,7 @@
   function companionSetPhase(phase) {
     if (companionPhase === phase) return;
     companionPhase = phase;
-    if (phase === "attention") companionSetOpen(true);
+    if (/attention|error/.test(phase)) companionSetOpen(true);
     companionPaint(companionPrefs());
   }
   function companionHit() { surfaceHit([el("companion-body"), el("companion-pill"), el("companion-card")]); } function companionSize(open) { companionInvoke("companion_size", { open: Boolean(open) }).catch(function () {}); }
@@ -72,7 +71,7 @@
     }
     if (companionDot) companionDot.setMood(COMPANION_MOODS[companionPhase] || "neutral");
     if (wrap) wrap.dataset.phase = companionPhase; document.documentElement.dataset.companionPosition = companionPositionValue(prefs.position);
-    var text = COMPANION_LABELS[companionPhase] || "Ready";
+    var text = companionConfirm ? "Declines on its own in 20 s" : (COMPANION_LABELS[companionPhase] || "Ready");
     if (label) label.textContent = text;
     if (cardTitle) cardTitle.textContent = text;
     if (reply) reply.textContent = companionReply;
@@ -169,12 +168,8 @@
     } catch (error) {
       if (companionSession && tokenRun === companionStartToken && !reflex && !companionWorking) {
         companionReply = (error && error.message) || "That did not work.";
-        companionSetPhase("attention");
-        clearTimeout(companionDoneTimer);
-        var token = ++companionSettle;
-        companionDoneTimer = setTimeout(function () {
-          if (token === companionSettle && companionSession && !companionWorking) { companionReply = "Listening…"; companionSetPhase("listening"); }
-        }, 2200);
+        companionSetPhase("error");
+        companionSettleTurn("error");
       }
     } finally {
       if (tokenRun === companionStartToken) companionUtterBusy = false;
@@ -201,7 +196,7 @@
       failed = (error && error.message) || "That did not work.";
     } finally { companionCtl = null; companionComputer = false; }
     if (!companionSession || tokenRun !== companionStartToken) return;
-    if (failed) { companionReply = failed; companionSetPhase("attention"); companionSettleTurn("error"); return; }
+    if (failed) { companionReply = failed; companionSetPhase("error"); companionSettleTurn("error"); return; }
     if (!heard) { companionReply = "No computer audio."; companionSetPhase("done"); companionSettleTurn("done"); return; }
     var pt = /(ouv|escut|diss|estas)/.test(companionFold(trigger));
     companionReply = (pt ? "Ouvi no computador: \"" : "I heard: \"") + heard + "\""; companionSetPhase("done"); companionSettleTurn("done");
@@ -223,8 +218,8 @@
   function companionReflexApply(answer) {
     if (!answer) return;
     if (answer.action === "clear_annotations") { companionOverlay(null); return; }
-    if (answer.action === "stop") { companionPaused = false; companionReply = "Stopped."; companionSetPhase("done"); return; }
-    if (answer.action === "pause") { companionPaused = true; companionReply = "Paused. Say continue or a rule."; companionSetPhase("attention"); return; }
+    if (answer.action === "stop") { companionPaused = false; companionReply = "Stopped."; companionSetPhase("done"); if (companionSession) companionSettleTurn("done"); return; }
+    if (answer.action === "pause") { companionPaused = true; companionReply = "Paused. Say continue or a rule."; companionSetPhase("listening"); companionPaint(companionPrefs()); return; }
     if (answer.action === "key" || answer.action === "undo_task") { if (answer.text) { companionReply = answer.text; companionPaint(companionPrefs()); } return; }
     if (answer.action === "resume" || answer.action === "rule") {
       if (answer.continue) { companionContinueTurn(); return; }
@@ -238,17 +233,20 @@
       setTimeout(function () { if (companionSession && !companionWorking) companionTurn("Continue.", true); }, 120);
       return;
     }
-    if (kind === "attention") return;
     var token = ++companionSettle;
     clearTimeout(companionDoneTimer);
+    var delay = kind === "error" ? 2200 : kind === "attention" ? 4000 : kind === "done" ? 1400 : 700;
     companionDoneTimer = setTimeout(function () {
-      if (token === companionSettle && companionSession && !companionWorking) { companionReply = "Listening…"; companionSetPhase("listening"); }
-    }, kind === "error" ? 1800 : 700);
+      if (token !== companionSettle || !companionSession || companionWorking) return;
+      if (!companionConfirm && !companionDraft && !companionPaused) companionReply = "Listening…";
+      companionSetPhase("listening");
+      companionPaint(companionPrefs());
+    }, delay);
   }
   async function companionTurn(text, continuous) {
     var order = String(text || "").trim();
     if (!order || companionWorking) return false;
-    companionWorking = true; companionPaused = false; companionConfirm = ""; companionDraft = "";
+    companionWorking = true; companionPaused = false; clearTimeout(companionConfirmTimer); companionConfirm = ""; companionDraft = "";
     var run = ++companionRun;
     companionCtl = new AbortController(); companionSettle += 1;
     clearTimeout(companionDoneTimer); companionDoneTimer = 0;
@@ -263,17 +261,17 @@
         if (!continuous) companionPaint(companionPrefs());
       }, companionCtl.signal, continuous);
       if (run !== companionRun) return false;
-      if (answer && answer.confirm) { companionConfirm = answer.confirm; companionPhase = "attention"; companionReply = answer.confirm; companionSetOpen(true); kind = "attention"; }
-      else if (answer && answer.draft) { companionDraft = answer.text || made; companionConfirm = "Insert this draft at the cursor?"; companionPhase = "attention"; companionReply = companionDraft; companionSetOpen(true); kind = "attention"; }
+      if (answer && answer.confirm) { companionConfirm = answer.confirm; companionConfirmStart(); companionPhase = "attention"; companionReply = answer.confirm; companionSetOpen(true); kind = "attention"; }
+      else if (answer && answer.draft) { companionDraft = answer.text || made; companionConfirm = "Insert this draft at the cursor?"; companionConfirmStart(); companionPhase = "attention"; companionReply = companionDraft; companionSetOpen(true); kind = "attention"; }
       else if (answer && answer.paused) { companionPaused = true; companionPhase = "attention"; companionReply = "Paused. Say continue or a rule."; companionSetOpen(true); kind = "attention"; }
       else if (answer && answer.stopped) { companionPhase = "done"; companionReply = "Stopped."; kind = "done"; }
       else if (answer && answer.text) { companionPhase = "done"; companionReply = answer.text; kind = "done"; }
       else if (made.trim()) { companionPhase = "done"; companionReply = made; kind = "done"; }
-      else { companionPhase = "attention"; companionReply = "No answer."; kind = "error"; }
+      else { companionPhase = "error"; companionReply = "No answer."; kind = "error"; }
     } catch (error) {
       if (run !== companionRun) return false;
       if (error && error.name === "AbortError") { companionPhase = "ready"; companionReply = "Stopped."; kind = "ready"; }
-      else { companionPhase = "attention"; companionReply = (error && error.message) || "That did not work."; companionSetOpen(true); kind = "error"; }
+      else { companionPhase = "error"; companionReply = (error && error.message) || "That did not work."; companionSetOpen(true); kind = "error"; }
     }
     if (run !== companionRun) return false;
     companionWorking = false; companionCtl = null;
@@ -298,11 +296,13 @@
       companionMic = mic;
     } catch (error) {
       if (tokenRun !== companionStartToken) return;
-      companionSession = false; companionReply = "No microphone. Check sound."; companionSetPhase("attention");
+      companionSession = false; companionReply = "No microphone. Check sound."; companionSetPhase("error");
+      clearTimeout(companionDoneTimer);
+      companionDoneTimer = setTimeout(function () { if (companionPhase === "error" && !companionWorking) { companionReply = "No microphone. Check sound."; companionSetPhase("ready"); } }, 4000);
     }
   }
   function companionStopSession() {
-    var hadTask = companionWorking || companionComputer || companionConfirm || companionPaused || companionPhase === "attention";
+    var hadTask = companionWorking || companionComputer || companionConfirm || companionPaused || /attention|error/.test(companionPhase);
     companionSession = false; companionPaused = false; companionComputer = false; companionSpeaking = false;
     if (companionVoiceTimer) clearInterval(companionVoiceTimer); companionVoiceTimer = 0;
     companionStartToken += 1; companionResumePending = false; companionUtterBusy = false;
@@ -317,7 +317,7 @@
       companionWorking = false;
       api("/agent/stop", { method: "POST", body: "{}" }).catch(function () {});
     }
-    companionConfirm = ""; companionDraft = "";
+    clearTimeout(companionConfirmTimer); companionConfirm = ""; companionDraft = "";
     companionPhase = "ready"; companionReply = "Tell Murmur what to do.";
     companionSetOpen(false);
     companionPaint(companionPrefs());
@@ -329,20 +329,22 @@
     companionRun += 1;
     if (companionCtl) { try { companionCtl.abort(); } catch (error) { void error; } }
     companionCtl = null; companionWorking = false; companionPaused = false; companionSettle += 1;
-    clearTimeout(companionDoneTimer); companionDoneTimer = 0; companionPhase = "ready"; companionReply = "Stopped.";
+    clearTimeout(companionDoneTimer); companionDoneTimer = 0; clearTimeout(companionConfirmTimer); companionConfirm = ""; companionDraft = ""; companionPhase = "ready"; companionReply = "Stopped.";
     api("/agent/stop", { method: "POST", body: "{}" }).catch(function () {}); companionPaint(companionPrefs());
   }
+  function companionConfirmStart() { clearTimeout(companionConfirmTimer); companionConfirmTimer = setTimeout(() => companionConfirmAct(false), 20000); }
   async function companionConfirmAct(yes) {
     if (!companionConfirm) return;
-    companionConfirm = ""; var draft = companionDraft; companionDraft = "";
-    if (draft) { companionPhase = yes ? "done" : "ready"; companionReply = yes ? "Inserting…" : "Draft kept. Nothing typed."; companionPaint(companionPrefs()); if (yes) { try { await api("/insert", { method: "POST", body: JSON.stringify({ text: draft }) }); companionReply = "Inserted at the cursor."; } catch (error) { companionPhase = "attention"; companionReply = (error && error.message) || "That did not work."; } companionPaint(companionPrefs()); } if (companionSession) companionSettleTurn(companionPhase === "attention" ? "attention" : companionPhase === "done" ? "done" : "ready"); return; }
+    clearTimeout(companionConfirmTimer); companionConfirm = ""; var draft = companionDraft; companionDraft = "";
+    if (draft) { companionPhase = yes ? "done" : "ready"; companionReply = yes ? "Inserting…" : "Draft kept. Nothing typed."; companionPaint(companionPrefs()); if (yes) { try { await api("/insert", { method: "POST", body: JSON.stringify({ text: draft }) }); companionReply = "Inserted at the cursor."; } catch (error) { companionPhase = "error"; companionReply = (error && error.message) || "That did not work."; } companionPaint(companionPrefs()); } if (companionSession) companionSettleTurn(companionPhase); return; }
     companionPhase = companionSession ? "generating" : "working"; companionReply = yes ? "Confirming…" : "Declining…"; companionPaint(companionPrefs());
     try {
       var reply = await api(yes ? "/write/confirm" : "/write/decline", { method: "POST", body: "{}" });
       companionPhase = yes ? "done" : "ready"; companionReply = (reply && reply.text) || (yes ? "Done." : "Nothing was pressed.");
-    } catch (error) { companionPhase = "attention"; companionReply = (error && error.message) || "That did not work."; }
+      if (yes && reply && reply.resume) { companionPaint(companionPrefs()); await companionTurn("Continue.", companionSession); return; }
+    } catch (error) { companionPhase = "error"; companionReply = (error && error.message) || "That did not work."; }
     companionPaint(companionPrefs());
-    if (companionSession) companionSettleTurn(companionPhase === "attention" ? "attention" : companionPhase === "done" ? "done" : "ready");
+    if (companionSession) companionSettleTurn(companionPhase);
   }
   function companionCustomize() { companionSetOpen(false); companionInvoke("open_settings", { page: "companion" }).catch(function () {}); }
   function bootCompanion() {
@@ -354,9 +356,10 @@
       '<section class="companion-card" id="companion-card" aria-label="Companion card" hidden>' +
       '<div class="companion-card-head"><span class="companion-live" aria-hidden="true"></span><strong id="companion-card-title">Ready</strong><span class="companion-tag">Agent</span></div>' +
       '<p class="companion-reply" id="companion-reply">Tell Murmur what to do.</p>' +
+      '<button type="button" class="companion-decision companion-decision-yes" id="companion-confirm" hidden>Confirm</button><button type="button" class="companion-decision" id="companion-decline" hidden>Decline</button>' +
       '<form class="companion-form" id="companion-form"><input id="companion-order" type="text" placeholder="Give Murmur an order…" aria-label="Order Murmur" autocomplete="off" />' +
       '<button type="submit" class="companion-send" id="companion-send" aria-label="Send order" title="Send order">' + icon("arrow", 13) + "</button></form>" +
-      '<div class="companion-links"><button type="button" class="companion-link companion-go" id="companion-confirm" hidden>Confirm</button><button type="button" class="companion-link companion-go" id="companion-decline" hidden>Decline</button><span class="spacer"></span>' +
+      '<div class="companion-links"><span class="spacer"></span>' +
       '<button type="button" class="companion-link" id="companion-customize">Customize</button><button type="button" class="companion-link" id="companion-hide">Hide</button></div>' +
       "</section></div></div>";
     companionPaint(companionPrefs());

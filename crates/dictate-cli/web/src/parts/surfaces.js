@@ -20,11 +20,11 @@
     }
     return new Blob([view], { type: "audio/wav" });
   }
+  function surfaceInvoke() { var core = window.__TAURI__ && window.__TAURI__.core; return core && core.invoke ? core.invoke : window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke; }
   function surfaceHide() {
     var path = location.pathname.replace(/^\/+|\/+$/g, "");
     if (path === "island") {
-      var core = window.__TAURI__ && window.__TAURI__.core;
-      var invoke = core && core.invoke ? core.invoke : window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
+      var invoke = surfaceInvoke();
       if (invoke) { invoke("hide_island").catch(function () {}); return; }
     }
     var tauri = window.__TAURI__ && window.__TAURI__.window;
@@ -110,8 +110,7 @@
     };
   }
   function surfaceHitPost(rects) {
-    var core = window.__TAURI__ && window.__TAURI__.core;
-    var invoke = core && core.invoke ? core.invoke : window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
+    var invoke = surfaceInvoke();
     if (!invoke) return;
     var clean = [];
     for (var index = 0; index < rects.length && clean.length < 8; index += 1) {
