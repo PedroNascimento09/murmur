@@ -16,3 +16,112 @@ Every claim about a language is limited to the models installed on the machine u
 | Whisper base | 0.377 | 0.24 | pt |
 
 Do not claim results for languages that were not measured. Add a row only after running the model on that language's test file and publishing the result here.
+
+## Screen eyes and silent router (local machine)
+
+Machine: Windows desktop, 1920×1080 screen, AMD Radeon RX 6500 XT, 16 GB RAM (17,102,360,576 bytes from `GlobalMemoryStatusEx`). Release build. Numbers below were measured on this machine only; none are estimates.
+
+### Phase 1 and 2: DXGI capture ring (measured earlier)
+
+| Scenario | CPU | Cost per shot | Latency (change → frame) |
+| -------- | --- | ------------- | ------------------------ |
+| Static screen | 0.000% | — | — |
+| 96×96 region at 2 fps | 1.56% | 7.8 ms | 24–26 ms |
+| Full screen at 2 fps | 4.05% | 20.8 ms | 24–26 ms |
+
+Memory added by the eyes worker: about 40 MB. Capture starts with DXGI only.
+
+### Phase 3: `inspect_screen` router (measured with a foreground browser window showing video, frame 1280×693)
+
+| Step | Measured result |
+| ---- | --------------- |
+| UIA read, first call (cache cold) | 37.8 ms and 129.9 ms in two runs |
+| UIA read, cache hit | 0.10–0.15 ms average over 10 calls |
+| GDI full window capture (fallback) | 62.5 ms and 99.1 ms average over 10 calls in two runs |
+| Ring buffer: full JPEG decode | 0.04–0.12 ms average over 20 calls |
+| Ring buffer: 96×96 region crop and re-encode | 5.0–5.6 ms average over 20 calls |
+| Windows OCR, full 1280×693 frame | 186 ms first call; 122–132 ms warm average (16 lines) |
+| Windows OCR, empty 600×200 region | 3.2 ms average over 5 calls |
+| `inspect_screen` control question ("where is the Save button?") | 0.2 ms average over 5 calls (cached UIA) |
+| `inspect_screen` text question ("read the text on the screen") | 83.1 ms average over 5 calls (Windows OCR) |
+| `inspect_screen` visual question, no vision model installed | 92.7 ms average over 5 calls (honest OCR fallback) |
+| `inspect_screen` with `region` 96×96 from the ring | 15.1 ms average over 5 calls |
+| `inspect_screen` with `seconds_ago: 2` when the ring held under 2 s of shots | Error in 0.0 ms ("The screen history does not reach back 2 seconds yet.") |
+
+One defect was found and fixed while measuring: Windows OCR needed `DataWriter.StoreAsync` before `FlushAsync`; without it the in-memory stream was empty and `BitmapDecoder` failed with `0x88982F50`. After the fix OCR returned 16 text lines from the live window.
+
+### Phase 4: vision slot 8178
+
+Not measured: no vision GGUF profile was downloaded on this machine during this work. `GET /eyes/vision` reported `available: false`, `recommended: "qwen25vl3b"` and `ram_bytes: 17102360576`; the 8178 server load time, idle unload and answer latency still need a real run after installing a profile.
+
+### Phase 5: early intent, learned recipes, grammar and voice (measured with release build)
+
+Same machine, 1920×1080 screen, 16 GB RAM, Chrome in front (1280×693 window, YouTube page), writer model Qwen3 4B installed locally, `qwen3-0.6b` draft model **not** installed. Each row is a real run made while implementing these features; probes were removed afterwards.
+
+| Scenario | Measured result |
+| -------- | --------------- |
+| Early-intent classification per live partial (20,000 iterations per phrase) | 0.77–3.32 µs per call (4 phrases, Portuguese and English) |
+| Learned recipe lookup, exact match (`skills::find`, 21 recipes, 4,608-byte file) | 0.276 ms average over 500 calls |
+| Learned recipe hint line (`skills::hint`, same file) | 0.242 ms average over 500 calls |
+| Local writer, plain tool-decision prompt vs grammar-guarded prompt (`chat_json`), round 1 | plain 676 ms; grammar 406 ms, valid JSON |
+| Same prompts, round 2 (server warm) | plain 404 ms; grammar 404 ms, valid JSON |
+| `warm_prefix` (load Qwen3 4B + prefill shared system prefix, one-token reply) | 19,596 ms including cold model load |
+| OCR fallback lookup on live Chrome window (`ocr_find("save")`, no match on page) | 151.9 ms (one OCR pass + word matching) |
+| Semantic line on cached screen | Not measured live: **Let Murmur click and type in your apps** was off, so `screen::semantic` returned empty; unit tests cover Chrome, Edge, Firefox, Brave, VS Code, Word, Explorer, unknown titles. Reading the cached window adds no second UIA call. |
+| Voice reply, Windows SAPI through PowerShell child (volume 0, no audible output), one short sentence end to end | 3,888 ms (process start + synthesis + playback) |
+| Barge-in: kill and reap the speech child while a long reply is speaking | 22.0 ms |
+
+Limits of these numbers:
+
+- The draft model was not downloaded on this machine, so speculative decoding was not measured; only the enabling rule (model installed, active model different, RAM ≥ 16 GB) is unit-tested.
+- The grammar numbers are single runs on one machine, not a speed claim; the measured gain is valid JSON on the first reply.
+- OCR fallback hit path was not clicked live because screen actions were off; the lookup cost is the OCR pass shown above and the click reuses the existing `click_now` path.
+- Learned recipe replay was checked by unit tests and code paths, not by a live multi-step desktop task.
+- Voice replies use one PowerShell/SAPI child per reply (about 2–4 s before a short reply ends); a warmer, persistent worker is future work. Phase 6 below replaces this path with WinRT.
+
+### Phase 6: WinRT voice, strict GBNF and helper costs (measured with release build)
+
+Same machine, 16 GB RAM, writer model Qwen3 4B installed locally, release test build. Probes were removed afterwards. `first_sound` is the time until the first PCM bytes are handed to `waveOut`, not an acoustic measurement. The warm TTS probe ran before the warm-up format was aligned to 16 kHz; the cold and warm first-sound trend is unaffected, but that warm row was not re-run after the change.
+
+| Scenario | Measured result |
+| -------- | --------------- |
+| WinRT TTS cold (no warm-up): engine init, first sound for sentence 1 / 2 / 3 | init 187.4 ms (second run 99.4 ms); 166.7 / 33.4 / 24.3 ms |
+| WinRT TTS warm (after `warm_audio()` / `GET /voice/state`): engine init, audio warm-up | init 99.4 ms, audio warm-up 60.8 ms |
+| WinRT TTS warm: first sound for three sentences | 32.0 / 24.5 / 23.1 ms (synthesis itself 10.7 / 6.3 / 2.6 ms) |
+| WinRT TTS stop during playback (`/voice/stop`, queue reset + worker exit) | 14.6 ms |
+| WinRT TTS output format | PCM 16000 Hz, mono, 16-bit |
+| Strict per-tool grammar size (`writer::grammar::tool_grammar`) | 8,807 bytes, 131 rules |
+| Local writer with strict grammar, round 1 (server warm): first token / total for 3 prompts | 189.0 / 238.0 / 249.9 ms first token; 928.3 / 1060.0 / 1140.4 ms total |
+| Same prompts, first call after cold model load | 11,420.5 ms first token, 11,934.2 ms total (includes model load) |
+| Strict grammar output check (3 prompts) | valid JSON and `Call::parse` accepted all 6 outputs |
+| App tone resolution (`style::resolve`, 10,000 iterations) | 0.145 µs per call |
+| Inline command parsing (`inline::parse`, 10,000 iterations) | 2.148 µs per call |
+
+Limits of these numbers:
+
+- Live cursor streaming typing, companion partials during speech and VAD anti-echo were checked by unit tests and code review, not end-to-end in a real app with a microphone and speaker; the abort path and undo grouping have unit coverage only.
+- Relative recipe replay, automatic OCR fallback and the process-aware semantic hint are covered by unit tests; they were not replayed on a live multi-step desktop task.
+- The new app-tone section in the Tone dialog was not visually checked, and the CSS budget was not re-measured after its styles were added.
+- WinRT TTS first-sound numbers measure the handoff to `waveOut`, and the earlier PowerShell SAPI rows are not directly comparable.
+
+### Phase 7: multi-monitor capture, silent UIA actions, visual check and task undo
+
+Not measured live yet; these rows are checked by unit tests and must be measured with the release build on a multi-monitor desktop:
+
+- Multi-monitor DXGI switch and negative-coordinate monitor selection (unit test covers the output-matching rule only).
+- Silent `InvokePattern` / `SelectionItemPattern` / `ValuePattern` actions on a real window, including fallback to the visible glide.
+- Post-action visual check: 160 ms dirty-rect window, Enter retry, OCR fallback, and modal-open detection.
+- Task undo on real windows: `Ctrl+Z`, previous-window restore, `Esc`, and the voice commands in Portuguese and English.
+
+### Phase 8: Set-of-Mark, adaptive typing, anchors, guards and retries
+
+Not measured live yet; these rows are checked by unit tests and must be measured with the release build:
+
+- Set-of-Mark overlay drawing time, vision answer accuracy with numbered marks, and `click_mark` on real icon-only apps.
+- Adaptive clipboard typing on Notion, Google Docs, Slack and WhatsApp Web with accented text, emoji and long multi-paragraph input, including clipboard restore timing.
+- Anchor replay when a sidebar opens or a responsive window changes width.
+- Modifier-only key presses and Ctrl+Alt Murmur shortcuts during an acting task.
+- Companion live status latency from speech start or command to visible `Listening` / `Thinking` / `Acting: <step>` (poll interval 25 ms; end-to-end latency not measured).
+- Adaptive wait settling time on real page loads and app launches.
+- Disabled/offscreen control messages on real UIA dialogs.
+- External provider retry delays on real 429/503 responses and local fallback when the network is offline.
