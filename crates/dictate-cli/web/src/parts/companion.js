@@ -1,10 +1,10 @@
   var companionPhase = "ready", companionOpen = false, companionWorking = false, companionDrawKey = "", companionConfirm = "", companionDraft = "", companionDot = null;
   var companionCtl = null, companionRun = 0, companionReply = "Tell Murmur what to do.";
-  var companionSession = false, companionMic = null, companionVad = null, companionUtterBusy = false, companionPaused = false, companionComputer = false;
+  var companionSession = false, companionMic = null, companionVad = null, companionUtterBusy = false, companionPaused = false, companionComputer = false, companionSpeaking = false, companionVoiceTimer = 0, companionNoiseFloor = 0;
   var companionPoll = 0, companionDoneTimer = 0, companionStartToken = 0, companionResumePending = false, companionSettle = 0;
   var COMPANION_LABELS = { ready: "Ready", listening: "Listening", generating: "Generating", acting: "Acting", working: "Working", done: "Done", attention: "Needs a look" };
   var COMPANION_MOODS = { ready: "neutral", listening: "neutral", generating: "thinking", acting: "thinking", working: "thinking", done: "happy", attention: "surprised" };
-
+  function companionVadGates(vad) { var f = vad.floor || 0; return { idle: Math.max(0.018, Math.min(0.12, f * 3 + 0.018)), busy: Math.max(0.04, Math.min(0.16, f * 4 + 0.03)), hot: Math.max(0.16, Math.min(0.35, f * 5 + 0.14)) }; }
   function companionInvoke(cmd, args) {
     var core = window.__TAURI__ && window.__TAURI__.core;
     var invoke = core && core.invoke ? core.invoke : window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
@@ -14,6 +14,10 @@
   function companionOverlay(scene) {
     if (!scene) { companionInvoke("overlay_clear").catch(function () {}); return; }
     companionInvoke("overlay_show", { scene: scene }).catch(function () {});
+  }
+  function companionTip(observation) {
+    if (!observation || !observation.message) return;
+    companionOverlay({ seconds: 15, tip: true, note: { title: "Murmur tip", lines: [String(observation.message)], persist: false } });
   }
   async function writeStream(request, onToken, signal, atCursor) {
     var response = await fetch("/write", { method: "POST", headers: { "x-dictate-token": token, "content-type": "application/json" }, body: JSON.stringify({ text: request, at_cursor: Boolean(atCursor) }), signal: signal });
@@ -27,6 +31,7 @@
         var event = JSON.parse(line.slice(5));
         if (event.token) await onToken(event.token);
         if (event.annotation) companionOverlay(event.annotation);
+        if (event.observation) companionTip(event.observation);
         if (event.clear_annotations) companionOverlay(null);
         if (event.paused || event.stopped) return event;
         if (event.text) return event;
@@ -79,8 +84,7 @@
     companionHit();
   }
   function companionRefresh() {
-    var prefs = companionPrefsSave(Object.assign(companionPrefs(), { on: true }));
-    companionPaint(prefs);
+    companionPaint(companionPrefsSave(Object.assign(companionPrefs(), { on: true })));
   }
   function companionFold(text) {
     return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
@@ -97,15 +101,14 @@
     companionPoll = setInterval(async function () {
       if (!companionWorking || companionPaused || !companionSession) return;
       try {
-        var state = await api("/agent/state");
-        if (!companionWorking || companionPaused || !companionSession || !state) return;
+        var state = await api("/agent/state"); if (!companionWorking || companionPaused || !companionSession || !state) return;
         var next = state.phase === "acting" ? "acting" : state.phase === "generating" ? "generating" : "";
-        if (next && (companionPhase === "generating" || companionPhase === "acting")) companionSetPhase(next);
+        if (next) { var line = next === "acting" ? "Acting: " + (state.detail || "…") : "Thinking…"; if (companionReply !== line) { companionReply = line; companionPaint(companionPrefs()); } if (companionPhase === "generating" || companionPhase === "acting") companionSetPhase(next); }
       } catch (error) { void error; }
-    }, 250);
+    }, 25);
   }
   function companionPollStop() { if (companionPoll) clearInterval(companionPoll); companionPoll = 0; }
-  function companionVadReset() { companionVad = { pre: [], preN: 0, blocks: [], samples: 0, speech: false, silence: 0, voiced: 0, voiceMs: 0, active: false }; }
+  function companionVadReset() { companionVad = { pre: [], preN: 0, blocks: [], samples: 0, speech: false, silence: 0, voiced: 0, voiceMs: 0, active: false, recent: [], recentN: 0, partAt: 0, partBusy: false, consumed: false, cal: [], calMs: companionNoiseFloor ? 400 : 0, floor: companionNoiseFloor }; }
   companionVadReset();
   function companionPeak(block) {
     var peak = 0;
@@ -114,32 +117,49 @@
   }
   function companionVadBlock(block) {
     if (!companionSession || !companionVad || companionComputer) return;
-    var vad = companionVad, peak = companionPeak(block), ms = block.length / 16, busy = companionWorking || companionPaused;
+    var vad = companionVad, peak = companionPeak(block), ms = block.length / 16, busy = companionWorking || companionPaused, hot = companionSpeaking, gates = companionVadGates(vad);
+    if (vad.calMs < 400) { vad.cal.push(peak); vad.calMs += ms; if (vad.calMs >= 400) { var sorted = vad.cal.slice().sort(function (a, b) { return a - b; }); companionNoiseFloor = sorted[Math.floor(sorted.length * 0.25)] || 0; vad.floor = companionNoiseFloor; } return; }
     if (!vad.speech) {
       vad.pre.push(block); vad.preN += block.length;
       while (vad.preN > 5600 && vad.pre.length) { vad.preN -= vad.pre[0].length; vad.pre.shift(); }
-      if (peak >= (busy ? 0.045 : 0.025)) vad.voiced += ms; else vad.voiced = Math.max(0, vad.voiced - ms);
-      if (vad.voiced >= (busy ? 180 : 120)) {
-        vad.speech = true; vad.active = busy; vad.blocks = vad.pre.slice(); vad.samples = vad.preN; vad.silence = 0; vad.voiceMs = vad.voiced;
-      }
+      if (peak >= (hot ? gates.hot : busy ? gates.busy : gates.idle)) vad.voiced += ms; else vad.voiced = Math.max(0, vad.voiced - ms * 2);
+      if (vad.voiced >= (hot || busy ? 180 : 120)) { vad.speech = true; vad.active = busy; vad.blocks = vad.pre.slice(); vad.samples = vad.preN; vad.silence = 0; vad.voiceMs = vad.voiced; if (hot) companionSpeaking = false; api("/voice/stop", { method: "POST" }).catch(function () {}); }
       return;
     }
-    vad.blocks.push(block); vad.samples += block.length;
-    if (peak >= (vad.active ? 0.03 : 0.018)) { vad.silence = 0; vad.voiceMs += ms; } else vad.silence += ms;
+    vad.blocks.push(block); vad.samples += block.length; vad.recent.push(block); vad.recentN += block.length;
+    while (vad.recentN > 64000 && vad.recent.length) { vad.recentN -= vad.recent[0].length; vad.recent.shift(); }
+    if (peak >= (companionSpeaking ? gates.hot : vad.active ? gates.busy : gates.idle)) { vad.silence = 0; vad.voiceMs += ms; } else vad.silence += ms;
+    var now = Date.now();
+    if (!vad.consumed && !vad.partBusy && now - vad.partAt >= 450 && vad.samples >= 1600) { vad.partAt = now; companionPartial(vad); }
     if (vad.silence >= 700 || vad.samples >= (vad.active ? 16000 * 12 : 16000 * 25)) companionVadCommit();
+  }
+  async function companionPartial(vad) {
+    if (!vad || !vad.recentN) return;
+    vad.partBusy = true;
+    try {
+      var samples = new Float32Array(vad.recentN), at = 0, text = "", stable = "";
+      vad.recent.forEach(function (part) { samples.set(part, at); at += part.length; });
+      var heard = await api("/live/captions", { method: "POST", body: wavBytes(samples, 16000), headers: { "content-type": "audio/wav", "x-dictate-window": "1.0" } });
+      if (!companionSession || companionVad !== vad || !vad.speech || vad.consumed) return;
+      ((heard && heard.pieces) || []).forEach(function (piece) { var row = String((piece && piece.text) || "").trim(); if (!row) return; if (piece.state === "stable") stable = stable ? stable + " " + row : row; else text = row; });
+      var folded = companionFold(text || stable);
+      if (!folded || folded === vad.partText) return;
+      var answer = await api("/reflex", { method: "POST", body: JSON.stringify({ text: folded, detected_ms: Date.now(), commit: false }) }).catch(function () { return null; });
+      if (!companionSession || companionVad !== vad || !vad.speech || vad.consumed) return;
+      vad.partText = folded;
+      if (answer && answer.action && answer.action !== "none") { vad.consumed = true; companionReflexApply(answer); companionVadReset(); }
+    } catch (error) { void error; } finally { vad.partBusy = false; }
   }
   function companionVadCommit() {
     var vad = companionVad, blocks = vad.blocks, total = vad.samples, voiceMs = vad.voiceMs, reflex = companionWorking || companionPaused;
     companionVadReset();
     if (!companionSession || !total || voiceMs < 90 || companionUtterBusy) return;
-    var samples = new Float32Array(total), at = 0;
-    blocks.forEach(function (part) { samples.set(part, at); at += part.length; });
+    var samples = new Float32Array(total), at = 0; blocks.forEach(function (part) { samples.set(part, at); at += part.length; });
     if (!reflex) { companionReply = "Working…"; companionSetPhase("generating"); }
     companionHandleUtterance(wavBytes(samples, 16000), reflex, voiceMs, Date.now());
   }
   async function companionHandleUtterance(wav, reflex, voiceMs, heardAt) {
-    companionUtterBusy = true;
-    var tokenRun = companionStartToken;
+    companionUtterBusy = true; var tokenRun = companionStartToken;
     try {
       var heard = await api("/dictate", { method: "POST", body: wav, headers: { "content-type": "audio/wav", "x-dictate-clean": "off" } });
       if (!companionSession || tokenRun !== companionStartToken) return;
@@ -180,8 +200,7 @@
         if (companionSession && tokenRun === companionStartToken) { companionReply = "I did not hear anything on the computer."; companionSetPhase("done"); companionSettleTurn("done"); }
         return;
       }
-      var raw = atob(data.audio), bytes = new Uint8Array(raw.length);
-      for (var index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
+      var raw = atob(data.audio), bytes = new Uint8Array(raw.length); for (var index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
       heard = String((await api("/dictate", { method: "POST", body: new Blob([bytes], { type: "audio/wav" }), headers: { "content-type": "audio/wav", "x-dictate-clean": "off" } })).text || "").trim();
     } catch (error) {
       if (error && error.name === "AbortError") return;
@@ -205,16 +224,14 @@
   function companionContinueTurn() {
     if (!companionSession) return;
     if (companionWorking) { companionResumePending = true; return; }
-    companionResumePending = false;
-    clearTimeout(companionDoneTimer); companionDoneTimer = 0;
-    companionTurn("Continue.", true);
+    companionResumePending = false; clearTimeout(companionDoneTimer); companionDoneTimer = 0; companionTurn("Continue.", true);
   }
   function companionReflexApply(answer) {
     if (!answer) return;
     if (answer.action === "clear_annotations") { companionOverlay(null); return; }
     if (answer.action === "stop") { companionPaused = false; companionReply = "Stopped."; companionSetPhase("done"); return; }
     if (answer.action === "pause") { companionPaused = true; companionReply = "Paused. Say continue or give a new rule."; companionSetPhase("attention"); return; }
-    if (answer.action === "key") { if (answer.text) { companionReply = answer.text; companionPaint(companionPrefs()); } return; }
+    if (answer.action === "key" || answer.action === "undo_task") { if (answer.text) { companionReply = answer.text; companionPaint(companionPrefs()); } return; }
     if (answer.action === "resume" || answer.action === "rule") {
       if (answer.continue) { companionContinueTurn(); return; }
       if (answer.action === "rule") { companionReply = answer.added === false ? "That rule is already saved." : "Rule added."; companionPaint(companionPrefs()); }
@@ -239,12 +256,9 @@
     if (!order || companionWorking) return false;
     companionWorking = true; companionPaused = false; companionConfirm = ""; companionDraft = "";
     var run = ++companionRun;
-    companionCtl = new AbortController();
-    companionSettle += 1;
+    companionCtl = new AbortController(); companionSettle += 1;
     clearTimeout(companionDoneTimer); companionDoneTimer = 0;
-    companionPhase = continuous ? "generating" : "working";
-    companionReply = "Working…";
-    companionPaint(companionPrefs());
+    companionPhase = continuous ? "generating" : "working"; companionReply = "Working…"; companionPaint(companionPrefs());
     if (continuous) companionPollStart();
     var made = "", kind = "error";
     try {
@@ -277,12 +291,11 @@
   function companionOrder(text) { return companionTurn(text, false); }
   async function companionListenStart() {
     if (companionSession) return;
-    companionStartToken += 1;
-    var tokenRun = companionStartToken;
-    companionSession = true; companionConfirm = ""; companionPaused = false; companionResumePending = false; companionUtterBusy = false; companionComputer = false;
+    companionStartToken += 1; var tokenRun = companionStartToken;
+    companionSession = true; companionConfirm = ""; companionPaused = false; companionResumePending = false; companionUtterBusy = false; companionComputer = false; companionSpeaking = false;
+    if (!companionVoiceTimer) companionVoiceTimer = setInterval(async function () { if (!companionSession) return; var voice = await api("/voice/state").catch(function () { return null; }); if (companionSession) companionSpeaking = Boolean(voice && voice.speaking); }, 220);
     companionSettle += 1;
-    clearTimeout(companionDoneTimer); companionDoneTimer = 0;
-    companionVadReset();
+    clearTimeout(companionDoneTimer); companionDoneTimer = 0; companionNoiseFloor = 0; companionVadReset();
     companionReply = "Listening…";
     companionSetPhase("listening");
     try {
@@ -291,14 +304,13 @@
       companionMic = mic;
     } catch (error) {
       if (tokenRun !== companionStartToken) return;
-      companionSession = false;
-      companionReply = "No microphone answered. Check sound settings.";
-      companionSetPhase("attention");
+      companionSession = false; companionReply = "No microphone answered. Check sound settings."; companionSetPhase("attention");
     }
   }
   function companionStopSession() {
     var hadTask = companionWorking || companionComputer || companionConfirm || companionPaused || companionPhase === "attention";
-    companionSession = false; companionPaused = false; companionComputer = false;
+    companionSession = false; companionPaused = false; companionComputer = false; companionSpeaking = false;
+    if (companionVoiceTimer) clearInterval(companionVoiceTimer); companionVoiceTimer = 0;
     companionStartToken += 1; companionResumePending = false; companionUtterBusy = false;
     companionPollStop();
     clearTimeout(companionDoneTimer); companionDoneTimer = 0;
@@ -322,23 +334,18 @@
     if (!companionWorking) return;
     companionRun += 1;
     if (companionCtl) { try { companionCtl.abort(); } catch (error) { void error; } }
-    companionCtl = null; companionWorking = false; companionPaused = false;
-    companionSettle += 1; clearTimeout(companionDoneTimer); companionDoneTimer = 0;
-    companionPhase = "ready"; companionReply = "Stopped.";
-    api("/agent/stop", { method: "POST", body: "{}" }).catch(function () {});
-    companionPaint(companionPrefs());
+    companionCtl = null; companionWorking = false; companionPaused = false; companionSettle += 1;
+    clearTimeout(companionDoneTimer); companionDoneTimer = 0; companionPhase = "ready"; companionReply = "Stopped.";
+    api("/agent/stop", { method: "POST", body: "{}" }).catch(function () {}); companionPaint(companionPrefs());
   }
   async function companionConfirmAct(yes) {
     if (!companionConfirm) return;
     companionConfirm = ""; var draft = companionDraft; companionDraft = "";
     if (draft) { companionPhase = yes ? "done" : "ready"; companionReply = yes ? "Inserting…" : "Draft kept. Nothing was typed."; companionPaint(companionPrefs()); if (yes) { try { await api("/insert", { method: "POST", body: JSON.stringify({ text: draft }) }); companionReply = "Inserted at the cursor."; } catch (error) { companionPhase = "attention"; companionReply = (error && error.message) || "That did not work."; } companionPaint(companionPrefs()); } if (companionSession) companionSettleTurn(companionPhase === "attention" ? "attention" : companionPhase === "done" ? "done" : "ready"); return; }
-    companionPhase = companionSession ? "generating" : "working";
-    companionReply = yes ? "Confirming…" : "Declining…";
-    companionPaint(companionPrefs());
+    companionPhase = companionSession ? "generating" : "working"; companionReply = yes ? "Confirming…" : "Declining…"; companionPaint(companionPrefs());
     try {
       var reply = await api(yes ? "/write/confirm" : "/write/decline", { method: "POST", body: "{}" });
-      companionPhase = yes ? "done" : "ready";
-      companionReply = (reply && reply.text) || (yes ? "Done." : "Nothing was pressed.");
+      companionPhase = yes ? "done" : "ready"; companionReply = (reply && reply.text) || (yes ? "Done." : "Nothing was pressed.");
     } catch (error) { companionPhase = "attention"; companionReply = (error && error.message) || "That did not work."; }
     companionPaint(companionPrefs());
     if (companionSession) companionSettleTurn(companionPhase === "attention" ? "attention" : companionPhase === "done" ? "done" : "ready");
