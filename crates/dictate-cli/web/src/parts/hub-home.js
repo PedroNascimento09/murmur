@@ -156,9 +156,9 @@
       var state = hub.writer || {};
       if (state.ready) return;
       if (state.error) throw new Error(state.error);
-      if (state.provider && state.provider !== "local") throw new Error("Murmur needs configuration on the Murmur page.");
+      if (state.provider && state.provider !== "local") throw new Error("Murmur needs setup on the AI Writer page.");
       if (!state.loading && !state.runtime) throw new Error("The Murmur engine is not installed yet.");
-      if (Date.now() > deadline) throw new Error("Murmur is still starting. Open the Murmur page to see its status.");
+      if (Date.now() > deadline) throw new Error("Murmur is still starting. Open the AI Writer page to see its status.");
       await new Promise(function (resolve) { setTimeout(resolve, 1200); });
       if (hub.route !== "home") return;
     }
@@ -210,27 +210,28 @@
     );
   }
 
-  function homeLaunchHtml(settings, ready) {
+  function homeLaunchHtml(settings, ready, murmurGo) {
     var prefs = companionPrefs();
     var mode = settings.insert_mode === "type" ? "type" : "paste";
     var handsFree = settings.hands_free || "Ctrl+Alt+Shift+D";
     var note = homeMurmurBusy ? "Starting Murmur on this computer…" : homeMurmurNote && (homeMurmurBad || prefs.on) ? homeMurmurNote : "";
     var noteKind = homeMurmurBusy ? "" : homeMurmurBad ? " is-bad" : " is-ok";
+    var murmurHint = murmurGo === "dictate" ? "Set up a voice model first. Click to open Dictation." : murmurGo === "writer" ? "Finish AI Writer setup first. Click to open AI Writer." : "Opens the dot and starts listening.";
     return (
       '<section class="home-hero home-launch" aria-label="Murmur console">' +
       '<div class="launch-grid">' +
       '<button type="button" class="launch-btn launch-dictate" id="start-dictating"' + (ready ? "" : ' data-go="dictate"') + '>' +
       '<span class="launch-mark" aria-hidden="true">' + icon("mic", 22) + '</span><span class="launch-title">Dictate</span>' +
-      '<span class="launch-keys">' + keysHtml(settings.shortcut || "Ctrl+Alt+D") + '</span>' +
+      '<span class="launch-keys">' + keysHtml(settings.shortcut || "Ctrl+Shift+D") + '</span>' +
       '<span class="launch-hint">' + (ready ? "Click to open the bar. Hold the keys to talk." : "Set up a voice model to start.") + "</span></button>" +
-      '<button type="button" class="launch-btn launch-murmur" id="open-murmur" data-home-murmur' + (homeMurmurBusy ? " disabled" : "") + '>' +
+      '<button type="button" class="launch-btn launch-murmur" id="open-murmur" data-home-murmur' + (murmurGo ? ' data-murmur-go="' + murmurGo + '"' : "") + (homeMurmurBusy ? " disabled" : "") + '>' +
       '<span class="launch-mark" aria-hidden="true">' + icon("blob", 22) + '</span><span class="launch-title">' + (homeMurmurBusy ? "Opening Murmur…" : "Open Murmur") + '</span>' +
       '<span class="launch-keys">' + keysHtml(settings.command || "Ctrl+Alt+M") + '</span>' +
-      '<span class="launch-hint">Opens the dot and starts listening.</span></button>' +
+      '<span class="launch-hint">' + esc(murmurHint) + "</span></button>" +
       '</div>' +
       '<div class="home-launch-foot">' + homeMode(mode) +
       '<span class="home-hold">Hands-free: ' + keysHtml(handsFree) + ' press once to start, again to stop.</span>' +
-      '<div class="home-side"><button type="button" class="side-toggle" data-dot-toggle>' + (prefs.on ? "Hide Dot" : "Show Dot") + '</button><a class="side-link" href="#/companion">Configure</a></div></div>' +
+      '<div class="home-side"><button type="button" class="side-toggle" data-dot-toggle>' + (prefs.on ? "Hide Dot" : "Show Dot") + '</button><a class="side-link" href="#/companion">Dot settings</a></div></div>' +
       (note ? '<p class="home-note' + noteKind + '" role="status"' + (!homeMurmurBusy && !homeMurmurBad ? ' data-home-note="murmur"' : "") + ">" + esc(note) + "</p>" : "") +
       '<div class="home-meta">' + metaLine(settings) + "</div>" +
       "</section>"
@@ -241,7 +242,9 @@
     var settings = hub.settings || {};
     var history = hub.history || [];
     var ready = Boolean((hub.models || {}).dictation_ready);
-    var shortcut = settings.shortcut || "Ctrl+Alt+D";
+    var murmur = homeMurmurState(settings);
+    var murmurGo = !murmur.speech ? "dictate" : murmur.local ? (murmur.localReady || murmur.ready ? "" : "writer") : (murmur.ready ? "" : "writer");
+    var shortcut = settings.shortcut || "Ctrl+Shift+D";
     var rows = history.length
       ? history.slice(0, 4).map(function (entry, index) { return recentRow(entry, index); }).join("")
       : '<p class="empty">No dictations yet. Press ' + esc(shortcut) + " in any app.</p>";
@@ -252,7 +255,7 @@
       pageHead("Home", null, null) +
       homeSetupHtml(settings) +
       homeMurmurHtml(settings) +
-      homeLaunchHtml(settings, ready) +
+      homeLaunchHtml(settings, ready, murmurGo) +
       '<div class="home-bottom">' +
       '<section class="home-recent" aria-label="Recent dictations"><div class="home-sub-head"><div class="sub-title"><span class="micro">Activity</span><h2>Recent</h2></div><a class="link" href="#/history">All dictations</a></div>' +
       '<div class="recent-list" id="home-recent">' + rows + "</div></section>" +
@@ -273,7 +276,10 @@
       hubInvoke("show_island", { listen: false }).catch(reportError);
     });
     var murmurOn = page.querySelector("[data-home-murmur]");
-    if (murmurOn) murmurOn.addEventListener("click", function () { homeStartMurmur(page); });
+    if (murmurOn) murmurOn.addEventListener("click", function () {
+      if (murmurOn.dataset.murmurGo) { location.hash = "#/" + murmurOn.dataset.murmurGo; return; }
+      homeStartMurmur(page);
+    });
     var toggleDot = page.querySelector("[data-dot-toggle]");
     if (toggleDot) toggleDot.addEventListener("click", function () {
       companionSetOn(!companionPrefs().on);

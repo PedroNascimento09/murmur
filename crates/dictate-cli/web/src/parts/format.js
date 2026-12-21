@@ -7,7 +7,3 @@
   function el(id) {
     return document.getElementById(id);
   }
-
-  function aiStage() {
-    return { label: "Beta", on: true };
-  }

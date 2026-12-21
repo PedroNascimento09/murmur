@@ -18,7 +18,6 @@ export const jsParts = [
   "hub-writer-view",
   "hub-writer-engine",
   "hub-writer",
-  "hub-writer-try",
   "hub-companion",
   "hub-tips",
   "hub-history",

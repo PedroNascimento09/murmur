@@ -1,15 +1,5 @@
   function icon(name, size) {
-    return (
-      '<svg aria-hidden="true" style="inline-size:' +
-      (size || 16) +
-      'px;block-size:' +
-      (size || 16) +
-      'px"><use href="#i-' +
-      name +
-      '"/></svg>'
-    );
+    var px = (size || 16) + "px";
+    return '<svg aria-hidden="true" style="inline-size:' + px + ";block-size:" + px + '"><use href="#i-' + name + '"/></svg>';
   }
 
-  function svgIcon(name, size) {
-    return '<svg viewBox="0 0 24 24" aria-hidden="true" style="inline-size:' + (size || 16) + 'px;block-size:' + (size || 16) + 'px"><use href="#i-' + name + '"/></svg>';
-  }

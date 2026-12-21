@@ -1,5 +1,6 @@
   var dictateFilter = "all";
   var dictateQuery = "";
+  var dictateWanted = "";
   var DICTATE_FILTERS = [["all", "All"], ["installed", "Installed"], ["fast", "Fast"], ["accurate", "Accurate"]];
 
   async function bootDictate() {
@@ -31,15 +32,15 @@
 
   function activeDeck(activeId) {
     var row = hubModelRows("stt").filter(function (item) { return item.id === activeId; })[0];
-    if (!row) return "";
-    var meta = ["free", row.installed ? bytesLabel(row.bytes) + " on this computer" : bytesLabel(row.size) + " to download", "runs offline"];
+    if (!row || !row.installed) return "";
+    var meta = ["free", bytesLabel(row.bytes) + " on this computer", "runs offline"];
     return (
       '<section class="deck-band" aria-label="Active speech model">' +
       '<span class="deck-band-mark">' + icon("mic", 18) + "</span>" +
       '<div class="deck-band-main"><div class="deck-band-title"><strong>' + esc(row.name) + "</strong>" + hubFreeBadge() + "</div>" +
-      '<div class="deck-band-meta"><span class="deck-active"><span class="dot' + (row.installed ? " is-ok" : " is-off") + '" aria-hidden="true"></span>' + (row.installed ? "Active" : "Not installed") + "</span>" +
+      '<div class="deck-band-meta"><span class="deck-active"><span class="dot is-ok" aria-hidden="true"></span>Active</span>' +
       meta.map(function (part) { return "<span>" + esc(part) + "</span>"; }).join('<span aria-hidden="true">·</span>') + "</div></div>" +
-      '<div class="deck-band-side">' + downloadAction(row) +
+      '<div class="deck-band-side">' +
       '<button type="button" class="btn btn-sm" data-model-copyid="' + esc(row.id) + '">Copy ID</button>' +
       '<button type="button" class="btn btn-sm" data-model-reveal>Reveal folder</button></div></section>'
     );
@@ -48,11 +49,37 @@
   function downloadAction(row) {
     var percent = Math.round(Number(row.progress || 0) * 100);
     if (row.download) {
-      return '<span class="model-state">' + percent + '%</span><span class="progress" aria-label="Downloading"><span class="progress-bar" style="width:' + (percent || 8) + '%"></span></span>' +
+      return '<span class="model-state">' + percent + '%</span><span class="progress" role="progressbar" aria-label="Downloading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + percent + '"><span class="progress-bar" style="width:' + Math.max(percent, 8) + '%"></span></span>' +
         '<button type="button" class="btn btn-sm btn-ghost" data-model-cancel>Cancel</button>';
     }
     if (row.installed) return "";
     return '<button type="button" class="btn btn-sm btn-primary" data-model-download="' + esc(row.id) + '">' + icon("download", 12) + " Download now</button>";
+  }
+
+  function micRow(settings) {
+    return (
+      '<div class="row"><div class="row-text"><strong>Microphone</strong><span>Used for the next dictation. Device names appear after Murmur has microphone permission.</span></div>' +
+      '<select class="input select" id="dictate-mic" aria-label="Microphone"><option value="">System default</option>' +
+      (settings.microphone ? '<option value="' + esc(settings.microphone) + '" selected>' + esc(settings.microphone) + "</option>" : "") + "</select></div>"
+    );
+  }
+
+  async function fillMicOptions(page) {
+    var select = page.querySelector("#dictate-mic");
+    if (!select || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+    try {
+      var devices = (await navigator.mediaDevices.enumerateDevices()).filter(function (device) { return device.kind === "audioinput"; });
+      var current = (hub.settings && hub.settings.microphone) || "";
+      var list = devices.filter(function (device) { return device.deviceId; });
+      var options = '<option value="">System default</option>' + list.map(function (device, index) {
+        var name = device.label || "Microphone " + (index + 1);
+        return '<option value="' + esc(device.deviceId) + '"' + (device.deviceId === current ? " selected" : "") + ">" + esc(name) + "</option>";
+      }).join("");
+      if (current && !list.some(function (device) { return device.deviceId === current; })) options += '<option value="' + esc(current) + '" selected>' + esc(current) + "</option>";
+      select.innerHTML = options;
+    } catch (error) {
+      void error;
+    }
   }
 
   function recommendHtml(settings) {
@@ -68,6 +95,32 @@
     );
   }
 
+  function dictatePoll(page) {
+    laterHub(async function () {
+      if (hub.route !== "dictate") return;
+      var anyDownload = false;
+      var activated = false;
+      try {
+        await hubLoadModels(true);
+        var models = hub.models || {};
+        anyDownload = Boolean(models.installing) || hubModelRows("stt").some(function (row) { return row.download; });
+        var want = dictateWanted;
+        if (want && !anyDownload) {
+          dictateWanted = "";
+          var done = hubModelRows("stt").filter(function (row) { return row.id === want && row.installed; })[0];
+          if (done && !models.dictation_ready) {
+            await api("/models/use", { method: "POST", body: JSON.stringify({ id: want }) });
+            await Promise.all([hubLoadModels(true), hubLoadSettings(true)]);
+            activated = true;
+          }
+        }
+      } catch (error) { reportError(error); }
+      if (hub.route !== "dictate") return;
+      if (activated) paintDictate(page); else paintDictateGroups(page);
+      if (anyDownload) dictatePoll(page);
+    }, 1500);
+  }
+
   function paintDictate(page) {
     var settings = hub.settings || {};
     var models = hub.models || {};
@@ -76,8 +129,8 @@
     page.innerHTML =
       pageHead("Dictation", "Pick a voice model. One is enough. The download runs in the background.", null) +
       (models.install_error ? '<div class="page-alert" role="alert">' + esc(models.install_error) + "</div>" : "") +
-      recommendHtml(settings) +
-      activeDeck(settings.stt) +
+      '<div id="dictate-recommend">' + recommendHtml(settings) + "</div>" +
+      '<div id="dictate-active">' + activeDeck(settings.stt) + "</div>" +
       '<div class="rows" id="dictate-installed">' + renderInstalled(settings.stt, installing, anyDownload) + "</div>" +
       '<details class="catalog"' + (dictateQuery.trim() || dictateFilter !== "all" || !hubModelRows("stt").some(function (row) { return row.installed; }) ? " open" : "") + '><summary>More speech models<span>' + hubModelRows("stt").filter(function (row) { return !row.installed; }).length + " available</span></summary>" +
       '<div class="filter-bar">' +
@@ -98,18 +151,17 @@
         switchRow("Type while speaking", "live_type", Boolean(settings.live_type), "Insert words while you are still talking.") +
         switchRow("Trailing space", "trailing_space", Boolean(settings.trailing_space), "Add a space after each dictation.") +
         switchRow("Press Enter when done", "submit", Boolean(settings.submit), "Submit chats and commands hands free.") +
-        switchRow("Sounds", "sounds", settings.sounds !== false, "Play a short tone on start, done and errors."));
+        switchRow("Sounds", "sounds", settings.sounds !== false, "Play a short tone on start, done and errors.")) +
+      section("Options", "How dictation behaves while you speak.",
+        micRow(settings) +
+        switchRow("Tap records", "tap_records", Boolean(settings.tap_records), "A short shortcut press records at once; hold still opens the options.") +
+        switchRow("Compact island", "compact_island", Boolean(settings.compact_island), "Show only the level and timer while recording.") +
+        switchRow("Mute audio while dictating", "mute_playing", Boolean(settings.mute_playing), "Pause playback, then restore it.") +
+        switchRow("Cancel echo", "echo_cancel", Boolean(settings.echo_cancel), "Let the browser remove speaker sound from the microphone."));
 
     bindDictate(page);
-    if (anyDownload) {
-      laterHub(async function () {
-        if (hub.route !== "dictate") return;
-        try {
-          await hubLoadModels(true);
-          if (hub.route === "dictate") paintDictate(page);
-        } catch (error) { void error; }
-      }, 1500);
-    }
+    fillMicOptions(page);
+    if (anyDownload) dictatePoll(page);
   }
 
   function modelRow(row, activeId, installing, anyDownload) {
@@ -118,7 +170,7 @@
     var percent = Math.round(Number(row.progress || 0) * 100);
     var side = "";
     if (downloading) {
-      side = '<span class="model-state">' + (percent || 0) + '%</span><span class="progress" aria-label="Downloading"><span class="progress-bar" style="width:' + (percent || 8) + '%"></span></span>' +
+      side = '<span class="model-state">' + (percent || 0) + '%</span><span class="progress" role="progressbar" aria-label="Downloading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + (percent || 0) + '"><span class="progress-bar" style="width:' + Math.max(percent, 8) + '%"></span></span>' +
         '<button type="button" class="btn btn-sm btn-ghost" data-model-cancel>Cancel</button>';
     } else if (active && row.installed) {
       side = '<span class="model-state"><span class="dot is-ok" aria-hidden="true"></span>Active</span>';
@@ -159,6 +211,10 @@
     if (host) host.innerHTML = renderCatalog(installing, anyDownload);
     var installedHost = page.querySelector("#dictate-installed");
     if (installedHost) installedHost.innerHTML = renderInstalled(settings.stt, installing, anyDownload);
+    var recommendHost = page.querySelector("#dictate-recommend");
+    if (recommendHost) recommendHost.innerHTML = recommendHtml(settings);
+    var activeHost = page.querySelector("#dictate-active");
+    if (activeHost) activeHost.innerHTML = activeDeck(settings.stt);
     page.querySelectorAll("[data-dictate-filter]").forEach(function (button) {
       button.setAttribute("aria-pressed", button.dataset.dictateFilter === dictateFilter ? "true" : "false");
     });
@@ -182,7 +238,13 @@
         await api("/models/use", { method: "POST", body: JSON.stringify({ id: id }) });
         await Promise.all([hubLoadModels(true), hubLoadSettings(true)]);
       } else if (action === "download") {
-        await api("/models/download", { method: "POST", body: JSON.stringify({ id: id }) });
+        dictateWanted = id;
+        try {
+          await api("/models/download", { method: "POST", body: JSON.stringify({ id: id }) });
+        } catch (error) {
+          if (dictateWanted === id) dictateWanted = "";
+          throw error;
+        }
         await hubLoadModels(true);
       } else if (action === "cancel") {
         await api("/models/cancel", { method: "POST" });
@@ -196,6 +258,16 @@
   }
 
   function bindDictate(page) {
+    var mic = page.querySelector("#dictate-mic");
+    if (mic) mic.addEventListener("change", async function () {
+      try {
+        await saveSettings({ microphone: mic.value });
+      } catch (error) {
+        reportError(error);
+        await hubLoadSettings(false).catch(function () {});
+        paintDictate(page);
+      }
+    });
     var language = page.querySelector("#dictate-language");
     if (language) language.addEventListener("change", async function () {
       try {

@@ -190,26 +190,6 @@
   color: var(--bg);
 }
 
-.island-live-text {
-  flex: 1 1 auto;
-  min-inline-size: 0;
-  max-inline-size: 310px;
-  overflow: hidden;
-  color: var(--ink);
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.island-live-text:empty {
-  display: inline;
-  color: var(--ink-2);
-}
-
-.island-live-text:empty::before {
-  content: "Listening…";
-}
-
 .island-wave {
   flex: 0 0 auto;
   inline-size: 60px;

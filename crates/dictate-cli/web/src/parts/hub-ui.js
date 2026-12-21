@@ -20,6 +20,7 @@
       page.insertBefore(box, page.firstChild);
     }
     box.querySelector("span").textContent = text;
+    if (box.scrollIntoView) box.scrollIntoView({ block: "nearest" });
   }
 
   function bytesLabel(count) {
