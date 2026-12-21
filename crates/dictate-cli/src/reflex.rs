@@ -37,6 +37,7 @@ pub enum Reflex {
     Stop,
     Resume,
     Clear,
+    UndoTask,
     Key(Key),
 }
 
@@ -70,6 +71,10 @@ pub fn normalise(text: &str) -> String {
     .join(" ")
 }
 
+pub fn is_undo_task(text: &str) -> bool {
+    matches!(classify(text), Some(Reflex::UndoTask))
+}
+
 pub fn classify(text: &str) -> Option<Reflex> {
     match normalise(text).as_str() {
         "para" | "pausa" | "pause" | "wait" => Some(Reflex::Pause),
@@ -81,6 +86,16 @@ pub fn classify(text: &str) -> Option<Reflex> {
         | "clear annotations" | "clear overlay" | "hide" | "hide annotations" => {
             Some(Reflex::Clear)
         }
+        "undo last task"
+        | "undo the last task"
+        | "undo last actions"
+        | "undo task"
+        | "desfaz a ultima tarefa"
+        | "desfazer a ultima tarefa"
+        | "desfaz ultima tarefa"
+        | "anula a ultima tarefa"
+        | "reverte a ultima tarefa"
+        | "reverter a ultima tarefa" => Some(Reflex::UndoTask),
         "esquerda" | "left" => Some(Reflex::Key(Key::Left)),
         "direita" | "right" => Some(Reflex::Key(Key::Right)),
         "cima" | "sobe" | "up" => Some(Reflex::Key(Key::Up)),
@@ -122,6 +137,8 @@ mod tests {
         assert_eq!(classify("apaga"), Some(Reflex::Key(Key::Backspace)));
         assert_eq!(classify("enter"), Some(Reflex::Key(Key::Enter)));
         assert_eq!(classify("esc"), Some(Reflex::Key(Key::Escape)));
+        assert_eq!(classify("undo last task"), Some(Reflex::UndoTask));
+        assert_eq!(classify("desfaz a última tarefa"), Some(Reflex::UndoTask));
     }
 
     #[test]
