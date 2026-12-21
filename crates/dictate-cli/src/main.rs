@@ -120,7 +120,6 @@ pub(crate) fn set_language(from: &str) -> Result<(), String> {
             "--from needs a two letter language code, got {from}"
         ));
     }
-    env::set_var("DICTATE_CASCADE_SOURCE", from.to_ascii_lowercase());
     Ok(())
 }
 

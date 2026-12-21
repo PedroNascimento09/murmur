@@ -91,22 +91,25 @@ impl Session {
 
     pub fn set_stt(&self, stt: &str) -> Result<(), String> {
         crate::config::check_stt(stt)?;
-        if self.chosen().stt == stt {
+        let chosen = self.chosen();
+        if chosen.stt == stt {
             return Ok(());
         }
-        self.configure_engine(stt)
+        self.configure_engine(&chosen.engine, stt)
     }
 
     /// Replaces the running recogniser so the new speech model, inference
-    /// backend or speech detector takes effect without restarting the app.
-    pub fn configure_engine(&self, stt: &str) -> Result<(), String> {
+    /// backend, speech detector or engine takes effect without restarting the app.
+    pub fn configure_engine(&self, engine: &str, stt: &str) -> Result<(), String> {
+        crate::config::check_engine(engine)?;
         crate::config::check_stt(stt)?;
         let chosen = self.chosen();
         let mut pipeline = self.pipeline();
         let _ = pipeline.unload_unit("recognition");
-        let replacement = build(&chosen.from, &chosen.engine, stt)?;
+        let replacement = build(&chosen.from, engine, stt)?;
         *pipeline = replacement;
         if let Ok(mut settings) = self.settings.write() {
+            settings.engine = engine.to_string();
             settings.stt = stt.to_string();
         }
         Ok(())

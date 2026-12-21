@@ -13,7 +13,10 @@ pub(crate) fn command(args: &[String]) -> Result<(), String> {
             .cloned()
             .ok_or(format!("{option} needs a value"))?;
         match option {
-            "--engine" => config.engine = value,
+            "--engine" => {
+                config::check_engine(&value)?;
+                config.engine = value;
+            }
             "--stt" => {
                 config::check_stt(&value)?;
                 config.stt = value;

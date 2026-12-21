@@ -560,6 +560,10 @@ fn recogniser_environment(recogniser: Option<&str>) -> Vec<(&'static str, String
     let config = crate::config::load();
     let chosen = recogniser.unwrap_or(&config.stt);
     let mut pairs = crate::config::engine_variables(chosen);
+    let device = crate::inference::resolve(chosen, &config.compute, &config.inference);
+    pairs.push(("DICTATE_CASCADE_DEVICE", device.backend.to_string()));
+    let vad = crate::vad::check(&config.vad).unwrap_or_else(|_| "silero".to_string());
+    pairs.push(("DICTATE_CASCADE_VAD", vad));
     pairs.push((
         "DICTATE_CASCADE_REMOVE_FILLERS",
         on_off(config.remove_fillers),
@@ -587,5 +591,12 @@ mod live_tests {
         assert!(pairs
             .iter()
             .any(|(name, value)| *name == "DICTATE_CASCADE_MODEL" && value == "small"));
+        assert!(pairs.iter().any(|(name, value)| {
+            *name == "DICTATE_CASCADE_DEVICE"
+                && ["cpu", "cuda", "directml", "vulkan"].contains(&value.as_str())
+        }));
+        assert!(pairs.iter().any(|(name, value)| {
+            *name == "DICTATE_CASCADE_VAD" && ["silero", "energy", "off"].contains(&value.as_str())
+        }));
     }
 }

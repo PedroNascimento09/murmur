@@ -184,25 +184,22 @@ pub fn choose(stt: &str, report: &Report, wanted: Option<&str>, supports: Suppor
     }
 }
 
-pub fn configure(stt: &str) -> Result<Choice, String> {
-    crate::config::check_stt(stt)?;
-    crate::vad::configure()?;
-    let stored = crate::config::load();
-    let asked = if stored.compute == "cpu" {
+/// Picks the backend for a recogniser from the saved compute settings. This is
+/// a pure decision: the sidecar receives the result in its own environment.
+pub fn resolve(stt: &str, compute: &str, inference: &str) -> Choice {
+    let asked = if compute == "cpu" {
         "cpu".to_string()
     } else {
-        stored.inference.clone()
+        inference.to_string()
     };
-    let choice = choose(stt, &devices::detect(), Some(&asked), built());
-    let before = std::env::var("DICTATE_CASCADE_DEVICE").ok();
-    std::env::set_var("DICTATE_CASCADE_DEVICE", choice.backend);
-    if before.as_deref() != Some(choice.backend) {
-        println!(
-            "inference: {} for {stt} because {}",
-            choice.backend, choice.reason
-        );
-    }
-    Ok(choice)
+    choose(stt, &devices::detect(), Some(&asked), built())
+}
+
+pub fn configure(stt: &str) -> Result<Choice, String> {
+    crate::config::check_stt(stt)?;
+    let stored = crate::config::load();
+    crate::vad::check(&stored.vad)?;
+    Ok(resolve(stt, &stored.compute, &stored.inference))
 }
 
 #[cfg(test)]

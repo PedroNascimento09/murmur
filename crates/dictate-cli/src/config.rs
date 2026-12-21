@@ -56,6 +56,14 @@ pub fn engine_variables(chosen: &str) -> Vec<(&'static str, String)> {
     pairs
 }
 
+pub fn check_engine(value: &str) -> Result<(), String> {
+    if matches!(value, "cascade" | "echo") {
+        Ok(())
+    } else {
+        Err(format!("unknown engine: {value}, expected echo or cascade"))
+    }
+}
+
 pub fn check_stt(value: &str) -> Result<(), String> {
     if RECOGNISERS.contains(&value) {
         Ok(())
@@ -167,5 +175,13 @@ mod tests {
         };
         let text = serde_json::to_string(&config).unwrap();
         assert_eq!(serde_json::from_str::<Config>(&text).unwrap(), config);
+    }
+
+    #[test]
+    fn only_the_two_engines_are_accepted() {
+        assert!(check_engine("cascade").is_ok());
+        assert!(check_engine("echo").is_ok());
+        assert!(check_engine("sidecar").is_err());
+        assert!(check_engine("").is_err());
     }
 }

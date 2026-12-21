@@ -12,13 +12,6 @@ pub fn check(value: &str) -> Result<String, String> {
     }
 }
 
-pub fn configure() -> Result<String, String> {
-    let stored = crate::config::load();
-    let mode = check(&stored.vad)?;
-    std::env::set_var("DICTATE_CASCADE_VAD", &mode);
-    Ok(mode)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

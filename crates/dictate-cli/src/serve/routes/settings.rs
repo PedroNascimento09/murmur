@@ -100,7 +100,11 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
         match key.as_str() {
             "engine" => {
                 if let Some(text) = value.as_str() {
-                    config.engine = text.trim().to_string();
+                    let text = text.trim();
+                    if let Err(message) = crate::config::check_engine(text) {
+                        return fail(stream, "400 Bad Request", &message);
+                    }
+                    config.engine = text.to_string();
                 }
             }
             "stt" => {
@@ -403,9 +407,10 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
                 }
             }
             "intelligence" => {
-                let merged =
-                    serde_json::from_value::<Intelligence>(value.clone()).unwrap_or_default();
-                fallback_intelligence(&mut config.intelligence, merged);
+                let Some(fields) = value.as_object() else {
+                    return fail(stream, "400 Bad Request", "intelligence must be an object");
+                };
+                merge_intelligence(&mut config.intelligence, fields);
                 if let Err(message) = crate::intelligence::check(&config.intelligence) {
                     return fail(stream, "400 Bad Request", &message);
                 }
@@ -453,16 +458,19 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
     if let Err(message) = session.set_language(&config.from) {
         return fail(stream, "400 Bad Request", &message);
     }
-    let engine_changed = previous.stt != config.stt
+    let engine_changed = previous.engine != config.engine
+        || previous.stt != config.stt
         || previous.inference != config.inference
         || previous.compute != config.compute
         || previous.vad != config.vad;
     let applied = if engine_changed {
-        session.configure_engine(&config.stt)
+        session.configure_engine(&config.engine, &config.stt)
     } else {
         session.set_stt(&config.stt)
     };
     if let Err(message) = applied {
+        let _ = crate::config::save(&previous);
+        let _ = session.set_language(&previous.from);
         return fail(stream, "400 Bad Request", &message);
     }
     if let Some(on) = autostart_turn {
@@ -473,33 +481,41 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
     respond_json(stream, "200 OK", &full_settings().to_string()).map(|()| Flow::Serve)
 }
 
-fn fallback_intelligence(target: &mut Intelligence, merged: Intelligence) {
-    if !merged.mode.is_empty() {
-        target.mode = merged.mode;
+/// Applies only the intelligence keys present in a settings request. Flags and
+/// text that the request leaves out keep their saved values.
+fn merge_intelligence(
+    target: &mut Intelligence,
+    fields: &serde_json::Map<String, serde_json::Value>,
+) {
+    let texts = [
+        ("mode", &mut target.mode),
+        ("clean", &mut target.clean),
+        ("provider", &mut target.provider),
+        ("model", &mut target.model),
+        ("base_url", &mut target.base_url),
+        ("local_url", &mut target.local_url),
+        ("local_model", &mut target.local_model),
+        ("prompt", &mut target.prompt),
+    ];
+    for (key, slot) in texts {
+        if let Some(text) = fields.get(key).and_then(serde_json::Value::as_str) {
+            if !text.is_empty() {
+                *slot = text.to_string();
+            }
+        }
     }
-    if !merged.clean.is_empty() {
-        target.clean = merged.clean;
+    if let Some(flag) = fields
+        .get("allow_cloud")
+        .and_then(serde_json::Value::as_bool)
+    {
+        target.allow_cloud = flag;
     }
-    target.allow_cloud = merged.allow_cloud;
-    if !merged.provider.is_empty() {
-        target.provider = merged.provider;
+    if let Some(flag) = fields
+        .get("cleanup_llm")
+        .and_then(serde_json::Value::as_bool)
+    {
+        target.cleanup_llm = flag;
     }
-    if !merged.model.is_empty() {
-        target.model = merged.model;
-    }
-    if !merged.base_url.is_empty() {
-        target.base_url = merged.base_url;
-    }
-    if !merged.local_url.is_empty() {
-        target.local_url = merged.local_url;
-    }
-    if !merged.local_model.is_empty() {
-        target.local_model = merged.local_model;
-    }
-    if !merged.prompt.is_empty() {
-        target.prompt = merged.prompt;
-    }
-    target.cleanup_llm = merged.cleanup_llm;
 }
 
 fn autostart(stream: &mut dyn Stream, body: &[u8]) -> Result<Flow, String> {
@@ -627,4 +643,30 @@ fn huggingface(stream: &mut dyn Stream, body: &[u8]) -> Result<Flow, String> {
     }
     let body = serde_json::json!({ "stored": !config.hf_token.trim().is_empty() }).to_string();
     respond_json(stream, "200 OK", &body).map(|()| Flow::Serve)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_intelligence;
+    use dictate_core::settings::Intelligence;
+
+    #[test]
+    fn a_partial_intelligence_update_keeps_what_it_leaves_out() {
+        let mut target = Intelligence {
+            allow_cloud: true,
+            cleanup_llm: false,
+            provider: "openai".to_string(),
+            ..Default::default()
+        };
+        let patch = serde_json::json!({ "local_model": "qwen", "allow_cloud": false });
+        merge_intelligence(&mut target, patch.as_object().unwrap());
+        assert!(!target.cleanup_llm);
+        assert!(!target.allow_cloud);
+        assert_eq!(target.provider, "openai");
+        assert_eq!(target.local_model, "qwen");
+        let flags = serde_json::json!({ "allow_cloud": true, "cleanup_llm": true });
+        merge_intelligence(&mut target, flags.as_object().unwrap());
+        assert!(target.allow_cloud);
+        assert!(target.cleanup_llm);
+    }
 }

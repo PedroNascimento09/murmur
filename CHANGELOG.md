@@ -15,6 +15,8 @@ All notable changes to Murmur are documented here. The format follows [Keep a Ch
 
 ### Fixed
 
+- The speech engine now gets the inference backend and speech detector in its own environment at launch, so changing engine settings no longer mutates process environment variables.
+- A settings update that sends only some `intelligence` fields keeps the saved cloud and model cleanup flags. Engine names are validated, an engine change restarts the speech pipeline, and a failed engine switch restores the saved settings.
 - Dictation refuses to type, insert or press Enter in focused password fields, including silent actions and live text.
 - The local API checks a valid token before the wrong-token lockout, so a valid request is never blocked by failures from another client.
 - Update and AI Writer commands refuse paths and arguments that could break out of Windows batch or Unix shell quoting.
