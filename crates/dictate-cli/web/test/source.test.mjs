@@ -35,6 +35,27 @@ test("the island keeps dictation and post-processing", () => {
   assert.doesNotMatch(island, /\/write/);
 });
 
+test("dictation words go to the cursor instead of the island", () => {
+  const island = readFileSync(join(root, "src/parts/island.js"), "utf8");
+  assert.doesNotMatch(island, /islandShowLive\(text\)/);
+  assert.doesNotMatch(island, /islandShowLive\(islandLive/);
+  assert.match(island, /islandLiveInsert/);
+  assert.match(island, /replace: islandLiveText/);
+  assert.match(island, /\/dictate\/begin/);
+  assert.match(island, /islandLiveDone/);
+});
+
+test("the companion returns to listening after an error", () => {
+  const companion = readFileSync(join(root, "src/parts/companion.js"), "utf8");
+  assert.match(companion, /function companionSettleTurn\(kind\)[\s\S]*?companionSetPhase\("listening"\)/);
+  assert.match(companion, /kind === "error" \? 2200/);
+  assert.doesNotMatch(companion, /Needs a look/);
+  assert.match(companion, /error: "Failed"/);
+  const errorPhase = companion.indexOf('companionSetPhase("error")');
+  assert.ok(errorPhase >= 0);
+  assert.match(companion.slice(errorPhase), /companionSettleTurn\("error"\)/);
+});
+
 test("the companion keeps Murmur continuous listening", () => {
   const companion = readFileSync(join(root, "src/parts/companion.js"), "utf8");
   assert.match(companion, /\/dictate/);
