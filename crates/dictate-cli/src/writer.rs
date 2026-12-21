@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 mod context;
+pub(crate) mod grammar;
 pub use context::*;
 pub mod provider;
 mod tasks;
@@ -13,6 +14,20 @@ const MAX_STEPS: usize = 16;
 const MAX_ACTIONS: usize = 8;
 const MAX_NAVIGATION: usize = 12;
 const MAX_WAIT: f64 = 20.0;
+
+thread_local! {
+    static JSON_MODE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Consumed by the provider bridge: the next chat call is a tool decision
+/// and asks a local writer for one JSON object.
+pub fn take_json_mode() -> bool {
+    JSON_MODE.with(|flag| flag.replace(false))
+}
+
+fn json_mode(on: bool) {
+    JSON_MODE.with(|flag| flag.set(on));
+}
 
 pub enum Turn {
     Answer(String),
@@ -843,6 +858,159 @@ type ChatFn<'a> =
     dyn FnMut(&str, &[(&str, &str)], &mut dyn FnMut(&str)) -> Result<String, String> + 'a;
 type ExecuteFn<'a> = dyn FnMut(&Call, &mut RunState, &dyn Fn() -> bool) -> Outcome + 'a;
 
+fn skill_process(context: &Context) -> String {
+    if !context.app.trim().is_empty() {
+        return context.app.clone();
+    }
+    let Some(window) = context.window else {
+        return String::new();
+    };
+    crate::desktop::list()
+        .ok()
+        .and_then(|list| list.into_iter().find(|item| item.handle == window))
+        .map(|item| item.app)
+        .unwrap_or_default()
+}
+
+fn skill_targets_ok(window: Option<usize>, calls: &[Call]) -> bool {
+    let bounds = window.and_then(crate::screen::window_bounds);
+    for call in calls {
+        match call.tool {
+            Tool::Wait => {}
+            Tool::TypeText | Tool::PressKey | Tool::Scroll => {
+                if window.is_none() {
+                    return false;
+                }
+            }
+            Tool::FocusWindow => {
+                let Some(name) = call.args.get("name").and_then(|name| name.as_str()) else {
+                    return false;
+                };
+                let found = crate::desktop::list()
+                    .and_then(|list| crate::desktop::pick_window(&list, name))
+                    .is_ok();
+                if !found {
+                    return false;
+                }
+            }
+            Tool::ClickControl => {
+                let (Some(window), Some(reference)) = (window, call.control_ref()) else {
+                    return false;
+                };
+                if crate::screen::is_destructive(&reference) {
+                    return false;
+                }
+                match crate::screen::resolved_name(window, &reference) {
+                    Ok(name) if !crate::screen::is_destructive(&name) => {}
+                    _ => return false,
+                }
+            }
+            Tool::ClickAt | Tool::Drag => {
+                let Some(rect) = bounds else {
+                    return false;
+                };
+                let points: Vec<i64> = if call.tool == Tool::ClickAt {
+                    vec![0, 1]
+                } else {
+                    vec![0, 1, 2, 3]
+                }
+                .into_iter()
+                .filter_map(|index| match index {
+                    0 => call.args.get("x"),
+                    1 => call.args.get("y"),
+                    2 => call.args.get("x2"),
+                    _ => call.args.get("y2"),
+                })
+                .filter_map(|value| value.as_i64())
+                .collect();
+                let expected = if call.tool == Tool::ClickAt { 2 } else { 4 };
+                if points.len() != expected {
+                    return false;
+                }
+                for pair in points.chunks(2) {
+                    let x = pair[0] as i32;
+                    let y = pair[1] as i32;
+                    let inside = x >= rect.x
+                        && y >= rect.y
+                        && x < rect.x + rect.width
+                        && y < rect.y + rect.height;
+                    if !inside || !crate::screen::on_active_monitor(x, y) {
+                        return false;
+                    }
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn replay_skill(
+    app: &str,
+    request: &str,
+    skill: &crate::skills::Skill,
+    context: &Context,
+    keep_going: &dyn Fn() -> bool,
+    hooks: &mut dyn Hooks,
+    execute: &mut ExecuteFn<'_>,
+) -> Result<Option<Turn>, String> {
+    let mut calls = Vec::new();
+    let bounds = context.window.and_then(crate::screen::window_bounds);
+    for raw in &skill.actions {
+        let Some(tool) = raw.get("tool").and_then(|tool| tool.as_str()) else {
+            return Ok(None);
+        };
+        let stored = raw
+            .get("args")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
+        let args = match &bounds {
+            Some(rect) => {
+                let handle = context.window.unwrap_or(0);
+                let located = crate::skills::expand_anchored(&stored, rect, &|name| {
+                    crate::screen::rect(handle, name).ok()
+                });
+                match located {
+                    Some(expanded) => expanded,
+                    None => return Ok(None),
+                }
+            }
+            None => stored,
+        };
+        let Some(call) = Call::from_action(tool, args) else {
+            return Ok(None);
+        };
+        calls.push(call);
+    }
+    if calls.is_empty() || !skill_targets_ok(context.window, &calls) {
+        return Ok(None);
+    }
+    let mut state = RunState::new(context.window, request);
+    let mut last = String::from("Done.");
+    for call in &calls {
+        if !keep_going() {
+            return Err("The writer stopped.".to_string());
+        }
+        hooks.step(&call.label());
+        match execute(call, &mut state, keep_going) {
+            Outcome::Reply(result) => {
+                hooks.action(&call.target(), call.action_name(), &result, true);
+                last = result;
+            }
+            Outcome::Done { text, action } => {
+                hooks.action(&call.target(), action, &text, true);
+                last = text;
+            }
+            _ => return Ok(None),
+        }
+    }
+    crate::skills::record_use(app, request);
+    Ok(Some(Turn::Done {
+        text: format!("{last} (replayed from a learned recipe)"),
+        action: "skill_cache",
+    }))
+}
+
 fn run(
     request: &str,
     context: &Context,
@@ -851,6 +1019,19 @@ fn run(
     chat: &mut ChatFn<'_>,
     execute: &mut ExecuteFn<'_>,
 ) -> Result<Turn, String> {
+    let app_key = skill_process(context);
+    if !crate::skills::normalize(&app_key).is_empty() {
+        if !keep_going() {
+            return Err("The writer stopped.".to_string());
+        }
+        if let Some(skill) = crate::skills::find(&app_key, request) {
+            if let Some(turn) = replay_skill(
+                &app_key, request, &skill, context, keep_going, hooks, execute,
+            )? {
+                return Ok(turn);
+            }
+        }
+    }
     let mut fast_failure: Option<String> = None;
     if let Some(call) = fast_intent(request)
         .or_else(|| fast_web_intent(request))
@@ -864,6 +1045,9 @@ fn run(
         match execute(&call, &mut fast_state, keep_going) {
             Outcome::Reply(result) => {
                 hooks.action(&call.target(), call.action_name(), &result, true);
+                if let Some(name) = fast_state.fallback.take() {
+                    hooks.action(&call.target(), name, &result, true);
+                }
                 return Ok(Turn::Done {
                     text: result,
                     action: call.action_name(),
@@ -880,6 +1064,9 @@ fn run(
     let task = detect(request);
     let budget = provider::budget_for(context.context_window);
     let mut live = context.clone();
+    if !app_key.trim().is_empty() {
+        live.skill_hint = crate::skills::hint(&app_key, request).unwrap_or_default();
+    }
     let mut system = system_prompt(task, &live, true);
     let mut turns: Vec<(String, String)> = vec![("user".to_string(), request.to_string())];
     if let Some(error) = fast_failure {
@@ -897,6 +1084,7 @@ fn run(
     let mut acted = false;
     let mut worked = false;
     let mut failed: Option<String> = None;
+    let mut learned: Vec<serde_json::Value> = Vec::new();
     let mut last_call: Option<String> = None;
     let mut repeats = 0usize;
     let mut retried = false;
@@ -907,14 +1095,27 @@ fn run(
         let (output, calls) = {
             let turn_refs = refs(&turns, budget.turn_budget, budget.keep_turns);
             if acted {
+                json_mode(false);
                 let out = chat(&system, &turn_refs, &mut |_: &str| {})?;
                 match Call::parse_many(&out) {
                     Some(calls) => (out, calls),
-                    None => return Ok(finish(out, true, worked, failed)),
+                    None => {
+                        let turn = finish(out, true, worked, failed.clone());
+                        learn_turn(
+                            &app_key,
+                            request,
+                            &learned,
+                            &turn,
+                            failed.is_some(),
+                            state.window,
+                        );
+                        return Ok(turn);
+                    }
                 }
             } else {
                 let wants_action = action_request(request);
                 let mut gate = Gate::new();
+                json_mode(wants_action);
                 let mut out = chat(&system, &turn_refs, &mut |token| {
                     if wants_action {
                         gate.push(token, &mut |_: &str| {});
@@ -934,6 +1135,7 @@ fn run(
                         ));
                         let retry_refs = refs(&retry_turns, budget.turn_budget, budget.keep_turns);
                         let mut retry_gate = Gate::new();
+                        json_mode(true);
                         let second = chat(&system, &retry_refs, &mut |token| {
                             retry_gate.push(token, &mut |_: &str| {});
                         })?;
@@ -958,6 +1160,7 @@ fn run(
                     ));
                     let retry_refs = refs(&retry_turns, budget.turn_budget, budget.keep_turns);
                     let mut retry_gate = Gate::new();
+                    json_mode(true);
                     let second = chat(&system, &retry_refs, &mut |token| {
                         if wants_action {
                             retry_gate.push(token, &mut |_: &str| {});
@@ -1059,6 +1262,15 @@ fn run(
             hooks.step(&call.label());
             match execute(&call, &mut state, keep_going) {
                 Outcome::Done { text, action } => {
+                    if call.is_action() && failed.is_none() {
+                        for inner in call.inner_calls() {
+                            if let Some(item) =
+                                crate::skills::action_json(inner.action_name(), &inner.args)
+                            {
+                                learned.push(item);
+                            }
+                        }
+                    }
                     pending_done = Some((text, action));
                 }
                 Outcome::Confirm(text) => return Ok(Turn::Confirm(text)),
@@ -1075,19 +1287,48 @@ fn run(
                         hooks.action(&call.target(), call.action_name(), &result, true);
                         worked = true;
                     }
+                    if let Some(name) = state.fallback.take() {
+                        hooks.action(&call.target(), name, &result, true);
+                    }
+                    if call.is_action() && failed.is_none() {
+                        for inner in call.inner_calls() {
+                            if let Some(action) =
+                                crate::skills::action_json(inner.action_name(), &inner.args)
+                            {
+                                learned.push(action);
+                            }
+                        }
+                    }
                     if call.clears_annotations() {
                         hooks.clear_annotations();
                     }
                     if fast_ok {
-                        return Ok(Turn::Done {
+                        let turn = Turn::Done {
                             text: result,
                             action: call.action_name(),
-                        });
+                        };
+                        learn_turn(
+                            &app_key,
+                            request,
+                            &learned,
+                            &turn,
+                            failed.is_some(),
+                            state.window,
+                        );
+                        return Ok(turn);
                     }
                     results.push(result);
                 }
                 Outcome::Annotate(scene) => {
                     hooks.annotation(scene);
+                    if let Some(name) = state.fallback.take() {
+                        hooks.action(
+                            &call.target(),
+                            name,
+                            "highlighted the text found on screen",
+                            true,
+                        );
+                    }
                     results.push("Shown on the screen. Nothing was pressed.".to_string());
                 }
                 Outcome::Cleared => {
@@ -1101,6 +1342,8 @@ fn run(
                             failed = Some(result.clone());
                         }
                     }
+                    state.fallback = None;
+                    learned.clear();
                     results.push(result);
                 }
             }
@@ -1109,7 +1352,16 @@ fn run(
             }
         }
         if let Some((text, action)) = pending_done {
-            return Ok(Turn::Done { text, action });
+            let turn = Turn::Done { text, action };
+            learn_turn(
+                &app_key,
+                request,
+                &learned,
+                &turn,
+                failed.is_some(),
+                state.window,
+            );
+            return Ok(turn);
         }
         if screen_moved {
             live.window = state.window;
@@ -1140,12 +1392,64 @@ fn run(
     }
     let plain = system_prompt(task, &live, false);
     let refs = refs(&turns, budget.turn_budget, budget.keep_turns);
+    json_mode(false);
     let answer = if acted {
         chat(&plain, &refs, &mut |_: &str| {})?
     } else {
         chat(&plain, &refs, &mut |token: &str| hooks.token(token))?
     };
-    Ok(finish(answer, acted, worked, failed))
+    let turn = finish(answer, acted, worked, failed.clone());
+    learn_turn(
+        &app_key,
+        request,
+        &learned,
+        &turn,
+        failed.is_some(),
+        state.window,
+    );
+    Ok(turn)
+}
+
+fn learn_turn(
+    app: &str,
+    request: &str,
+    learned: &[serde_json::Value],
+    turn: &Turn,
+    had_failure: bool,
+    window: Option<usize>,
+) {
+    if had_failure || !matches!(turn, Turn::Done { .. }) {
+        return;
+    }
+    if crate::skills::normalize(app).is_empty() {
+        return;
+    }
+    let bounds = window.and_then(crate::screen::window_bounds);
+    let anchors: Vec<(String, crate::screen::Rect)> = window
+        .and_then(|handle| crate::screen::read(handle).ok())
+        .map(|screen| {
+            screen
+                .controls
+                .iter()
+                .filter(|control| control.enabled && !control.offscreen && !control.name.is_empty())
+                .take(24)
+                .filter_map(|control| {
+                    let handle = window?;
+                    crate::screen::rect(handle, &control.name)
+                        .ok()
+                        .map(|rect| (control.name.clone(), rect))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let stored: Vec<serde_json::Value> = learned
+        .iter()
+        .map(|action| match &bounds {
+            Some(rect) => crate::skills::relativize_anchored(action, rect, &anchors),
+            None => action.clone(),
+        })
+        .collect();
+    crate::skills::learn(app, request, &stored);
 }
 
 fn refs(turns: &[(String, String)], turn_budget: usize, keep_turns: usize) -> Vec<(&str, &str)> {
