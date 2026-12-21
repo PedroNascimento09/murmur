@@ -28,8 +28,6 @@ const SERVER_PORT: u16 = 47_912;
 const WAKE: &[u8] = b"dictate-show\n";
 
 static INSTANCE: OnceLock<TcpListener> = OnceLock::new();
-const ISLAND_WIDTH: f64 = 460.0;
-const ISLAND_HEIGHT: f64 = 560.0;
 
 struct Engine(Mutex<Option<Child>>);
 

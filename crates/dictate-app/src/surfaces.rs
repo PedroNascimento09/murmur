@@ -1,6 +1,4 @@
-use super::{
-    note, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, ISLAND_HEIGHT, ISLAND_WIDTH,
-};
+use super::{note, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -39,17 +37,6 @@ pub(super) fn settle(window: &WebviewWindow) {
 }
 
 pub(super) fn place(window: &WebviewWindow) {
-    let Some(monitor) = island_monitor(window) else {
-        note("no monitor was reported, the dictation island keeps its default place");
-        return;
-    };
-    let scale = monitor.scale_factor();
-    let area = monitor.work_area();
-    let size = PhysicalSize::new(
-        ((ISLAND_WIDTH * scale) as u32).min(area.size.width),
-        ((ISLAND_HEIGHT * scale) as u32).min(area.size.height),
-    );
-    let _ = window.set_size(size);
     settle(window);
 }
 
@@ -60,6 +47,16 @@ pub fn fit_island(handle: &tauri::AppHandle, size: (f64, f64)) {
     let Some(window) = handle.get_webview_window("island") else {
         return;
     };
+    let scale = window.scale_factor().unwrap_or(1.0);
+    if let Ok(current) = window.inner_size() {
+        let width = (size.0 * scale).round() as i64;
+        let height = (size.1 * scale).round() as i64;
+        if (i64::from(current.width) - width).abs() <= 2
+            && (i64::from(current.height) - height).abs() <= 2
+        {
+            return;
+        }
+    }
     if window
         .set_size(tauri::LogicalSize::new(size.0, size.1))
         .is_ok()

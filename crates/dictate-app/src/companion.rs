@@ -5,8 +5,8 @@ use std::time::Duration;
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, Url};
 
 pub const COMPANION: &str = "companion";
-const COMPANION_CLOSED: (f64, f64) = (120.0, 96.0);
-const COMPANION_OPEN: (f64, f64) = (232.0, 320.0);
+const COMPANION_CLOSED: (f64, f64) = (148.0, 124.0);
+const COMPANION_OPEN: (f64, f64) = (300.0, 500.0);
 static WAITING: AtomicBool = AtomicBool::new(false);
 static OPEN: AtomicBool = AtomicBool::new(false);
 static POSITION: Mutex<Option<String>> = Mutex::new(None);

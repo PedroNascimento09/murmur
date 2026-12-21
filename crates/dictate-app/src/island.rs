@@ -97,21 +97,18 @@ fn reveal(handle: &AppHandle, follow: &'static str) {
                         let Some(window) = waiting.get_webview_window(ISLAND) else {
                             break;
                         };
-                        if loaded(&window) && window.is_visible().unwrap_or(false) {
-                            std::thread::sleep(Duration::from_millis(250));
-                            let _ = window.eval(
-                                "window.dictateResizeRecovery && window.dictateResizeRecovery()",
-                            );
-                            std::thread::sleep(Duration::from_millis(120));
-                            let Ok(mut load) = LOAD.lock() else {
-                                return;
-                            };
-                            load.loading = false;
-                            if let Some(script) = load.pending.take() {
-                                let _ = window.eval(script);
-                            }
-                            return;
+                        if !loaded(&window) {
+                            continue;
                         }
+                        let script = match LOAD.lock() {
+                            Ok(mut load) => {
+                                load.loading = false;
+                                load.pending.take().unwrap_or(follow)
+                            }
+                            Err(_) => follow,
+                        };
+                        reveal(&waiting, script);
+                        return;
                     }
                     if let Ok(mut load) = LOAD.lock() {
                         load.loading = false;
@@ -121,17 +118,29 @@ fn reveal(handle: &AppHandle, follow: &'static str) {
             }
             Err(error) => {
                 crate::note(&format!("cannot build the island address: {error}"));
-                return;
             }
         }
+        return;
     }
-    let ready = is_loaded && !LOAD.lock().is_ok_and(|load| load.loading);
+    let waiting = LOAD.lock().is_ok_and(|mut load| {
+        if load.loading {
+            load.pending = Some(follow);
+            true
+        } else {
+            false
+        }
+    });
+    if waiting || !is_loaded {
+        return;
+    }
     if !window.is_visible().unwrap_or(false) {
         crate::place(&window);
-        crate::fit_island(handle, crate::ISLAND_OPTIONS);
-        if ready {
-            let _ = window.eval("window.dictateResizeRecovery && window.dictateResizeRecovery()");
-        }
+        let target = if follow.contains("dictateReady") || follow.contains("dictatePeek") {
+            crate::ISLAND_OPTIONS
+        } else {
+            crate::ISLAND_LIVE
+        };
+        crate::fit_island(handle, target);
     } else if follow.contains("dictateReady") {
         crate::fit_island(handle, crate::ISLAND_OPTIONS);
     }

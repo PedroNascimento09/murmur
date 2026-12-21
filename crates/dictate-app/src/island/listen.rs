@@ -243,7 +243,6 @@ pub fn listen(handle: AppHandle) {
             remember_target(&handle);
             let show = |target: &AppHandle| crate::island::present(target, script);
             show(&handle);
-            crate::fit_island(&handle, crate::ISLAND_LIVE);
         });
     }
 
