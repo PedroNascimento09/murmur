@@ -243,14 +243,32 @@ Browser content uses the same Windows accessibility tree as desktop apps. Murmur
 | `wait` | `seconds` 0.5–5 | Waits briefly, waking every 50 ms to check for a stop. | “Wait a moment.” |
 | `plan` | `steps` | Stores a short plan of up to 8 steps in task memory. | “Plan the steps first.” |
 
-#### Screen inspection: `inspect_screen` and OCR
+#### Screen inspection: `inspect_screen`, the silent router, OCR and screen vision
 
-Use `inspect_screen(question)` when the accessibility tree is not enough: images, icons, charts, dialogs rendered on screen, or “where is…” questions.
+Use `inspect_screen(question, region?, seconds_ago?)` when the accessibility tree is not enough: images, icons, charts, dialogs rendered on screen, or “where is…” questions.
 
-- If the active provider supports vision, Murmur sends a screenshot with the question. The vision prompt asks for the target description and its centre in screen `(x, y)` pixels, in the language of the question.
-- If the model is text-only (or `writer_vision` is `off`), Murmur uses Windows OCR and returns lines like `#ocr1 "Play" @(420, 680) rect x,y,w,h`, followed by an instruction to use `click_at(x,y)` or `annotate` with the rectangle. OCR reads text only; it cannot see pictures or colours.
+- `region` (optional, string `"x,y,width,height"` in screen pixels) limits the answer to one screen rectangle. `seconds_ago` (optional, 0 to 30) looks at a recent frame from the screen ring instead of the live screen. If the ring has no frame old enough, Murmur says so instead of guessing; it never takes a fresh GDI screenshot for a past time.
+- **Silent router**: the question decides the cheapest path. Control and location questions (“where is the Save button”, “what should I click”) use the accessibility tree from a 4-second cache (no screenshot). Text questions (“read the screen”, “what does the error say”) use Windows OCR on the changed part of the screen. Image, video, colour and picture questions use the screen vision model. One screenshot is reused from the ring buffer when the last frame is under 10 seconds old; GDI capture is only a fallback.
+- **Screen vision model on port `8178`**: loaded only when needed, from the AI Writer page (**Screen vision → See the screen in more detail — install**). It stays in memory while in use and unloads after 120 seconds idle, or at once when Murmur is busy with a task; the writer model on `8177` is not touched. Profiles pick themselves from RAM (`GlobalMemoryStatusEx`): under 8 GB uses UIA and OCR only; 8–16 GB recommends SmolVLM2 2.2B; 16 GB or more recommends Qwen2.5-VL 3B (Moondream 2 is also listed). The JSON state is at `GET /eyes/vision`; a download starts with `POST /eyes/vision/install` (body `{"id":"qwen25vl3b"}` is optional; 202 on start, 409 when a download is already running or RAM is under 8 GB).
+- **Set-of-Mark overlay**: before a vision request, Murmur draws high-contrast numbered markers (`[1]`, `[2]`, ...) on candidate regions found by UIA and Windows OCR. The markers exist only in the private image sent to the model; the user’s screen is not changed. The prompt lists each mark with its centre, and the model can answer with `click_mark(id=N)`. `click_mark(id)` clicks the centre of mark N from the latest `inspect_screen` for the same window (marks expire after 5 minutes).
+- **BYOM multimodal**: when no local vision model is installed and the active provider supports vision, Murmur sends the screenshot to that provider with the question. The prompt asks for the target description and its centre in screen `(x, y)` pixels, in the language of the question.
+- **Text only**: with no vision model and no vision provider (or `writer_vision` set to `off`), Windows OCR returns lines like `#ocr1 "Play" @(420, 680) rect x,y,w,h`, followed by an instruction to use `click_at(x,y)` or `annotate` with the rectangle. OCR reads text only; it cannot see pictures or colours. Murmur says so plainly instead of pretending to see.
 - If a vision request fails, Murmur falls back to OCR and prefixes the answer with the vision error.
 - Example: “Where is the Save button?” returns the control location or OCR coordinates; “What does this dialog say?” returns the visible text. Answers appear in the companion card and are not typed at the cursor.
+
+#### Reliability and precision guards
+
+- **Adaptive typing** (`insert.rs`): short single-line text uses direct `SendInput` (also for fast streaming chunks). Text with multiple paragraphs, emoji variation selectors or non-BMP characters uses atomic clipboard insertion with the previous clipboard restored after 80 ms. If direct typing fails, Murmur retries through the clipboard path.
+- **Anchor-based recipes** (`skills.rs`, `screen.rs`): learned `click_at` and `drag` actions store the nearest visible UIA control name with the offset from its centre, in addition to window fractions. Replay uses the anchor when that control still exists and falls back to the fractions otherwise.
+- **Modifier guard** (`input_watch.rs`): isolated `Ctrl`, `Shift`, `Alt`, `Win` keys and the default Murmur Ctrl+Alt shortcuts (D, M, U) do not pause an acting task. Custom shortcut combinations are not checked yet. Real typing/navigation keys and mouse movement still pause it.
+- **Live status**: the companion polls `/agent/state` every 25 ms while working and shows `Listening`, `Thinking`, `Acting: <current step>` and `Done`. The step label comes from `Hooks::step` in the coordinator.
+- **Adaptive wait** (`eyes`, `writer/tools.rs`): link/navigation clicks and `open` wait until screen changes and UIA events are quiet for 250 ms, with a 2.5 s safety ceiling, instead of a fixed sleep.
+- **Actionability guard** (`screen.rs`): `click_control` and `type_text` refuse disabled or offscreen controls before clicking, and report the exact reason (for example `Button "Save" is currently disabled.`). Silent UIA actions keep the same check.
+- **Transient retry** (`writer/http.rs`, `writer/provider.rs`): external providers retry once with 300–600 ms jitter on HTTP 429/503 or network/timeout errors before any token is emitted, while respecting Stop/Pause. If an external provider cannot be reached and a local writer is installed, Murmur falls back to the local model.
+
+#### Proactive tips on screen
+
+Murmur can show a short help note when the accessibility policy notices a window showing an error dialog or a window that came back after being closed (`eyes/policy.rs`). Tips follow strict silence rules: never while you are typing or moving the mouse, never while the coordinator is busy, a cooldown between tips, a soft fade-out, and a tip disappears as soon as you click or press a key. Turn them off with **Show tips** (`show_tips` in the config, default on). The app listens on `GET /eyes/events` (token required, Server-Sent Events with `{"observation":{"kind","window","message"}}`); `GET /eyes` shows the current ring state and last tip. The note appears in the island/`screen_note` overlay as a non-persistent tip.
 
 #### Files with undo
 
@@ -408,6 +426,8 @@ The equivalent fields in `%APPDATA%\murmur\config.json` (or the file named by `D
 | `writer_command` | CLI command for `cli` (for example `claude` or a full quoted path). |
 | `writer_vision` | `auto`, `on` or `off`. Auto guesses support from the provider and model; On sends screenshots; Off uses Windows OCR. |
 | `writer_context_window` | `0` picks 4096 tokens for local models or 8192 for external providers. A value from 4096 to 1,000,000 overrides it. |
+| `show_tips` | Shows short proactive help notes on screen (default `true`). Off keeps the screen quiet. |
+| `cursor_speed` | `normal` glides the pointer to each click in about 190 ms with ease-out; `fast` moves it in about 80 ms. The glide stops at once if you move the pointer yourself. |
 
 Each provider name in `PROVIDERS` is valid: `local`, `openai`, `openrouter`, `groq`, `together`, `deepseek`, `mistral`, `xai`, `moonshot`, `cerebras`, `fireworks`, `anthropic`, `gemini`, `ollama`, `lmstudio`, `localai`, `custom` and `cli`.
 
@@ -430,6 +450,18 @@ Setup on the AI Writer page:
 2. In the **Model** list, press **Install** for a model. Murmur downloads the pinned GGUF and the pinned `llama-server` runtime, verifies SHA-256 checksums and starts the server on loopback.
 3. Press **Start AI Writer** (or **Check again**). The server is started with `-m <model> -c <context> -ngl <layers> --host 127.0.0.1 --port 8177`; `auto` GPU layers is the default. `DICTATE_WRITER_GPU` can set `auto`, `0` for CPU or a layer count. `writer_device` selects a named graphics card from the app.
 4. An idle local server unloads after 600 seconds. Vision models also use their projector (`--mmproj`) when `writer_vision` is `auto` or `on`.
+
+#### Screen vision slot (`8178`)
+
+Murmur can run a second, separate `llama-server` for screen vision on `127.0.0.1:8178`. It is independent of the writer on `8177`, loads only when an image or video question needs it, and unloads after 120 seconds idle or when the coordinator is busy. The model files are official `ggml-org` GGUFs with pinned SHA-256 hashes, stored beside the writer models:
+
+| Profile | RAM | Model file + projector | Licence |
+| --- | --- | --- | --- |
+| `qwen25vl3b` (recommended on this machine) | 16 GB or more | Qwen2.5-VL-3B-Instruct Q4_K_M + mmproj Q8_0 (2.8 GB) | Apache-2.0 |
+| `smolvlm2` | 8–16 GB | SmolVLM2-2.2B-Instruct Q4_K_M + mmproj Q8_0 (1.7 GB) | Apache-2.0 |
+| `moondream2` | optional, 16 GB or more | Moondream 2 text f16 + mmproj f16 (3.7 GB) | Apache-2.0 |
+
+Under 8 GB of RAM Murmur offers no vision profile: it uses the accessibility tree and Windows OCR only. Install from the AI Writer page or with `POST /eyes/vision/install`.
 
 Minimal config for the built-in local provider (install the models in the app; config alone does not download them):
 
@@ -589,8 +621,92 @@ How Murmur invokes the tool:
 
 ### Config file location and portable mode
 
-- Normal data folder: `%APPDATA%\murmur`, with settings in `config.json`, dictation history (`history.jsonl`), notes (`notes.json`), task memory (`task.json`), `vocabulary.json`, reminders (`reminders.json`), computer activity (`activity.json`), file undo (`file_undo.json`) and downloaded models.
+- Normal data folder: `%APPDATA%\murmur`, with settings in `config.json`, dictation history (`history.jsonl`), notes (`notes.json`), task memory (`task.json`), `vocabulary.json`, reminders (`reminders.json`), computer activity (`activity.json`), file undo (`file_undo.json`), learned recipes (`skills.json`) and downloaded models.
 - `DICTATE_CONFIG` overrides the config file path. `DICTATE_DATA_DIR` overrides the data folder.
 - If a file named `dictate.portable` sits next to the executable, Murmur stores data in a `dictate-data` folder beside the executable instead.
 - Writer API keys typed in the app are stored per provider in Windows Credential Manager under names like `murmur.writer_api_key.<provider>` (the Hugging Face token uses `murmur.hf_token`). When the credential store accepts them, Murmur blanks them before writing `config.json`; if the credential store fails, the key stays in the config file. A key is sent only to the provider you chose.
 - Cleanup’s **Smart rewrite** on the Cleanup page has its own provider, model, endpoint and key controls; they are separate from the AI Writer/Murmur `writer_*` settings above.
+
+## 7. Speed, learned recipes and voice
+
+These six features are on by default (voice replies is off) and stay local: none sends screen data, recipes or audio to a network provider unless you already chose one under BYOM.
+
+### Early intent while you speak
+
+While live captions arrive (the Murmur overlay's partial transcript), `early_intent.rs` checks each partial for two safe intents:
+
+- **Open an app** (“abre o bloco de notas”, “open notepad”): lists windows to warm the local app index and, when the active writer is the local engine, calls the local writer once with a one-token prompt so the model loads and its shared system prefix fills the KV cache.
+- **Look at the screen** (“onde está…”, “where is…”, “circula…”, “circle…”): reads the cached accessibility tree and runs one OCR pass on the newest ring frame.
+
+It never clicks, types, opens, or calls a cloud provider, and repeats are rate-limited (one pre-warm per intent every 900 ms). A new request still starts the real turn only after endpointing. Partial captions from `/live/captions` feed it; the hands-free companion sends one finished utterance per request, so its pre-warm only starts with live partial captions.
+
+### Learned recipes (`skills.json`)
+
+When a Murmur task finishes with **Done** (no failed step, no pause, no stop, no confirmation pause), its safe actions are saved in `skills.json` in the data folder (next to `config.json`). Only sequences of two or more steps from this set are stored: `click_control`, `type_text`, `press_key`, `click_at`, `drag`, `scroll`, `focus_window`, `wait`; `write_file`, `run_command`, closes and anything that asks for confirmation are never stored. The file keeps up to 60 recipes keyed by app and normalized request.
+
+On the next request in the same app:
+
+- **Exact request, targets still present**: every target is checked first (the named control resolves and is not destructive, the window exists, click/drag points are inside the window). If all checks pass, the steps run directly in Rust through the normal tool executor. The Activity log shows the steps and the reply says “replayed from a learned recipe”.
+- **Similar request or changed window**: the model prompt gets one hint line with the previous working sequence and the normal loop decides what still fits.
+
+Delete `skills.json` to forget all recipes. Recipes are only as safe as the steps stored: destructive-sounding labels are refused during replay, and a step that fails hands the turn back to the model.
+
+### Grounding fallback: UIA → Windows OCR → relative coordinates
+
+`click_control` and `annotate` first use the accessibility tree. When the target is not found there (common in canvas, Electron and custom web controls), Murmur falls back in the same step with no extra model turn:
+
+1. Windows OCR reads the newest ring-buffer frame (or a fresh capture).
+2. The requested words are matched as whole words against OCR lines; the closest line wins and its rectangle centre must lie inside the active window.
+3. Murmur clicks the centre (or highlights the rectangle), adds an `ocr_fallback` entry to the Activity log beside the tool action, and returns the result to the model.
+
+Destructive labels still stop for confirmation and are never clicked by OCR. This fallback needs **Let Murmur click and type in your apps** on.
+
+### Passive semantic window context
+
+The window block now starts with a one-line semantic hint built from the cached accessibility tree, with no extra capture:
+
+- Chrome, Edge, Firefox, Brave: browser name, tab title and, when an address field exposes it, the site host.
+- VS Code, Word, Notepad, Notepad++, Sublime Text, PyCharm, IntelliJ: document name from the title.
+- File Explorer: folder name.
+
+Selected text was already included from the app; with this hint, “summarize this page”, “reply to this email” and “explain this error” work without naming the site or file.
+
+### Local inference acceleration
+
+- **Strict per-tool GBNF**: when the request is an action request, the local writer's tool-decision turns and JSON retries send a GBNF grammar generated from the tool schemas (`writer/grammar.rs`): one object per tool with the exact `tool` name and only that tool's argument names, types and choices. Wrong tools, misspelled fields and wrong value types are blocked at sampling time. Plain writing and answer turns are unchanged; BYOM providers that do not support grammar use normal chat.
+- **Optional draft model**: when the active local writer is not `qwen3-0.6b`, a complete `qwen3-0.6b` model is installed, and the machine has at least 16 GB RAM, Murmur starts `llama-server` with `--model-draft <qwen3-0.6b file>`. No setting is needed; remove the 0.6B model to turn it off. No draft model was installed during the measurements below.
+
+### Voice replies (TTS) with barge-in
+
+Turn on **Voice replies (TTS)** under **AI Writer → Settings** (`"voice_replies": true` in `config.json`; off by default). When a Murmur task finishes, the reply is split into short sentences and spoken on this PC by the native Windows speech engine (`Windows.Media.SpeechSynthesis.SpeechSynthesizer` through WinRT, no PowerShell child). Synthesis and playback run on one persistent in-process worker: WinRT produces an in-memory WAV, Murmur parses it to PCM and plays it with `waveOut`. Audio is local and never recorded. `GET /voice/state` preloads the engine and audio device while idle and reports `{"speaking": bool}`.
+
+Barge-in: as soon as the companion's microphone VAD detects your voice, it calls `POST /voice/stop`; Murmur resets the audio queue and stops playback in a few milliseconds. While `voice::is_speaking()` is true the companion raises its VAD start threshold so the speaker does not trigger itself, and a clearly louder peak still counts as the user talking. Starting a new request, a reflex command, a confirm prompt or an error also stops speech. `POST /voice/stop` can also be called directly. Long replies are clipped at 500 characters.
+
+### App-aware tone
+
+Each app can get its own writing tone. Built-in defaults: `outlook.exe`, `winword.exe` and `thunderbird.exe` use formal; `discord.exe`, `whatsapp.exe` and `telegram.exe` use casual; `code.exe`, `cursor.exe` and `windowsterminal.exe` use technical. Change any process under **Tone → App tones** in the app, or set `"app_styles": {"discord.exe": "off"}` in `config.json`. Precedence: explicit per-app choice, then an explicit global style, then the built-in app rule. Values: `formal`, `casual`, `excited`, `technical`, `off`. Technical removes filler words, capitalizes the first letter and ends with a period.
+
+### Inline dictation commands
+
+A phrase at the start or end of a dictation is applied before the text is inserted: `"traduz para inglês: <text>"`, `"translate to Portuguese: <text>"` (and `traduzir`/`translate`/`translate this to…` variants), `"<text> torna isto mais formal"`, `"<text> em tópicos"` and their English forms (`make this formal`, `casual`, `in bullets`). Translation uses the active writer provider (local or BYOM); formal, casual and bullets use the built-in style commands. The Activity log marks the turn with an `inline` change. If the rewrite fails, the original text is inserted unchanged.
+
+### Live cursor streaming (AI Writer)
+
+When **Review before inserting** is off, the turn writes at the cursor (`insert_mode: "type"`) and the target app is still in front, the local writer streams tokens from the server: complete words are typed as they arrive, with a short buffer so words are never split. Aborting is immediate: a real key press, mouse click, foreground change or Stop ends the stream and returns the full draft with `"draft": true`. A streamed draft is recorded as one undo step when it finishes; text already typed stays undoable after an abort.
+
+### Companion partials and barge-in during speech
+
+While the companion hears speech it sends the last four seconds of caption text to `POST /live/captions` every ~450 ms (with `x-dictate-window: 1.0`) and checks `POST /reflex` with `commit: false`. Reflex commands (`para`, `stop`, `limpa`, `clear`, arrows) and early intent therefore act while Murmur is still speaking, before the 700 ms silence endpoint. A matched reflex discards that utterance.
+
+### Relative recipes, OCR auto-fallback and process-aware context
+
+- Learned recipes store click and drag points as fractions (`rx`, `ry`, `rx1`…) of the window rectangle, so a replay still works after the window moves or resizes. Old absolute recipes still replay.
+- When a window is at least 640×480 and its accessibility tree shows fewer than 3 interactive controls, `click_control` tries Windows OCR before UIA.
+- The semantic context line uses the foreground process name, browser domain and document or tab name; English title suffixes are only a fallback for unknown processes.
+
+### Multi-monitor capture, silent actions, visual check and task undo
+
+- **Dynamic multi-monitor DXGI**: the screen watcher follows the monitor of the window in front (`MonitorFromWindow` + `GetMonitorInfoW`), including monitors with negative coordinates. When the front window moves to another monitor, only the old duplication is dropped and the new output is attached; inactive monitors are not captured. The GDI fallback uses the same monitor rectangle.
+- **Silent background actions**: turn on **Silent background actions** (`"silent_actions": true` in `config.json`) or ask for an action in the background. Clicks on controls with `InvokePattern` or `SelectionItemPattern` run without moving the pointer or taking focus. Typing into an empty focused field, or the single empty field of a window that is not in front, uses `ValuePattern.SetValue`. When no reliable pattern exists, Murmur falls back to the normal visible glide; it never falls back while the window is not in front.
+- **Post-action visual check**: after a click on a link, menu item, tab, list/tree item or navigation button, Murmur watches dirty rects and UI Automation structure events for 160 ms. If nothing changed, it tries Enter, waits again, then tries the OCR fallback; the reply names the alternative that worked. Clicks that open a new window add an `Esc` step to the task undo stack.
+- **Task undo**: each new task starts an undo stack. Typed text records `Ctrl+Z` on that window, `focus_window` records the previous foreground window, and opened windows record `Esc`. Say **“undo last task”** or **“desfaz a última tarefa”** (or send it as a request) to revert the stack from the last step backwards. A step that cannot be reverted stops the undo and stays on the stack for a later try. One undo cancels the whole current task sequence.
