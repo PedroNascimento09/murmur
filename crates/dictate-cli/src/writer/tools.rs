@@ -36,6 +36,7 @@ pub enum Tool {
     InspectScreen,
     WebSearch,
     ReadUrl,
+    FindImage,
     ClickAt,
     ClickMark,
     RunCommand,
@@ -45,6 +46,7 @@ pub enum Tool {
     Drag,
     SearchFiles,
     Remind,
+    Finish,
     Batch,
 }
 
@@ -332,6 +334,13 @@ impl Call {
                 None => "Searching the web".to_string(),
             },
             Tool::ReadUrl => "Reading a web page".to_string(),
+            Tool::FindImage => match text_arg(&self.args, "query") {
+                Some(query) => format!(
+                    "Finding an image of \"{}\"",
+                    query.chars().take(40).collect::<String>()
+                ),
+                None => "Finding an image".to_string(),
+            },
             Tool::ClickAt => match (
                 self.args.get("x").and_then(|value| value.as_i64()),
                 self.args.get("y").and_then(|value| value.as_i64()),
@@ -380,6 +389,7 @@ impl Call {
                 ),
                 None => "Setting a reminder".to_string(),
             },
+            Tool::Finish => "Finishing".to_string(),
             Tool::Batch => {
                 let count = batch_actions(&self.args)
                     .map(|inner| inner.len())
@@ -412,6 +422,7 @@ impl Call {
             Tool::InspectScreen => "inspect_screen",
             Tool::WebSearch => "web_search",
             Tool::ReadUrl => "read_url",
+            Tool::FindImage => "find_image",
             Tool::ClickAt => "click_at",
             Tool::ClickMark => "click_mark",
             Tool::RunCommand => "run_command",
@@ -421,6 +432,7 @@ impl Call {
             Tool::Drag => "drag",
             Tool::SearchFiles => "search_files",
             Tool::Remind => "remind",
+            Tool::Finish => "finish",
             Tool::Batch => "batch",
         }
     }
@@ -494,6 +506,7 @@ impl Call {
                 | Tool::CloseWindow
                 | Tool::RunCommand
                 | Tool::WriteFile
+                | Tool::FindImage
         )
     }
 
@@ -533,6 +546,7 @@ impl Call {
                 | Tool::Drag
                 | Tool::SearchFiles
                 | Tool::Remind
+                | Tool::FindImage
         ) || self.tool == Tool::Batch
     }
 
@@ -618,6 +632,25 @@ impl Call {
                         };
                         match clicked {
                             Ok(done) => {
+                                let region =
+                                    region.or_else(|| crate::screen::rect(window, &name).ok());
+                                if !silent {
+                                    if let Some(rect) = region {
+                                        let x = rect.x + rect.width / 2;
+                                        let y = rect.y + rect.height / 2;
+                                        let shown = crate::pointer::snapshot();
+                                        let near = shown["visible"].as_bool() == Some(true)
+                                            && (shown["x"].as_i64().unwrap_or(0) - i64::from(x))
+                                                .abs()
+                                                <= 6
+                                            && (shown["y"].as_i64().unwrap_or(0) - i64::from(y))
+                                                .abs()
+                                                <= 6;
+                                        if !near {
+                                            crate::pointer::show_at(x, y);
+                                        }
+                                    }
+                                }
                                 verify_click(state, window, &reference, &name, done, &mark, region)
                             }
                             Err(error) => ocr_click(state, window, &reference)
@@ -676,10 +709,19 @@ impl Call {
                     .unwrap_or(crate::screen::SCROLL_DEFAULT);
                 match state.window {
                     Some(window) if crate::screen::allowed() => {
+                        let silent = background_mode(&state.request);
                         match crate::screen::scroll_cooperative(
                             window, direction, amount, keep_going,
                         ) {
                             Ok(done) => Outcome::Reply(done),
+                            Err(error) if !silent && keep_going() => {
+                                match crate::screen::scroll_wheel_cooperative(
+                                    window, direction, amount, keep_going,
+                                ) {
+                                    Ok(done) => Outcome::Reply(done),
+                                    Err(_) => Outcome::Failed(error),
+                                }
+                            }
                             Err(error) => Outcome::Failed(error),
                         }
                     }
@@ -708,6 +750,7 @@ impl Call {
                                 .unwrap_or(0);
                             match crate::desktop::focus(window.handle) {
                                 Ok(done) => {
+                                    crate::insert::pointer_on_front();
                                     crate::task_undo::record(crate::task_undo::Step::Focus {
                                         previous,
                                     });
@@ -784,6 +827,7 @@ impl Call {
                                         state.window = outcome.window;
                                     }
                                     crate::eyes::settled_quiet(&mark, None, 250, 2_500);
+                                    crate::insert::pointer_on_front();
                                     crate::screen::invalidate();
                                     Outcome::Reply(outcome.message)
                                 }
@@ -1069,6 +1113,41 @@ impl Call {
                 }
                 None => Outcome::Failed("read_url needs a web address.".to_string()),
             },
+            Tool::FindImage => {
+                if !crate::screen::allowed() {
+                    return Outcome::Failed(crate::screen::OFF.to_string());
+                }
+                let Some(query) = text_arg(&self.args, "query") else {
+                    return Outcome::Failed(
+                        "find_image needs a description of the image.".to_string(),
+                    );
+                };
+                let found = match crate::writer::images::find(query, keep_going) {
+                    Ok(found) => found,
+                    Err(error) => return Outcome::Failed(error),
+                };
+                let path = match crate::writer::images::save(
+                    &found,
+                    query,
+                    text_arg(&self.args, "path"),
+                ) {
+                    Ok(path) => path,
+                    Err(error) => return Outcome::Failed(error),
+                };
+                let (width, height, pixels) = crate::writer::images::clipboard_pixels(&found);
+                match crate::clipboard::keep_image(width, height, pixels) {
+                    Ok(()) => Outcome::Reply(format!(
+                        "Found a {width}x{height} image and copied it to the clipboard, ready to paste with ctrl+v. Saved to {}. Source: {}",
+                        path.display(),
+                        found.source
+                    )),
+                    Err(error) => Outcome::Reply(format!(
+                        "Saved a {width}x{height} image to {}, but it could not be copied to the clipboard: {error}. Source: {}",
+                        path.display(),
+                        found.source
+                    )),
+                }
+            }
             Tool::ClickMark => {
                 let id = self
                     .args
@@ -1305,6 +1384,10 @@ impl Call {
                     Err(error) => Outcome::Failed(error),
                 }
             }
+            Tool::Finish => match text_arg(&self.args, "text") {
+                Some(text) => Outcome::Reply(text.to_string()),
+                None => Outcome::Reply("Done.".to_string()),
+            },
             Tool::Batch => execute_batch(self, state, keep_going),
         }
     }
@@ -1570,6 +1653,7 @@ fn call_from(value: serde_json::Value) -> Option<Call> {
         "click_mark" => Tool::ClickMark,
         "web_search" => Tool::WebSearch,
         "read_url" => Tool::ReadUrl,
+        "find_image" => Tool::FindImage,
         "click_at" => Tool::ClickAt,
         "run_command" => Tool::RunCommand,
         "read_file" => Tool::ReadFile,
@@ -1578,6 +1662,7 @@ fn call_from(value: serde_json::Value) -> Option<Call> {
         "drag" => Tool::Drag,
         "search_files" => Tool::SearchFiles,
         "remind" => Tool::Remind,
+        "finish" | "done" => Tool::Finish,
         "batch" | "run_batch" => Tool::Batch,
         _ => return None,
     };
@@ -1901,6 +1986,12 @@ mod tests {
         assert_eq!(read.tool, Tool::ReadUrl);
         assert!(!read.is_action());
         assert_eq!(read.target(), "https://example.com/a");
+        let image =
+            Call::parse(r#"{"tool":"find_image","args":{"query":"red panda","path":"Desktop"}}"#)
+                .unwrap();
+        assert_eq!(image.tool, Tool::FindImage);
+        assert!(image.is_action());
+        assert_eq!(image.label(), "Finding an image of \"red panda\"");
         let inspect =
             Call::parse(r#"{"tool":"inspect_screen","args":{"question":"what colour?"}}"#).unwrap();
         assert_eq!(inspect.tool, Tool::InspectScreen);

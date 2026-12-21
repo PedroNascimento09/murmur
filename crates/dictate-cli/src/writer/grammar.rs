@@ -139,6 +139,10 @@ const TOOLS: &[Tool] = &[
         fields: &[f("url", Kind::Str), f("query", Kind::Str)],
     },
     Tool {
+        name: "find_image",
+        fields: &[f("query", Kind::Str), f("path", Kind::Str)],
+    },
+    Tool {
         name: "list_windows",
         fields: &[],
     },
@@ -225,6 +229,10 @@ const TOOLS: &[Tool] = &[
         ],
     },
     Tool {
+        name: "finish",
+        fields: &[f("text", Kind::Str)],
+    },
+    Tool {
         name: "batch",
         fields: &[
             f("actions", Kind::QuickList),
@@ -278,6 +286,11 @@ fn value_rule(kind: Kind) -> String {
 
 fn escape(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Builds the tiny grammar that makes the intent router answer with one mode.
+pub fn route_grammar() -> String {
+    "root ::= ws \"{\" ws \"\\\"mode\\\"\" ws \":\" ws (\"\\\"act\\\"\" | \"\\\"write\\\"\") ws \"}\" ws\nws ::= [ \\t\\n\\r]*".to_string()
 }
 
 /// Builds the complete GBNF text for one tool call or a short array of calls.
@@ -349,7 +362,7 @@ pub fn tool_grammar() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{tool_grammar, TOOLS};
+    use super::{route_grammar, tool_grammar, TOOLS};
 
     #[test]
     fn every_tool_and_field_name_is_in_the_grammar() {
@@ -390,6 +403,26 @@ mod tests {
         assert!(grammar.contains(&format!(
             "p{wait_index} ::= \"\\\"seconds\\\"\" ws \":\" ws number"
         )));
+    }
+
+    #[test]
+    fn the_route_grammar_allows_only_act_or_write() {
+        let grammar = route_grammar();
+        assert!(grammar.contains("act"));
+        assert!(grammar.contains("write"));
+        assert!(grammar.contains("mode"));
+        assert!(grammar.contains("root ::="));
+    }
+
+    #[test]
+    fn the_tool_grammar_includes_finish_with_text() {
+        let grammar = tool_grammar();
+        assert!(grammar.contains("finish"));
+        let finish_index = TOOLS
+            .iter()
+            .position(|tool| tool.name == "finish")
+            .expect("finish tool");
+        assert!(grammar.contains(&format!("p{finish_index} ::= \"\\\"text\\\"\"")));
     }
 
     #[test]

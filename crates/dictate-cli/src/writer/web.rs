@@ -10,6 +10,11 @@ const READ_TIMEOUT: Duration = Duration::from_secs(20);
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Murmur/0.1";
 const SEARCH_URL: &str = "https://html.duckduckgo.com/html/?q=";
 const LITE_URL: &str = "https://lite.duckduckgo.com/lite/?q=";
+const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+const IMAGE_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+const BING_IMAGES_URL: &str = "https://www.bing.com/images/search?q=";
+const DDG_IMAGES_URL: &str = "https://duckduckgo.com/?q=";
+const DDG_IMAGES_API: &str = "https://duckduckgo.com/i.js?l=us-en&o=json&q=";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hit {
@@ -61,8 +66,17 @@ pub fn read(url: &str, query: Option<&str>, keep: &dyn Fn() -> bool) -> Result<P
 }
 
 fn fetch(url: &str, keep: &dyn Fn() -> bool) -> Result<(String, String), String> {
+    fetch_as(
+        url,
+        USER_AGENT,
+        "text/html, text/plain;q=0.9, */*;q=0.5",
+        keep,
+    )
+}
+
+fn agent() -> ureq::Agent {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let agent = ureq::Agent::new_with_config(
+    ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .http_status_as_error(false)
             .max_redirects(0)
@@ -70,7 +84,16 @@ fn fetch(url: &str, keep: &dyn Fn() -> bool) -> Result<(String, String), String>
             .timeout_recv_response(Some(READ_TIMEOUT))
             .timeout_per_read(Some(READ_TIMEOUT))
             .build(),
-    );
+    )
+}
+
+fn fetch_as(
+    url: &str,
+    user_agent: &str,
+    accept: &str,
+    keep: &dyn Fn() -> bool,
+) -> Result<(String, String), String> {
+    let agent = agent();
     let mut current = check_fetch_url(url)?;
     for _ in 0..5 {
         if !keep() {
@@ -78,8 +101,8 @@ fn fetch(url: &str, keep: &dyn Fn() -> bool) -> Result<(String, String), String>
         }
         let mut response = agent
             .get(&current)
-            .header("User-Agent", USER_AGENT)
-            .header("Accept", "text/html, text/plain;q=0.9, */*;q=0.5")
+            .header("User-Agent", user_agent)
+            .header("Accept", accept)
             .call()
             .map_err(|error| format!("the page could not be reached: {error}"))?;
         let status = response.status().as_u16();
@@ -122,6 +145,171 @@ fn fetch(url: &str, keep: &dyn Fn() -> bool) -> Result<(String, String), String>
         return Ok((current, body));
     }
     Err("the page redirected too many times.".to_string())
+}
+
+/// Returns public image URLs for a query, best results first.
+pub fn image_candidates(query: &str, keep: &dyn Fn() -> bool) -> Result<Vec<String>, String> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Err("find_image needs a description of the image.".to_string());
+    }
+    if query.chars().count() > 200 {
+        return Err("the image search is longer than 200 characters.".to_string());
+    }
+    let encoded = percent_encode(query);
+    let mut urls = fetch_as(
+        &format!("{BING_IMAGES_URL}{encoded}&form=HSC&first=1"),
+        IMAGE_UA,
+        "text/html, application/xhtml+xml;q=0.9, */*;q=0.5",
+        keep,
+    )
+    .map(|(_, html)| parse_bing_images(&html))
+    .unwrap_or_default();
+    if urls.is_empty() {
+        urls = duckduckgo_images(&encoded, keep).unwrap_or_default();
+    }
+    let mut unique: Vec<String> = Vec::new();
+    for url in urls {
+        if !unique.iter().any(|seen| seen == &url) {
+            unique.push(url);
+        }
+        if unique.len() >= 12 {
+            break;
+        }
+    }
+    if unique.is_empty() {
+        return Err("the image search gave no results; try different words.".to_string());
+    }
+    Ok(unique)
+}
+
+fn duckduckgo_images(encoded: &str, keep: &dyn Fn() -> bool) -> Option<Vec<String>> {
+    let (_, html) = fetch_as(
+        &format!("{DDG_IMAGES_URL}{encoded}&iax=images&ia=images"),
+        IMAGE_UA,
+        "text/html, application/xhtml+xml;q=0.9, */*;q=0.5",
+        keep,
+    )
+    .ok()?;
+    let vqd = parse_vqd(&html)?;
+    let (_, json) = fetch_as(
+        &format!("{DDG_IMAGES_API}{encoded}&vqd={vqd}"),
+        IMAGE_UA,
+        "application/json, */*;q=0.5",
+        keep,
+    )
+    .ok()?;
+    Some(parse_ddg_images(&json))
+}
+
+/// Downloads one public image with a strict size limit.
+pub fn download_image(url: &str, keep: &dyn Fn() -> bool) -> Result<Vec<u8>, String> {
+    let agent = agent();
+    let mut current = check_fetch_url(url)?;
+    for _ in 0..5 {
+        if !keep() {
+            return Err("The writer stopped.".to_string());
+        }
+        let mut response = agent
+            .get(&current)
+            .header("User-Agent", IMAGE_UA)
+            .header(
+                "Accept",
+                "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5",
+            )
+            .call()
+            .map_err(|error| format!("the image could not be reached: {error}"))?;
+        let status = response.status().as_u16();
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let location = response
+                .headers()
+                .get("location")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_string)
+                .ok_or_else(|| format!("the image answered {status} without a location"))?;
+            current = check_fetch_url(&resolve_url(&current, location.trim()))?;
+            continue;
+        }
+        if !(200..300).contains(&status) {
+            return Err(format!("the image answered {status}."));
+        }
+        let kind = response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !kind.is_empty() && !kind.contains("image/") && !kind.contains("octet-stream") {
+            return Err(format!("the address is not an image ({kind})."));
+        }
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(MAX_IMAGE_BYTES as u64)
+            .read_to_vec()
+            .map_err(|error| format!("the image could not be read: {error}"))?;
+        if bytes.is_empty() {
+            return Err("the image was empty.".to_string());
+        }
+        return Ok(bytes);
+    }
+    Err("the image redirected too many times.".to_string())
+}
+
+fn parse_bing_images(html: &str) -> Vec<String> {
+    let decoded = html.replace("&quot;", "\"").replace("&amp;", "&");
+    let mut out: Vec<String> = Vec::new();
+    for marker in ["\"murl\":\"", "\"murl\": \""] {
+        for (index, _) in decoded.match_indices(marker) {
+            let rest = &decoded[index + marker.len()..];
+            let Some(end) = rest.find('"') else {
+                continue;
+            };
+            let url = rest[..end]
+                .replace("\\/", "/")
+                .replace("\\u002f", "/")
+                .replace("\\u002F", "/");
+            if (url.starts_with("https://") || url.starts_with("http://"))
+                && !out.iter().any(|seen| seen == &url)
+            {
+                out.push(url);
+            }
+        }
+    }
+    out
+}
+
+fn parse_vqd(html: &str) -> Option<String> {
+    for (index, _) in html.match_indices("vqd=") {
+        let rest = html[index + 4..].trim_start_matches(['"', '\'']);
+        let token: String = rest
+            .chars()
+            .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_')
+            .collect();
+        if token.len() >= 4 {
+            return Some(token);
+        }
+    }
+    None
+}
+
+fn parse_ddg_images(json: &str) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    if let Some(results) = value.get("results").and_then(|value| value.as_array()) {
+        for item in results {
+            if let Some(url) = item.get("image").and_then(|value| value.as_str()) {
+                if (url.starts_with("https://") || url.starts_with("http://"))
+                    && !out.iter().any(|seen| seen == url)
+                {
+                    out.push(url.to_string());
+                }
+            }
+        }
+    }
+    out
 }
 
 fn check_fetch_url(raw: &str) -> Result<String, String> {
@@ -730,8 +918,8 @@ fn matching_passages(text: &str, query: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        check_fetch_url, html_to_text, is_public_v6, matching_passages, parse_search,
-        percent_decode, percent_encode, resolve_url,
+        check_fetch_url, html_to_text, is_public_v6, matching_passages, parse_bing_images,
+        parse_ddg_images, parse_search, parse_vqd, percent_decode, percent_encode, resolve_url,
     };
 
     #[test]
@@ -808,6 +996,28 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].url, "https://example.org/a");
         assert_eq!(hits[0].snippet, "Short text");
+    }
+
+    #[test]
+    fn image_results_parse_from_bing_and_duckduckgo() {
+        let bing = r#"<a m="{&quot;murl&quot;:&quot;https://example.com/a.jpg&quot;}"></a><a m="{&quot;murl&quot;:&quot;https://example.com/b.png&quot;}"></a><a m="{&quot;murl&quot;:&quot;https://example.com/a.jpg&quot;}"></a>"#;
+        assert_eq!(
+            parse_bing_images(bing),
+            vec![
+                "https://example.com/a.jpg".to_string(),
+                "https://example.com/b.png".to_string()
+            ]
+        );
+        let html = r#"<script>vqd="4-1234567890-abcdef";</script>"#;
+        assert_eq!(parse_vqd(html).as_deref(), Some("4-1234567890-abcdef"));
+        let json = r#"{"results":[{"image":"https://example.com/c.jpg"},{"image":"https://example.com/d.jpg"}]}"#;
+        assert_eq!(
+            parse_ddg_images(json),
+            vec![
+                "https://example.com/c.jpg".to_string(),
+                "https://example.com/d.jpg".to_string()
+            ]
+        );
     }
 
     #[test]

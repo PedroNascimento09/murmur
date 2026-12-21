@@ -161,6 +161,39 @@ pub fn keep(text: &str) -> Result<(), String> {
     keep_with(&mut clipboard, &mut stored, text)
 }
 
+pub fn keep_image(width: usize, height: usize, bytes: Vec<u8>) -> Result<(), String> {
+    let expected = width
+        .checked_mul(height)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .unwrap_or(0);
+    if width == 0 || height == 0 || bytes.len() != expected {
+        return Err("the image data is not valid.".to_string());
+    }
+    let mut stored = state()
+        .lock()
+        .map_err(|_| "the clipboard lease is unavailable".to_string())?;
+    let mut clipboard =
+        Clipboard::new().map_err(|error| format!("the system clipboard did not open: {error}"))?;
+    let picture = Picture {
+        width,
+        height,
+        bytes,
+    };
+    backend_keep_image(&mut clipboard, &mut stored, &picture)
+}
+
+fn backend_keep_image(
+    backend: &mut dyn Backend,
+    stored: &mut Option<Lease>,
+    picture: &Picture,
+) -> Result<(), String> {
+    backend
+        .set_image(picture)
+        .map_err(|error| format!("the system clipboard refused the image: {error}"))?;
+    *stored = None;
+    Ok(())
+}
+
 fn keep_with(
     backend: &mut dyn Backend,
     stored: &mut Option<Lease>,
@@ -302,6 +335,26 @@ mod tests {
             height: 2,
             bytes: vec![1, 2, 3, 4],
         }
+    }
+
+    #[test]
+    fn an_image_copy_replaces_a_text_lease_and_keeps_the_picture() {
+        let mut board = Memory {
+            text: Some("temporary".into()),
+            ..Memory::default()
+        };
+        let mut lease = Some(Lease {
+            generation: 3,
+            snapshot: capture(&mut board),
+            sequence: None,
+        });
+        let picture = picture();
+        backend_keep_image(&mut board, &mut lease, &picture).unwrap();
+        assert_eq!(board.image, Some(picture));
+        assert_eq!(board.text, None);
+        assert!(lease.is_none());
+        assert!(keep_image(0, 1, Vec::new()).is_err());
+        assert!(keep_image(1, 1, vec![0; 3]).is_err());
     }
 
     #[test]
