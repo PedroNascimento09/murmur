@@ -174,8 +174,11 @@ pub(crate) struct Status {
     pub(crate) paused: bool,
     pub(crate) stopped: bool,
     pub(crate) phase: &'static str,
+    pub(crate) detail: Option<String>,
     pub(crate) speech: Option<serde_json::Value>,
 }
+
+static STEP: Mutex<Option<String>> = Mutex::new(None);
 
 #[derive(Clone, Copy)]
 enum UserInput {
@@ -286,6 +289,13 @@ impl Hands {
         .unwrap_or_else(|| Err("The key was not sent.".to_string()))
     }
 
+    fn undo_task(&self) -> Result<String, String> {
+        self.wait(|control, reply| {
+            let _ = reply.send(crate::task_undo::undo_last(&|| control.keep_going()));
+        })
+        .unwrap_or_else(|| Err("The task undo was not run.".to_string()))
+    }
+
     fn confirm(&self) -> Result<String, String> {
         self.wait(|control, reply| {
             let answer = if crate::desktop::pending() {
@@ -330,6 +340,13 @@ trait Backend: Send {
         keep: &dyn Fn() -> bool,
         emit: &mut dyn FnMut(&str),
     ) -> Result<String, String>;
+    fn chat_json(
+        &mut self,
+        system: &str,
+        turns: &[(&str, &str)],
+        keep: &dyn Fn() -> bool,
+        emit: &mut dyn FnMut(&str),
+    ) -> Result<String, String>;
     fn execute(&mut self, call: &Call, state: &mut RunState, keep: &dyn Fn() -> bool) -> Outcome;
     fn confirm(&mut self) -> Result<String, String>;
     fn decline(&mut self) -> String;
@@ -362,6 +379,16 @@ impl Backend for LiveBackend {
         emit: &mut dyn FnMut(&str),
     ) -> Result<String, String> {
         crate::writer::provider::chat(system, turns, keep, emit)
+    }
+
+    fn chat_json(
+        &mut self,
+        system: &str,
+        turns: &[(&str, &str)],
+        keep: &dyn Fn() -> bool,
+        emit: &mut dyn FnMut(&str),
+    ) -> Result<String, String> {
+        crate::writer::provider::chat_json(system, turns, keep, emit)
     }
 
     fn execute(&mut self, call: &Call, state: &mut RunState, _keep: &dyn Fn() -> bool) -> Outcome {
@@ -470,9 +497,20 @@ impl Watcher {
         let thread_shared = Arc::clone(&shared);
         let (stop_tx, stop_rx) = mpsc::sync_channel::<()>(1);
         let (watch_tx, watch_rx) = mpsc::channel::<()>();
+        let signals = crate::eyes::subscribe();
         let _ = std::thread::Builder::new()
             .name("murmur-uia-watcher".to_string())
-            .spawn(move || watch_loop(thread_shared, stop_rx, probe, control, watch_tx, poll));
+            .spawn(move || {
+                watch_loop(
+                    thread_shared,
+                    stop_rx,
+                    probe,
+                    control,
+                    watch_tx,
+                    poll,
+                    signals,
+                )
+            });
         if let Ok(mut slot) = ACTIVE_WATCH.lock() {
             *slot = Some(Arc::clone(&shared));
         }
@@ -491,6 +529,11 @@ impl Watcher {
 
     fn suppress(&self) {
         self.shared.release(ACTION_QUIET);
+        if let Ok(mut slot) = OBSERVER.lock() {
+            if let Some(policy) = slot.as_mut() {
+                policy.silence_for(ACTION_QUIET);
+            }
+        }
     }
 
     fn retarget(&self, window: Option<usize>) {
@@ -529,7 +572,9 @@ fn watch_loop(
     control: Arc<Control>,
     watch_tx: Sender<()>,
     poll: Duration,
+    signals: Receiver<crate::eyes::Signal>,
 ) {
+    let mut force = false;
     loop {
         let (target, stopped) = match shared.state.lock() {
             Ok(state) => (state.target, state.stopped),
@@ -569,7 +614,7 @@ fn watch_loop(
                 } else {
                     match &state.last {
                         None => state.last = Some(fingerprint),
-                        Some(old) if old != &fingerprint => {
+                        Some(old) if old != &fingerprint || force => {
                             state.last = Some(fingerprint);
                             drop(state);
                             if watch_tx.send(()).is_ok() {
@@ -579,13 +624,80 @@ fn watch_loop(
                         _ => {}
                     }
                 }
+                force = false;
+            } else {
+                force = false;
             }
+        } else {
+            force = false;
         }
-        match stop.recv_timeout(poll) {
-            Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => {}
+        match signals.recv_timeout(poll) {
+            Ok(crate::eyes::Signal::Changed(change)) => {
+                if target == Some(change.window) {
+                    force = true;
+                }
+            }
+            Ok(crate::eyes::Signal::Uia(_)) | Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => std::thread::sleep(poll),
+        }
+        match stop.try_recv() {
+            Ok(()) | Err(TryRecvError::Disconnected) => break,
+            Err(TryRecvError::Empty) => {}
         }
     }
+}
+
+static OBSERVER: Mutex<Option<crate::eyes::Policy>> = Mutex::new(None);
+
+pub(crate) fn observe() {
+    static START: std::sync::Once = std::sync::Once::new();
+    START.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("murmur-observer".to_string())
+            .spawn(|| {
+                let signals = crate::eyes::subscribe();
+                if let Ok(mut slot) = OBSERVER.lock() {
+                    *slot = Some(crate::eyes::Policy::new());
+                }
+                while let Ok(signal) = signals.recv() {
+                    let crate::eyes::Signal::Uia(mut event) = signal else {
+                        continue;
+                    };
+                    if event.kind == crate::eyes::UiaKind::WindowOpened
+                        && event.window != 0
+                        && crate::screen::foreground() == Some(event.window)
+                    {
+                        if let Ok(screen) = crate::screen::read(event.window) {
+                            let mut detail = String::new();
+                            for control in screen.controls.iter().take(20) {
+                                detail.push(' ');
+                                detail.push_str(&control.name);
+                            }
+                            event.detail = detail.trim().chars().take(400).collect();
+                        }
+                    }
+                    let now = Instant::now();
+                    let offer = {
+                        let Ok(mut slot) = OBSERVER.lock() else {
+                            continue;
+                        };
+                        let Some(policy) = slot.as_mut() else {
+                            continue;
+                        };
+                        policy.observe(
+                            &event,
+                            now,
+                            busy(),
+                            crate::screen::allowed(),
+                            crate::screen::input_idle_ms(),
+                        )
+                    };
+                    if let Some(offer) = offer {
+                        crate::eyes::set_tip(offer);
+                    }
+                }
+            });
+    });
 }
 
 fn now_ms() -> u64 {
@@ -620,6 +732,10 @@ impl Hooks for SessionHooks {
     }
 
     fn step(&mut self, step: &str) {
+        let short: String = step.trim().chars().take(80).collect();
+        if let Ok(mut slot) = STEP.lock() {
+            *slot = (!short.is_empty()).then_some(short);
+        }
         let _ = self.sender.send(AgentEvent::Step(step.to_string()));
     }
 
@@ -1049,10 +1165,16 @@ impl Coordinator {
             }
         };
         self.end_active(phase, paused, stopped);
+        match &event {
+            AgentEvent::Done(text, _) => crate::voice::speak(text),
+            AgentEvent::Error(_) | AgentEvent::Confirm(_) => crate::voice::stop(),
+            _ => {}
+        }
         let _ = events.send(event);
     }
 
     fn run_turn(&mut self, turn: StartTurn, rx: &Receiver<Command>) {
+        crate::voice::stop();
         let control = Arc::clone(&self.control);
         control.begin_turn(Arc::clone(&turn.keep));
         crate::desktop::forget();
@@ -1073,8 +1195,28 @@ impl Coordinator {
                     state.add_rule(&rule);
                 }
             });
+        } else if crate::reflex::is_undo_task(&turn.text) {
+            crate::voice::stop();
+            control.set_phase(Phase::Completed);
+            match crate::task_undo::undo_last(&|| control.keep_going()) {
+                Ok(text) => {
+                    crate::activity::record("undo_task", "", &text, true);
+                    self.finish_normal(
+                        turn.events,
+                        Ok(crate::writer::Turn::Done {
+                            text,
+                            action: "undo_task",
+                        }),
+                    );
+                }
+                Err(error) => {
+                    self.finish_normal(turn.events, Ok(crate::writer::Turn::Error(error)));
+                }
+            }
+            return;
         } else {
             let _ = crate::task::begin(&turn.text);
+            crate::task_undo::begin();
         }
         let context = self
             .backend
@@ -1092,12 +1234,14 @@ impl Coordinator {
         let keep = Arc::clone(&turn.keep);
         let chat_control = Arc::clone(&control);
         let mut chat = |system: &str, turns: &[(&str, &str)], emit: &mut dyn FnMut(&str)| {
-            backend.borrow_mut().chat(
-                system,
-                turns,
-                &|| keep.load(Ordering::Relaxed) && chat_control.keep_going(),
-                emit,
-            )
+            let guard = crate::writer::take_json_mode();
+            let mut backend = backend.borrow_mut();
+            let keep_fn = &|| keep.load(Ordering::Relaxed) && chat_control.keep_going();
+            if guard {
+                backend.chat_json(system, turns, keep_fn, emit)
+            } else {
+                backend.chat(system, turns, keep_fn, emit)
+            }
         };
         let exec_control = Arc::clone(&control);
         let mut execute =
@@ -1145,6 +1289,7 @@ impl Client {
             paused: self.control.paused.load(Ordering::Relaxed),
             stopped: self.control.stopped.load(Ordering::Relaxed),
             phase: self.control.phase_name(),
+            detail: STEP.lock().ok().and_then(|slot| slot.clone()),
             speech: self.control.speech_json(),
         }
     }
@@ -1348,6 +1493,7 @@ pub(crate) fn decline() -> String {
 
 pub(crate) fn speech_caption(state: &str, text: &str, at_ms: u64) {
     global().caption(state, text, at_ms);
+    crate::early_intent::observe(text);
 }
 
 pub(crate) fn speech_command(action: &str) {
@@ -1357,6 +1503,11 @@ pub(crate) fn speech_command(action: &str) {
 pub(crate) fn reflex_key(window: usize, key: Key) -> Result<String, String> {
     let _hold = hold_active_watch();
     global_hands().reflex_key(window, key)
+}
+
+pub(crate) fn undo_task() -> Result<String, String> {
+    let _hold = hold_active_watch();
+    global_hands().undo_task()
 }
 
 fn screen_fingerprint(target: Option<usize>) -> Option<String> {

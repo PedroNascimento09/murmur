@@ -136,6 +136,9 @@ fn handle(
         );
     }
     let detected = detected_at(&asked);
+    if classified.is_some() {
+        crate::voice::stop();
+    }
     let started = Instant::now();
     let (status, action, mut answer) = match classified {
         Some(Reflex::Pause) => (
@@ -186,6 +189,21 @@ fn handle(
                 serde_json::json!({ "ok": true, "state": super::write::agent_state() }),
             )
         }
+        Some(Reflex::UndoTask) => match crate::coordinator::undo_task() {
+            Ok(done) => {
+                crate::activity::record("undo_task", "", &done, true);
+                (
+                    "200 OK",
+                    "undo_task",
+                    serde_json::json!({ "ok": true, "text": done }),
+                )
+            }
+            Err(error) => (
+                "409 Conflict",
+                "undo_task",
+                serde_json::json!({ "ok": false, "error": error }),
+            ),
+        },
         Some(Reflex::Key(key)) => {
             let window = dictate_core::focus::foreground().or_else(|| session.captured_window());
             match window {

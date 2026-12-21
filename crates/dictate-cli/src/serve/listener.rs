@@ -86,6 +86,8 @@ pub fn start(
         let _ = crate::devices::detect();
     });
     crate::reminders::start();
+    crate::eyes::start();
+    crate::coordinator::observe();
     warm(&session);
     write_address(port, &token);
     println!("listening on {address}");

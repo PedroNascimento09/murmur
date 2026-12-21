@@ -87,6 +87,16 @@ impl Backend for FakeBackend {
         }
     }
 
+    fn chat_json(
+        &mut self,
+        system: &str,
+        turns: &[(&str, &str)],
+        keep: &dyn Fn() -> bool,
+        emit: &mut dyn FnMut(&str),
+    ) -> Result<String, String> {
+        Backend::chat(self, system, turns, keep, emit)
+    }
+
     fn execute(&mut self, call: &Call, _state: &mut RunState, _keep: &dyn Fn() -> bool) -> Outcome {
         self.state
             .lock()

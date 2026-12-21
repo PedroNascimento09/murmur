@@ -19,7 +19,6 @@ use http::{content_type, percent_decode, respond_json, Stream, SECURITY_HEADERS}
 pub use listener::{address_path, run};
 pub(crate) use session::Session;
 
-#[allow(dead_code)]
 #[derive(PartialEq, Eq)]
 pub(crate) enum Flow {
     Serve,

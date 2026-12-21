@@ -3,7 +3,7 @@ use super::super::auth::authorised;
 use super::super::http::{error_json, respond_json, Stream};
 use super::super::power;
 use super::super::session::Session;
-use super::super::{Flow, VERSION};
+use super::super::{sse, Flow, VERSION};
 
 pub(crate) fn route(
     method: &str,
@@ -16,6 +16,88 @@ pub(crate) fn route(
 ) -> Option<Result<Flow, String>> {
     match (method, path) {
         ("GET", "/health") => Some(health(stream, session, uptime)),
+        ("GET", "/eyes") => {
+            if !authorised(headers, token) {
+                return Some(
+                    respond_json(stream, "401 Unauthorized", &error_json("wrong token"))
+                        .map(|()| Flow::Serve),
+                );
+            }
+            Some(
+                respond_json(stream, "200 OK", &crate::eyes::status().to_string())
+                    .map(|()| Flow::Serve),
+            )
+        }
+        ("GET", "/eyes/events") => {
+            if !authorised(headers, token) {
+                return Some(
+                    respond_json(stream, "401 Unauthorized", &error_json("wrong token"))
+                        .map(|()| Flow::Serve),
+                );
+            }
+            Some(
+                sse::stream(stream, crate::eyes::subscribe_tips(), |offer| {
+                    (
+                        serde_json::json!({
+                            "observation": {
+                                "kind": offer.reason.name(),
+                                "window": offer.window,
+                                "message": offer.message,
+                            }
+                        })
+                        .to_string(),
+                        false,
+                    )
+                })
+                .map(|_| Flow::Serve),
+            )
+        }
+        ("GET", "/voice/state") => {
+            if !authorised(headers, token) {
+                return Some(
+                    respond_json(stream, "401 Unauthorized", &error_json("wrong token"))
+                        .map(|()| Flow::Serve),
+                );
+            }
+            let speaking = crate::voice::is_speaking();
+            if !speaking {
+                crate::voice::warm();
+            }
+            Some(
+                respond_json(
+                    stream,
+                    "200 OK",
+                    &serde_json::json!({ "speaking": speaking }).to_string(),
+                )
+                .map(|()| Flow::Serve),
+            )
+        }
+        ("POST", "/voice/stop") => {
+            if !authorised(headers, token) {
+                return Some(
+                    respond_json(stream, "401 Unauthorized", &error_json("wrong token"))
+                        .map(|()| Flow::Serve),
+                );
+            }
+            crate::voice::stop();
+            Some(respond_json(stream, "200 OK", "{\"ok\":true}").map(|()| Flow::Serve))
+        }
+        ("GET", "/eyes/vision") => {
+            if !authorised(headers, token) {
+                return Some(
+                    respond_json(stream, "401 Unauthorized", &error_json("wrong token"))
+                        .map(|()| Flow::Serve),
+                );
+            }
+            Some(
+                respond_json(
+                    stream,
+                    "200 OK",
+                    &crate::generate::vision::state().to_string(),
+                )
+                .map(|()| Flow::Serve),
+            )
+        }
         ("GET", "/session") | ("GET", "/api/diagnostics") => {
             if !authorised(headers, token) {
                 return Some(
