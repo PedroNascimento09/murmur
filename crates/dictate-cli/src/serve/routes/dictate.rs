@@ -247,10 +247,8 @@ fn dictate(
     }
     let style = if !style_header.is_empty() {
         style_header
-    } else if crate::style::is_known(&stored.style) {
-        stored.style.clone()
     } else {
-        String::new()
+        crate::style::resolve(&app, &stored)
     };
     let started = Instant::now();
 

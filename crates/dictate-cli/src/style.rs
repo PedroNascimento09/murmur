@@ -5,6 +5,62 @@ pub fn is_known(style: &str) -> bool {
     STYLES.contains(&style)
 }
 
+/// Built in tone per foreground process. A user override in `app_styles`
+/// replaces or turns off any of these, keyed by the process name.
+pub const APP_STYLES: [(&str, &str); 9] = [
+    ("outlook.exe", "formal"),
+    ("winword.exe", "formal"),
+    ("thunderbird.exe", "formal"),
+    ("discord.exe", "casual"),
+    ("whatsapp.exe", "casual"),
+    ("telegram.exe", "casual"),
+    ("code.exe", "technical"),
+    ("cursor.exe", "technical"),
+    ("windowsterminal.exe", "technical"),
+];
+
+pub fn is_app_value(style: &str) -> bool {
+    matches!(style, "" | "off" | "none" | "technical") || is_known(style)
+}
+
+fn process_key(process: &str) -> String {
+    process
+        .trim()
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+pub fn app_style(process: &str, overrides: &std::collections::BTreeMap<String, String>) -> String {
+    let key = process_key(process);
+    if key.is_empty() {
+        return String::new();
+    }
+    if let Some(chosen) = overrides.get(&key) {
+        let chosen = chosen.trim().to_ascii_lowercase();
+        return if is_app_value(&chosen) && chosen != "off" && chosen != "none" {
+            chosen
+        } else {
+            String::new()
+        };
+    }
+    APP_STYLES
+        .iter()
+        .find(|(name, _)| *name == key)
+        .map(|(_, style)| style.to_string())
+        .unwrap_or_default()
+}
+
+/// The tone that applies to a dictation or writer request in `app`: an
+/// explicit global style wins, then the per-app rule and user overrides.
+pub fn resolve(app: &str, stored: &dictate_core::settings::Config) -> String {
+    if is_known(&stored.style) {
+        return stored.style.clone();
+    }
+    app_style(app, &stored.app_styles)
+}
+
 pub fn shape(text: &str, style: &str) -> String {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -14,8 +70,39 @@ pub fn shape(text: &str, style: &str) -> String {
         "formal" => formal(trimmed),
         "casual" => casual(trimmed),
         "excited" => excited(trimmed),
+        "technical" => technical(trimmed),
         _ => trimmed.to_string(),
     }
+}
+
+fn technical(text: &str) -> String {
+    let kept: Vec<&str> = text
+        .split_whitespace()
+        .filter(|word| {
+            let clean = word
+                .trim_matches(|character: char| !character.is_alphanumeric())
+                .to_ascii_lowercase();
+            !FILLER.contains(&clean.as_str())
+        })
+        .collect();
+    let joined = if kept.is_empty() {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    } else {
+        kept.join(" ")
+    };
+    let mut chars = joined.chars();
+    let mut out = match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => return String::new(),
+    };
+    if out
+        .chars()
+        .last()
+        .is_some_and(|last| last.is_alphanumeric())
+    {
+        out.push('.');
+    }
+    out
 }
 
 pub const COMMANDS: &[&str] = &[
@@ -208,6 +295,36 @@ mod tests {
             "- we ship\n- we test\n- we rest"
         );
         assert_eq!(command("hey there", "formal").unwrap(), "Hey there.");
+    }
+
+    #[test]
+    fn app_tones_follow_the_process_and_user_overrides() {
+        let mut config = dictate_core::settings::Config::default();
+        assert_eq!(resolve("Outlook.EXE", &config), "formal");
+        assert_eq!(resolve("discord.exe", &config), "casual");
+        assert_eq!(
+            resolve("C:\\Program Files\\Cursor.exe", &config),
+            "technical"
+        );
+        assert_eq!(resolve("notepad.exe", &config), "");
+        config
+            .app_styles
+            .insert("discord.exe".to_string(), "formal".to_string());
+        config
+            .app_styles
+            .insert("outlook.exe".to_string(), "off".to_string());
+        assert_eq!(resolve("discord.exe", &config), "formal");
+        assert_eq!(resolve("outlook.exe", &config), "");
+        config.style = "excited".to_string();
+        assert_eq!(resolve("code.exe", &config), "excited");
+    }
+
+    #[test]
+    fn technical_tone_drops_fillers_and_keeps_the_facts() {
+        assert_eq!(
+            shape("so we basically need to, like, ship it today", "technical"),
+            "We need to, ship it today."
+        );
     }
 
     #[test]
