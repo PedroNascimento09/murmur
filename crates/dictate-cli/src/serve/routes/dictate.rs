@@ -72,15 +72,18 @@ fn handle(
         return fail(stream, "409 Conflict", "dictation is off");
     }
     match path {
-        "/dictate/begin" => match session.capture_target() {
-            Ok(target) => respond_json(
-                stream,
-                "200 OK",
-                &serde_json::json!({ "target": target }).to_string(),
-            )
-            .map(|()| Flow::Serve),
-            Err(message) => fail(stream, "409 Conflict", &message),
-        },
+        "/dictate/begin" => {
+            session.reset_live();
+            match session.capture_target() {
+                Ok(target) => respond_json(
+                    stream,
+                    "200 OK",
+                    &serde_json::json!({ "target": target }).to_string(),
+                )
+                .map(|()| Flow::Serve),
+                Err(message) => fail(stream, "409 Conflict", &message),
+            }
+        }
         "/undo" => match session.undo() {
             Ok(swapped) => respond_json(
                 stream,

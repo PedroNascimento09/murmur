@@ -186,6 +186,12 @@ impl Session {
         })
     }
 
+    pub fn reset_live(&self) {
+        if let Ok(mut slot) = self.live_text.lock() {
+            *slot = None;
+        }
+    }
+
     pub fn capture_target(&self) -> Result<bool, String> {
         let (window, app) = crate::insert::foreground()?;
         let own = crate::screen::own_window(window);
@@ -236,6 +242,7 @@ impl Session {
         if let Ok(mut slot) = self.live_text.lock() {
             *slot = None;
         }
+        let live = recorded.clone();
         let raw = recorded.unwrap_or_else(|| replace.to_string());
         let mode = crate::config::load().insert_mode;
         if mode != "clipboard" {
@@ -243,6 +250,12 @@ impl Session {
         }
         if !raw.is_empty() {
             let window = self.window()?;
+            if mode != "clipboard"
+                && live.as_deref() == Some(text)
+                && crate::insert::last_matches(window, text)
+            {
+                return Ok(());
+            }
             return crate::insert::replace_with(window, &raw, text, &mode);
         }
         if mode == "clipboard" {
