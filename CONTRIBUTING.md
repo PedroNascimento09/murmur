@@ -1,6 +1,6 @@
 # Contributing to Murmur
 
-Thanks for helping make Murmur better. This guide covers the smallest path from a report or an idea to a merged change.
+Thanks for helping make Murmur better. This guide covers the smallest path from a report or an idea to a merged change. First pull requests are welcome; ask in an issue if anything here is unclear.
 
 ## Ways to help
 
@@ -41,6 +41,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cd crates/dictate-cli/web && npm run build && npm test
 ```
+
+The web folder also runs without npm: `cd crates/dictate-cli/web && node build.mjs && node --test`. Both paths run the same build and tests, including the `window.js` and `app.css` size budgets.
 
 Python sidecar changes: run the tests in `engines/cascade/tests` with `pytest` in the sidecar environment.
 
