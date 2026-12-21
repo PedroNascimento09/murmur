@@ -29,6 +29,14 @@ fn phase_is_acting(state: &str) -> bool {
     state.contains("\"phase\":\"acting\"")
 }
 
+fn modifier_key(vk: u32) -> bool {
+    matches!(vk, 0x10 | 0x11 | 0x12 | 0x5B | 0x5C | 0xA0..=0xA5)
+}
+
+fn murmur_shortcut(vk: u32, ctrl: bool, alt: bool) -> bool {
+    ctrl && alt && matches!(vk, 0x44 | 0x4D | 0x55)
+}
+
 pub fn install(handle: AppHandle) {
     #[cfg(windows)]
     imp::install(handle);
@@ -121,6 +129,7 @@ mod imp {
         fn GetWindowThreadProcessId(window: *mut c_void, process: *mut u32) -> u32;
         fn WindowFromPoint(point: Point) -> *mut c_void;
         fn GetAncestor(window: *mut c_void, flags: u32) -> *mut c_void;
+        fn GetAsyncKeyState(key: i32) -> i16;
     }
 
     fn own_process(window: *mut c_void) -> bool {
@@ -150,6 +159,20 @@ mod imp {
     static CHANNEL: Mutex<Option<SyncSender<Signal>>> = Mutex::new(None);
     static GRACE_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
     static ANCHOR: Mutex<Option<(i32, i32)>> = Mutex::new(None);
+    static MOVE_AT: Mutex<Option<Instant>> = Mutex::new(None);
+    const MOVE_SIGNAL_GAP: Duration = Duration::from_millis(40);
+
+    fn move_signal_due() -> bool {
+        if let Ok(mut slot) = MOVE_AT.lock() {
+            let now = Instant::now();
+            if slot.is_some_and(|at| now.duration_since(at) < MOVE_SIGNAL_GAP) {
+                return false;
+            }
+            *slot = Some(now);
+            return true;
+        }
+        false
+    }
     static WHEEL: Mutex<(i32, u32)> = Mutex::new((0, 0));
 
     fn in_grace() -> bool {
@@ -189,7 +212,11 @@ mod imp {
                 && !foreground_own()
                 && (w_param == WM_KEYDOWN || w_param == WM_SYSKEYDOWN)
             {
-                signal(Signal::Activity);
+                let ctrl = (unsafe { GetAsyncKeyState(0x11) } as u16 & 0x8000) != 0;
+                let alt = (unsafe { GetAsyncKeyState(0x12) } as u16 & 0x8000) != 0;
+                if !super::modifier_key(key.vk) && !super::murmur_shortcut(key.vk, ctrl, alt) {
+                    signal(Signal::Activity);
+                }
             }
         }
         unsafe { CallNextHookEx(std::ptr::null_mut(), code, w_param, l_param) }
@@ -222,7 +249,9 @@ mod imp {
                         } else {
                             false
                         };
-                        let _ = moved;
+                        if moved && move_signal_due() {
+                            signal(Signal::Activity);
+                        }
                     }
                     WM_LBUTTONDOWN => {
                         if let Ok(mut anchor) = ANCHOR.lock() {
@@ -297,7 +326,9 @@ mod imp {
                 Signal::Scroll => {
                     crate::overlay::dismiss_transient(&handle, "scroll");
                 }
-                Signal::Activity => {}
+                Signal::Activity => {
+                    crate::overlay::dismiss_tip(&handle, "typing");
+                }
             }
             let paused_recently = last_pause.is_some_and(|at| at.elapsed() < PAUSE_COOLDOWN);
             if !paused_recently {
@@ -347,7 +378,10 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
-    use super::{key_injected, mouse_injected, moved_enough, wheel_significant};
+    use super::{
+        key_injected, modifier_key, mouse_injected, moved_enough, murmur_shortcut,
+        wheel_significant,
+    };
 
     #[test]
     fn injected_input_is_ignored_but_human_input_is_not() {
@@ -356,6 +390,18 @@ mod tests {
         assert!(mouse_injected(0x01));
         assert!(mouse_injected(0x02));
         assert!(!mouse_injected(0));
+    }
+
+    #[test]
+    fn modifier_keys_and_murmur_shortcuts_do_not_pause() {
+        for key in [0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA2, 0xA4] {
+            assert!(modifier_key(key));
+        }
+        assert!(!modifier_key(0x41));
+        assert!(murmur_shortcut(0x44, true, true));
+        assert!(murmur_shortcut(0x4D, true, true));
+        assert!(!murmur_shortcut(0x41, true, true));
+        assert!(!murmur_shortcut(0x44, false, true));
     }
 
     #[test]
