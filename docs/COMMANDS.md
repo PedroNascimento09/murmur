@@ -1,6 +1,6 @@
 # Murmur Command Guide
 
-This guide lists the voice commands, tools and provider setup that Murmur 0.1.0 supports on Windows 10 and 11 (x64). It follows the source code in `crates/dictate-cli/src/reflex.rs`, `writer/tools.rs`, `coordinator.rs`, `writer/provider.rs` and the web client in `crates/dictate-cli/web/src/parts/`.
+This guide lists the voice commands, tools and provider setup that Murmur 0.1.1 supports on Windows 10 and 11 (x64). It follows the source code in `crates/dictate-cli/src/reflex.rs`, `writer/tools.rs`, `coordinator.rs`, `writer/provider.rs` and the web client in `crates/dictate-cli/web/src/parts/`.
 
 Murmur has three working modes:
 
