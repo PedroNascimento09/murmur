@@ -12,6 +12,22 @@ fn control(name: &str, kind: &str) -> Control {
 }
 
 #[test]
+fn actionability_guard_names_disabled_and_offscreen_controls() {
+    let mut disabled = control("Save", "button");
+    disabled.enabled = false;
+    assert_eq!(
+        guard_control(&disabled).unwrap_err(),
+        "Button \"Save\" is currently disabled."
+    );
+    let mut hidden = control("Save", "button");
+    hidden.offscreen = true;
+    assert!(guard_control(&hidden)
+        .unwrap_err()
+        .contains("is not visible on screen"));
+    assert!(guard_control(&control("Save", "button")).is_ok());
+}
+
+#[test]
 fn outbound_and_destructive_controls_are_refused_in_many_languages() {
     for name in [
         "Send",
@@ -439,4 +455,140 @@ fn the_desktop_can_be_read() {
     let screen = read(window).unwrap();
     assert!(!screen.controls.is_empty());
     println!("{} controls\n{}", screen.controls.len(), describe(&screen));
+}
+
+#[test]
+fn semantic_titles_name_the_browser_page_and_site() {
+    let mut screen = Screen {
+        title: "Example Domain - Google Chrome".to_string(),
+        controls: Vec::new(),
+        scroll: None,
+        text: String::new(),
+    };
+    assert_eq!(
+        semantic_from(&screen),
+        "Web page in Chrome · tab \"Example Domain\""
+    );
+    screen.controls.push(Control {
+        name: "Address and search bar".to_string(),
+        kind: "edit".to_string(),
+        enabled: true,
+        offscreen: false,
+        focused: true,
+        value: "https://www.example.com/path?q=1".to_string(),
+    });
+    assert_eq!(
+        semantic_from(&screen),
+        "Web page in Chrome · tab \"Example Domain\" · site example.com"
+    );
+}
+
+#[test]
+fn semantic_titles_name_editor_files_and_folders() {
+    let editor = Screen {
+        title: "report.txt - notes - Visual Studio Code".to_string(),
+        controls: Vec::new(),
+        scroll: None,
+        text: String::new(),
+    };
+    assert_eq!(semantic_from(&editor), "Document \"report.txt\" in VS Code");
+    let word = Screen {
+        title: "Letter.docx - Word".to_string(),
+        controls: Vec::new(),
+        scroll: None,
+        text: String::new(),
+    };
+    assert_eq!(semantic_from(&word), "Document \"Letter.docx\" in Word");
+    let explorer = Screen {
+        title: "Downloads - File Explorer".to_string(),
+        controls: Vec::new(),
+        scroll: None,
+        text: String::new(),
+    };
+    assert_eq!(
+        semantic_from(&explorer),
+        "Folder \"Downloads\" in File Explorer"
+    );
+    let unknown = Screen {
+        title: "Calculator".to_string(),
+        controls: Vec::new(),
+        scroll: None,
+        text: String::new(),
+    };
+    assert!(semantic_from(&unknown).is_empty());
+}
+
+#[test]
+fn semantic_context_uses_the_process_and_ignores_english_title_suffixes() {
+    let page = Screen {
+        title: "Inbox - Gmail - Google Chrome".to_string(),
+        controls: vec![Control {
+            value: "https://mail.google.com/mail/u/0".to_string(),
+            ..control("Address and search bar", "edit")
+        }],
+        scroll: None,
+        text: String::new(),
+    };
+    assert_eq!(
+        semantic_from_process(&page, "chrome.exe"),
+        "Web page in Chrome · tab \"Inbox - Gmail\" · site mail.google.com"
+    );
+    let localized = Screen {
+        title: "relatório.docx - Microsoft Word".to_string(),
+        controls: Vec::new(),
+        scroll: None,
+        text: String::new(),
+    };
+    assert_eq!(
+        semantic_from_process(&localized, "WINWORD.EXE"),
+        "Document \"relatório.docx\" in Word"
+    );
+    let code = Screen {
+        title: "main.rs - projeto - Visual Studio Code".to_string(),
+        controls: Vec::new(),
+        scroll: None,
+        text: String::new(),
+    };
+    assert_eq!(
+        semantic_from_process(&code, "Code.exe"),
+        "Document \"main.rs\" in VS Code"
+    );
+}
+
+#[test]
+fn a_large_window_with_few_controls_is_sparse() {
+    let bounds = Rect {
+        x: 0,
+        y: 0,
+        width: 1280,
+        height: 800,
+    };
+    let mut screen = Screen {
+        title: "App".to_string(),
+        controls: vec![control("Panel", "document"), control("Text", "text")],
+        scroll: None,
+        text: String::new(),
+    };
+    assert!(sparse_screen(&screen, bounds));
+    screen.controls.push(control("Save", "button"));
+    screen.controls.push(control("Cancel", "button"));
+    assert!(sparse_screen(&screen, bounds));
+    screen.controls.push(control("Help", "button"));
+    assert!(!sparse_screen(&screen, bounds));
+    let small = Rect {
+        x: 0,
+        y: 0,
+        width: 320,
+        height: 240,
+    };
+    screen.controls.clear();
+    assert!(!sparse_screen(&screen, small));
+}
+
+#[test]
+fn background_words_switch_to_the_silent_pattern_mode() {
+    assert!(background_request("abre em segundo plano"));
+    assert!(background_request("click it silently"));
+    assert!(background_request("without moving the pointer"));
+    assert!(!background_request("abre o menu"));
 }
