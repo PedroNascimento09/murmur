@@ -474,11 +474,22 @@ fn finish(
     let text = crate::refine::text(&text);
     let fillers = crate::config::load().fillers;
     let cleaned = crate::cleanup::clean_more(&text, from, "auto", &fillers);
-    crate::cleanup::with_hook(
+    let mut cleaned = crate::cleanup::with_hook(
         cleaned,
         crate::cleanup::configured().as_deref(),
         crate::cleanup::HOOK_TIMEOUT,
-    )
+    );
+    let parsed = crate::inline::parse(&cleaned.text);
+    if let Some(action) = parsed.action {
+        if let Ok(done) = crate::inline::run(&action, &parsed.body) {
+            let before = cleaned.text.clone();
+            cleaned.text.clone_from(&done);
+            cleaned
+                .changes
+                .push(crate::cleanup::Change::new("inline", &before, &done));
+        }
+    }
+    cleaned
 }
 
 fn requested_clean(header: &str, configured: &str) -> String {
