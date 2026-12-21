@@ -34,7 +34,8 @@ for package in (
 ):
     try:
         package_datas, package_binaries, package_hidden = collect_all(package)
-    except Exception:
+    except Exception as error:
+        print(f"collect_all skipped {package}: {error}")
         continue
     datas += package_datas
     binaries += package_binaries
