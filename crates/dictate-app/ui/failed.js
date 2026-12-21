@@ -1,5 +1,6 @@
 const tauri = window.__TAURI__;
 const note = document.getElementById("note");
+document.getElementById("retry").focus();
 
 document.getElementById("retry").addEventListener("click", async () => {
   if (!tauri || !tauri.core || !tauri.core.invoke) {

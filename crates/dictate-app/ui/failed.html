@@ -14,10 +14,10 @@
         <h1>Murmur could not start.</h1>
         <p>The part that listens and writes did not answer. Nothing was recorded and nothing left this computer.</p>
         <div class="row">
-          <button id="retry" type="button" class="primary">Try again</button>
+          <button id="retry" type="button" class="primary" autofocus>Try again</button>
           <button id="copy" type="button">Copy details</button>
         </div>
-        <p class="note" id="note">The log is in this computer's temporary folder: dictate.log and dictate-engine.log.</p>
+        <p class="note" id="note" role="status" aria-live="polite">The log is in this computer's temporary folder: dictate.log and dictate-engine.log.</p>
       </section>
     </main>
     <script src="failed.js"></script>
