@@ -35,9 +35,6 @@
   <img src="docs/images/demo.gif" alt="Murmur in motion: Home, dictation in the island, AI Writer and the Murmur co-pilot">
 </p>
 
-> [!TIP]
-> **Demo video placeholder.** Replace this note with a 30-second screen recording of a real dictation landing in an app, a "where is the Save button?" answer and a floating checklist note. Save it as `docs/images/demo.mp4` (or replace `docs/images/demo.gif`) and embed it here.
-
 ## Why This Project?
 
 | | **Murmur** | **Wispr Flow** | **OpenAI Skydive** |
