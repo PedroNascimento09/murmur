@@ -64,6 +64,8 @@ fn status_value() -> serde_json::Value {
                 row["progress"] = serde_json::json!(crate::generate::progress(model.id));
                 row["download"] = serde_json::json!(crate::generate::downloading(model.id));
                 if let Some(entry) = crate::generate::model(model.id) {
+                    row["tag"] = serde_json::json!(entry.tag);
+                    row["ram_gb"] = serde_json::json!(entry.ram_gb);
                     row["note"] = serde_json::json!(entry.note);
                     row["vision"] = serde_json::json!(entry.projector.is_some());
                 }

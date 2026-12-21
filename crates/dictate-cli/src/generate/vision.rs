@@ -1,0 +1,535 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, Once};
+use std::time::{Duration, Instant};
+
+use super::{
+    download_active, download_pinned, download_runtime, downloading, file_progress, installing,
+    layers, request_body_vision, server_binary, stream_on, writer_dir, HOST,
+};
+
+const VISION_PORT: u16 = 8178;
+const VISION_IDLE_SECONDS: u64 = 120;
+const VISION_CONTEXT: u32 = 4096;
+const LOW_MEMORY_BYTES: u64 = 8_000_000_000;
+const HIGH_MEMORY_BYTES: u64 = 16_000_000_000;
+
+pub struct VisionFile {
+    pub url: &'static str,
+    pub bytes: u64,
+    pub sha256: &'static str,
+    pub file: &'static str,
+}
+
+pub struct VisionProfile {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub tag: &'static str,
+    pub ram_gb: u32,
+    pub note: &'static str,
+    pub licence: &'static str,
+    pub model: VisionFile,
+    pub projector: VisionFile,
+}
+
+pub static PROFILES: [VisionProfile; 3] = [
+    VisionProfile {
+        id: "qwen25vl3b",
+        name: "Qwen2.5-VL 3B",
+        tag: "Vision + High precision",
+        ram_gb: 16,
+        note: "Reads screenshots, images and video well. Needs 16 GB of memory or more.",
+        licence: "Apache-2.0",
+        model: VisionFile {
+            url: "https://huggingface.co/ggml-org/Qwen2.5-VL-3B-Instruct-GGUF/resolve/main/Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf",
+            bytes: 1_929_901_056,
+            sha256: "d02fe9b69ad8cadbbd228e387667af66612c44bed29ffc8eb1e7caf9ac486c12",
+            file: "vision-qwen25vl3b.gguf",
+        },
+        projector: VisionFile {
+            url: "https://huggingface.co/ggml-org/Qwen2.5-VL-3B-Instruct-GGUF/resolve/main/mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf",
+            bytes: 844_757_728,
+            sha256: "980c9b2f78c04e6cff93d277ada09e768394f112d75db3b4e9dea8a69f9fb904",
+            file: "vision-qwen25vl3b-projector.gguf",
+        },
+    },
+    VisionProfile {
+        id: "smolvlm2",
+        name: "SmolVLM2 2.2B",
+        tag: "Vision · small",
+        ram_gb: 8,
+        note: "A small vision model for computers with 8 to 16 GB of memory.",
+        licence: "Apache-2.0",
+        model: VisionFile {
+            url: "https://huggingface.co/ggml-org/SmolVLM2-2.2B-Instruct-GGUF/resolve/main/SmolVLM2-2.2B-Instruct-Q4_K_M.gguf",
+            bytes: 1_112_602_656,
+            sha256: "0cf76814555b8665149075b74ab6b5c1d428ea1d3d01c1918c12012e8d7c9f58",
+            file: "vision-smolvlm2.gguf",
+        },
+        projector: VisionFile {
+            url: "https://huggingface.co/ggml-org/SmolVLM2-2.2B-Instruct-GGUF/resolve/main/mmproj-SmolVLM2-2.2B-Instruct-Q8_0.gguf",
+            bytes: 592_523_200,
+            sha256: "ae07ea1facd07dd3230c4483b63e8cda96c6944ad2481f33d531f79e892dd024",
+            file: "vision-smolvlm2-projector.gguf",
+        },
+    },
+    VisionProfile {
+        id: "moondream2",
+        name: "Moondream 2",
+        tag: "Vision · fast",
+        ram_gb: 16,
+        note: "A fast vision model. Needs 16 GB of memory or more.",
+        licence: "Apache-2.0",
+        model: VisionFile {
+            url: "https://huggingface.co/ggml-org/moondream2-20250414-GGUF/resolve/main/moondream2-text-model-f16_ct-vicuna.gguf",
+            bytes: 2_839_535_072,
+            sha256: "925bcb666baf69ed747e26121af287b16ae7764483be9548b1382f29783689a5",
+            file: "vision-moondream2.gguf",
+        },
+        projector: VisionFile {
+            url: "https://huggingface.co/ggml-org/moondream2-20250414-GGUF/resolve/main/moondream2-mmproj-f16-20250414.gguf",
+            bytes: 909_777_984,
+            sha256: "4cc1cb3660d87ff56432ebeb7884ad35d67c48c7b9f6b2856f305e39c38eed8f",
+            file: "vision-moondream2-projector.gguf",
+        },
+    },
+];
+
+pub fn profile(id: &str) -> Option<&'static VisionProfile> {
+    PROFILES.iter().find(|entry| entry.id == id)
+}
+
+fn total_bytes(entry: &VisionProfile) -> u64 {
+    entry.model.bytes + entry.projector.bytes
+}
+
+pub fn installed(id: &str) -> (bool, u64) {
+    let Some(entry) = profile(id) else {
+        return (false, 0);
+    };
+    let (model_done, model_have) =
+        file_progress(&writer_dir().join(entry.model.file), entry.model.bytes);
+    let (projector_done, projector_have) = file_progress(
+        &writer_dir().join(entry.projector.file),
+        entry.projector.bytes,
+    );
+    (model_done && projector_done, model_have + projector_have)
+}
+
+pub fn progress(id: &str) -> f32 {
+    let Some(entry) = profile(id) else {
+        return 0.0;
+    };
+    let (_, bytes) = installed(entry.id);
+    let size = total_bytes(entry);
+    if size == 0 {
+        return 0.0;
+    }
+    (bytes as f32 / size as f32).min(1.0)
+}
+
+pub fn memory_bytes() -> u64 {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut status = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        if unsafe { GlobalMemoryStatusEx(&mut status) }.is_ok() {
+            return status.ullTotalPhys;
+        }
+        0
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
+}
+
+pub fn recommended_for(bytes: u64) -> Option<&'static str> {
+    if bytes < LOW_MEMORY_BYTES {
+        None
+    } else if bytes < HIGH_MEMORY_BYTES {
+        Some("smolvlm2")
+    } else {
+        Some("qwen25vl3b")
+    }
+}
+
+pub fn recommended() -> Option<&'static str> {
+    recommended_for(memory_bytes())
+}
+
+pub fn selected() -> Option<&'static VisionProfile> {
+    if let Some(id) = recommended() {
+        if let Some(entry) = profile(id) {
+            if installed(entry.id).0 {
+                return Some(entry);
+            }
+        }
+    }
+    PROFILES.iter().find(|entry| installed(entry.id).0)
+}
+
+pub fn available() -> bool {
+    selected().is_some()
+}
+
+pub fn install(id: &str) -> Result<(), String> {
+    let target =
+        profile(id).ok_or_else(|| format!("there is no screen vision model called {id}"))?;
+    if installed(target.id).0 {
+        return Ok(());
+    }
+    if download_active() {
+        return Err("Another model download is already running.".to_string());
+    }
+    if installing().swap(true, Ordering::SeqCst) {
+        return Err("Another model download is already running.".to_string());
+    }
+    if let Ok(mut slot) = super::downloading_id().lock() {
+        *slot = Some(target.id);
+    }
+    let result = (|| {
+        if server_binary().is_none() {
+            download_runtime()?;
+        }
+        for file in [&target.model, &target.projector] {
+            download_pinned(
+                &writer_dir().join(file.file),
+                file.url,
+                file.bytes,
+                file.sha256,
+            )?;
+        }
+        Ok(())
+    })();
+    if let Ok(mut slot) = super::downloading_id().lock() {
+        *slot = None;
+    }
+    installing().store(false, Ordering::SeqCst);
+    result
+}
+
+struct Running {
+    id: &'static str,
+    child: std::process::Child,
+}
+
+static SERVER: Mutex<Option<Running>> = Mutex::new(None);
+static LAST_USE: Mutex<Option<Instant>> = Mutex::new(None);
+static ERROR: Mutex<Option<String>> = Mutex::new(None);
+static STARTING: AtomicBool = AtomicBool::new(false);
+static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+static REAPER: Once = Once::new();
+
+fn healthy() -> bool {
+    let request =
+        format!("GET /health HTTP/1.1\r\nHost: {HOST}:{VISION_PORT}\r\nConnection: close\r\n\r\n");
+    let Ok(mut stream) = TcpStream::connect((HOST, VISION_PORT)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).is_ok()
+        && (answer.contains("200") || answer.contains("no slot available"))
+}
+
+fn touch() {
+    if let Ok(mut slot) = LAST_USE.lock() {
+        *slot = Some(Instant::now());
+    }
+}
+
+fn idle_seconds() -> Option<u64> {
+    LAST_USE
+        .lock()
+        .ok()
+        .and_then(|slot| *slot)
+        .map(|at| at.elapsed().as_secs())
+}
+
+pub fn stop() {
+    if let Ok(mut slot) = SERVER.lock() {
+        if let Some(mut running) = slot.take() {
+            let _ = running.child.kill();
+            let _ = running.child.wait();
+        }
+    }
+}
+
+fn tick() {
+    let running = SERVER.lock().is_ok_and(|mut slot| {
+        slot.as_mut()
+            .is_some_and(|running| matches!(running.child.try_wait(), Ok(None)))
+    });
+    if !running {
+        return;
+    }
+    let idle = idle_seconds().is_none_or(|seconds| seconds >= VISION_IDLE_SECONDS);
+    let busy = crate::coordinator::busy() && IN_FLIGHT.load(Ordering::SeqCst) == 0;
+    if idle || busy {
+        stop();
+    }
+}
+
+fn start_reaper() {
+    REAPER.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("murmur-vision-reaper".to_string())
+            .spawn(|| loop {
+                std::thread::sleep(Duration::from_secs(5));
+                tick();
+            });
+    });
+}
+
+fn spawn(target: &'static VisionProfile) -> Result<(), String> {
+    let binary = server_binary()
+        .ok_or_else(|| "the Murmur runtime is not installed; install a model again".to_string())?;
+    let model = writer_dir().join(target.model.file);
+    let projector = writer_dir().join(target.projector.file);
+    if !model.is_file() || !projector.is_file() {
+        return Err("the screen vision model files are missing; install it again".to_string());
+    }
+    if TcpStream::connect((HOST, VISION_PORT)).is_ok() {
+        return Err(format!(
+            "port {VISION_PORT} is already in use by another program; close that program and try again"
+        ));
+    }
+    stop();
+    let device = crate::config::load().writer_device.trim().to_string();
+    let mut command = crate::quiet::command(&binary);
+    if !device.is_empty() {
+        command.args(["--device", &device]);
+    }
+    command
+        .arg("-m")
+        .arg(&model)
+        .arg("--mmproj")
+        .arg(&projector)
+        .args([
+            "-c",
+            &VISION_CONTEXT.to_string(),
+            "-ngl",
+            &layers(),
+            "--host",
+            HOST,
+            "--port",
+            &VISION_PORT.to_string(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(parent) = binary.parent() {
+        command.current_dir(parent);
+    }
+    let child = command
+        .spawn()
+        .map_err(|error| format!("the screen vision model could not start: {error}"))?;
+    if let Ok(mut slot) = SERVER.lock() {
+        *slot = Some(Running {
+            id: target.id,
+            child,
+        });
+    }
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while Instant::now() < deadline {
+        if healthy() {
+            if let Ok(mut slot) = ERROR.lock() {
+                *slot = None;
+            }
+            return Ok(());
+        }
+        let exited = SERVER
+            .lock()
+            .map(|mut slot| {
+                let Some(running) = slot.as_mut() else {
+                    return true;
+                };
+                match running.child.try_wait() {
+                    Ok(None) => false,
+                    _ => {
+                        *slot = None;
+                        true
+                    }
+                }
+            })
+            .unwrap_or(true);
+        if exited {
+            return Err(
+                "the screen vision model stopped while loading; this computer may not have enough memory for it"
+                    .to_string(),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    stop();
+    Err("the screen vision model took too long to start".to_string())
+}
+
+pub fn ensure() -> Result<&'static str, String> {
+    let Some(target) = selected() else {
+        return Err(
+            "No screen vision model is installed. Install it in the app with \"See the screen in more detail\"."
+                .to_string(),
+        );
+    };
+    touch();
+    start_reaper();
+    let alive = SERVER.lock().ok().and_then(|mut slot| {
+        slot.as_mut()
+            .and_then(|running| matches!(running.child.try_wait(), Ok(None)).then_some(running.id))
+    });
+    if alive == Some(target.id) && healthy() {
+        return Ok(target.id);
+    }
+    if let Ok(mut slot) = ERROR.lock() {
+        *slot = None;
+    }
+    STARTING.store(true, Ordering::Relaxed);
+    let result = spawn(target);
+    STARTING.store(false, Ordering::Relaxed);
+    if let Err(error) = &result {
+        if let Ok(mut slot) = ERROR.lock() {
+            *slot = Some(error.clone());
+        }
+    }
+    result.map(|()| target.id)
+}
+
+pub fn chat(
+    system: &str,
+    prompt: &str,
+    image_base64: &str,
+    keep_going: impl Fn() -> bool,
+) -> Result<String, String> {
+    ensure()?;
+    touch();
+    IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
+    let result = stream_on(
+        VISION_PORT,
+        &request_body_vision(system, prompt, image_base64),
+        keep_going,
+        &mut |_| {},
+    );
+    IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
+    touch();
+    result
+}
+
+pub fn state() -> serde_json::Value {
+    let total = memory_bytes();
+    let want = recommended_for(total);
+    let active = selected().map(|entry| entry.id);
+    let rows: Vec<serde_json::Value> = PROFILES
+        .iter()
+        .map(|entry| {
+            let (done, have) = installed(entry.id);
+            serde_json::json!({
+                "id": entry.id,
+                "name": entry.name,
+                "tag": entry.tag,
+                "ram_gb": entry.ram_gb,
+                "note": entry.note,
+                "licence": entry.licence,
+                "recommended": want == Some(entry.id),
+                "installed": done,
+                "download": downloading(entry.id) && !done,
+                "progress": progress(entry.id),
+                "bytes": have,
+                "size": total_bytes(entry),
+            })
+        })
+        .collect();
+    let running = SERVER.lock().ok().and_then(|mut slot| {
+        slot.as_mut()
+            .and_then(|running| matches!(running.child.try_wait(), Ok(None)).then_some(running.id))
+    });
+    serde_json::json!({
+        "available": active.is_some(),
+        "recommended": want,
+        "ram_bytes": total,
+        "profiles": rows,
+        "active": running,
+        "ready": running.is_some(),
+        "loading": STARTING.load(Ordering::Relaxed),
+        "idle_seconds": idle_seconds(),
+        "error": ERROR.lock().ok().and_then(|slot| slot.clone()),
+        "port": VISION_PORT,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn the_vision_table_pins_official_files_and_hashes() {
+        assert_eq!(PROFILES.len(), 3);
+        let mut ids = BTreeSet::new();
+        let mut files = BTreeSet::new();
+        for entry in &PROFILES {
+            assert!(ids.insert(entry.id), "duplicate id {}", entry.id);
+            assert!(!entry.note.is_empty());
+            assert!(!entry.licence.is_empty());
+            for file in [&entry.model, &entry.projector] {
+                assert!(files.insert(file.file), "duplicate file {}", file.file);
+                assert_eq!(file.sha256.len(), 64, "{}", entry.id);
+                assert!(
+                    file.sha256
+                        .chars()
+                        .all(|character| character.is_ascii_hexdigit()),
+                    "{}",
+                    entry.id
+                );
+                assert!(
+                    file.url.starts_with("https://huggingface.co/ggml-org/"),
+                    "{}",
+                    entry.id
+                );
+                assert!(file.url.ends_with(".gguf"), "{}", entry.id);
+                assert!(file.file.ends_with(".gguf"), "{}", entry.id);
+                assert!(file.bytes > 0, "{}", entry.id);
+            }
+        }
+        assert_eq!(
+            total_bytes(profile("smolvlm2").expect("smolvlm2")),
+            1_112_602_656 + 592_523_200
+        );
+        assert_eq!(
+            total_bytes(profile("qwen25vl3b").expect("qwen25vl3b")),
+            1_929_901_056 + 844_757_728
+        );
+        assert_eq!(
+            total_bytes(profile("moondream2").expect("moondream2")),
+            2_839_535_072 + 909_777_984
+        );
+        assert!(profile("nope").is_none());
+    }
+
+    #[test]
+    fn the_recommendation_follows_installed_memory() {
+        assert_eq!(recommended_for(0), None);
+        assert_eq!(recommended_for(7_999_999_999), None);
+        assert_eq!(recommended_for(8_000_000_000), Some("smolvlm2"));
+        assert_eq!(recommended_for(15_999_999_999), Some("smolvlm2"));
+        assert_eq!(recommended_for(16_000_000_000), Some("qwen25vl3b"));
+        assert_eq!(recommended_for(64_000_000_000), Some("qwen25vl3b"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_machine_memory_is_read() {
+        assert!(memory_bytes() > 0);
+    }
+}

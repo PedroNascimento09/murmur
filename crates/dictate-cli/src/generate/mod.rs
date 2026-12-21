@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #![allow(dead_code)]
+pub(crate) mod vision;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -23,6 +24,8 @@ pub struct Projector {
 pub struct WriterModel {
     pub id: &'static str,
     pub name: &'static str,
+    pub tag: &'static str,
+    pub ram_gb: u32,
     pub url: &'static str,
     pub bytes: u64,
     pub sha256: &'static str,
@@ -36,6 +39,8 @@ pub static MODELS: [WriterModel; 12] = [
     WriterModel {
         id: "writer",
         name: "Qwen3 4B",
+        tag: "Balanced",
+        ram_gb: 8,
         url: "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf",
         bytes: 2_497_281_312,
         sha256: "f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a",
@@ -47,6 +52,8 @@ pub static MODELS: [WriterModel; 12] = [
     WriterModel {
         id: "qwen3-0.6b",
         name: "Qwen3 0.6B",
+        tag: "Fast",
+        ram_gb: 4,
         url: "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf",
         bytes: 396_705_472,
         sha256: "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
@@ -58,6 +65,8 @@ pub static MODELS: [WriterModel; 12] = [
     WriterModel {
         id: "gemma-3-1b",
         name: "Gemma 3 1B",
+        tag: "Fast",
+        ram_gb: 4,
         url: "https://huggingface.co/unsloth/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf",
         bytes: 806_058_272,
         sha256: "8270790f3ab69fdfe860b7b64008d9a19986d8df7e407bb018184caa08798ebd",
@@ -69,6 +78,8 @@ pub static MODELS: [WriterModel; 12] = [
     WriterModel {
         id: "llama-3.2-1b",
         name: "Llama 3.2 1B",
+        tag: "Fast",
+        ram_gb: 4,
         url: "https://huggingface.co/unsloth/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf",
         bytes: 807_694_368,
         sha256: "3f5a22426976ab26cfe84dba63c1d08391717abb1af893e10f1b2968d862dcc1",
@@ -80,6 +91,8 @@ pub static MODELS: [WriterModel; 12] = [
     WriterModel {
         id: "qwen3-1.7b",
         name: "Qwen3 1.7B",
+        tag: "Fast",
+        ram_gb: 4,
         url: "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf",
         bytes: 1_107_409_472,
         sha256: "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
@@ -91,6 +104,8 @@ pub static MODELS: [WriterModel; 12] = [
     WriterModel {
         id: "llama-3.2-3b",
         name: "Llama 3.2 3B",
+        tag: "Balanced",
+        ram_gb: 6,
         url: "https://huggingface.co/unsloth/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf",
         bytes: 2_019_377_600,
         sha256: "6c99cc00ae910f6a532a80022cb4bc1939094527a089c29294b841c0bd87f74d",
@@ -102,6 +117,8 @@ pub static MODELS: [WriterModel; 12] = [
     WriterModel {
         id: "phi-4-mini",
         name: "Phi-4 mini",
+        tag: "Balanced",
+        ram_gb: 8,
         url: "https://huggingface.co/unsloth/Phi-4-mini-instruct-GGUF/resolve/main/Phi-4-mini-instruct-Q4_K_M.gguf",
         bytes: 2_491_874_272,
         sha256: "88c00229914083cd112853aab84ed51b87bdf6b9ce42f532d8c85c7c63b1730a",
@@ -113,6 +130,8 @@ pub static MODELS: [WriterModel; 12] = [
     WriterModel {
         id: "gemma-3-4b",
         name: "Gemma 3 4B",
+        tag: "Vision",
+        ram_gb: 8,
         url: "https://huggingface.co/unsloth/gemma-3-4b-it-GGUF/resolve/main/gemma-3-4b-it-Q4_K_M.gguf",
         bytes: 2_489_894_016,
         sha256: "04a43a22e8d2003deda5acc262f68ec1005fa76c735a9962a8c77042a74a7d19",
@@ -129,6 +148,8 @@ pub static MODELS: [WriterModel; 12] = [
     WriterModel {
         id: "mistral-7b",
         name: "Mistral 7B Instruct",
+        tag: "Strong",
+        ram_gb: 12,
         url: "https://huggingface.co/bartowski/Mistral-7B-Instruct-v0.3-GGUF/resolve/main/Mistral-7B-Instruct-v0.3-Q4_K_M.gguf",
         bytes: 4_372_812_000,
         sha256: "1270d22c0fbb3d092fb725d4d96c457b7b687a5f5a715abe1e818da303e562b6",
@@ -140,6 +161,8 @@ pub static MODELS: [WriterModel; 12] = [
     WriterModel {
         id: "llama-3.1-8b",
         name: "Llama 3.1 8B",
+        tag: "Strong",
+        ram_gb: 12,
         url: "https://huggingface.co/unsloth/Llama-3.1-8B-Instruct-GGUF/resolve/main/Llama-3.1-8B-Instruct-Q4_K_M.gguf",
         bytes: 4_920_739_200,
         sha256: "b3bdbf23b47d7e6bb791c99b206deb169cd5a96362a9e3399028df2faacdc506",
@@ -151,6 +174,8 @@ pub static MODELS: [WriterModel; 12] = [
     WriterModel {
         id: "gemma-writer",
         name: "Gemma 4 E4B",
+        tag: "Vision + High precision",
+        ram_gb: 16,
         url: "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf",
         bytes: 4_977_171_584,
         sha256: "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87",
@@ -167,6 +192,8 @@ pub static MODELS: [WriterModel; 12] = [
     WriterModel {
         id: "qwen3-8b",
         name: "Qwen3 8B",
+        tag: "Strong",
+        ram_gb: 12,
         url: "https://huggingface.co/unsloth/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf",
         bytes: 5_027_784_512,
         sha256: "120307ba529eb2439d6c430d94104dabd578497bc7bfe7e322b5d9933b449bd4",
@@ -549,13 +576,27 @@ fn server_slot() -> &'static Mutex<Option<Child>> {
     SLOT.get_or_init(|| Mutex::new(None))
 }
 
+fn healthy_head(head: &str) -> bool {
+    head.contains("200") || head.contains("no slot available")
+}
+
 fn healthy() -> bool {
     probe(
         &format!("GET /health HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n"),
-        Duration::from_secs(2),
+        Duration::from_millis(600),
     )
-    .map(|head| head.contains("200") || head.contains("no slot available"))
+    .map(|head| healthy_head(&head))
     .unwrap_or(false)
+}
+
+fn wait_port_free() {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if TcpStream::connect((HOST, PORT)).is_err() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn probe(request: &str, timeout: Duration) -> Result<String, String> {
@@ -608,6 +649,14 @@ fn start(entry: &WriterModel) -> Result<(), String> {
     }
     let window = crate::writer::provider::local_context_window().to_string();
     command.args(["-m"]).arg(&model);
+    if draft_choice(entry.id, installed("qwen3-0.6b").0, total_ram()) {
+        if let Some(draft) = crate::generate::model("qwen3-0.6b") {
+            let path = writer_dir().join(draft.file);
+            if path.is_file() {
+                command.arg("--model-draft").arg(path);
+            }
+        }
+    }
     if let Some(projector) = entry.projector.as_ref() {
         let path = writer_dir().join(projector.file);
         if path.is_file() {
@@ -721,6 +770,7 @@ fn ensure_inner(id: &str) -> Result<(), String> {
     }
     unload_idle();
     stop();
+    wait_port_free();
     start(target)
 }
 
@@ -791,6 +841,25 @@ fn download_pinned(target: &Path, url: &str, bytes: u64, sha256: &str) -> Result
     Ok(())
 }
 
+fn draft_choice(active: &str, draft_installed: bool, ram_bytes: u64) -> bool {
+    active != "qwen3-0.6b" && draft_installed && ram_bytes >= 16 * 1024 * 1024 * 1024
+}
+
+fn total_ram() -> u64 {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut status = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        if unsafe { GlobalMemoryStatusEx(&mut status) }.is_ok() {
+            return status.ullTotalPhys;
+        }
+    }
+    0
+}
+
 fn request_body(system: &str, turns: &[(&str, &str)]) -> String {
     let mut messages = vec![serde_json::json!({ "role": "system", "content": system })];
     for (role, content) in turns {
@@ -807,6 +876,18 @@ fn request_body(system: &str, turns: &[(&str, &str)]) -> String {
     .to_string()
 }
 
+fn request_body_json(system: &str, turns: &[(&str, &str)]) -> String {
+    let mut body: serde_json::Value =
+        serde_json::from_str(&request_body(system, turns)).unwrap_or(serde_json::Value::Null);
+    if let Some(map) = body.as_object_mut() {
+        map.insert(
+            "grammar".to_string(),
+            serde_json::Value::String(crate::writer::grammar::tool_grammar()),
+        );
+    }
+    body.to_string()
+}
+
 pub fn chat(
     system: &str,
     turns: &[(&str, &str)],
@@ -818,7 +899,43 @@ pub fn chat(
     stream(&request_body(system, turns), keep_going, &mut on_token)
 }
 
-fn request_body_vision(system: &str, prompt: &str, image_base64: &str) -> String {
+/// Same as `chat`, with a JSON grammar that keeps tool decisions valid.
+pub fn chat_json(
+    system: &str,
+    turns: &[(&str, &str)],
+    keep_going: impl Fn() -> bool,
+    mut on_token: impl FnMut(&str),
+) -> Result<String, String> {
+    ensure()?;
+    touched();
+    stream(&request_body_json(system, turns), keep_going, &mut on_token)
+}
+
+/// Sends a one-token prompt to load the model and fill the KV cache with the
+/// shared system prefix before the person has finished speaking.
+pub fn warm_prefix(system: &str) -> Result<(), String> {
+    if system.trim().is_empty() {
+        return Ok(());
+    }
+    ensure()?;
+    touched();
+    let body = serde_json::json!({
+        "messages": [
+            { "role": "system", "content": system },
+            { "role": "user", "content": "ok" }
+        ],
+        "stream": true,
+        "cache_prompt": true,
+        "temperature": 0.0,
+        "max_tokens": 1,
+        "chat_template_kwargs": { "enable_thinking": false }
+    })
+    .to_string();
+    stream(&body, || true, &mut |_| {})?;
+    Ok(())
+}
+
+pub(super) fn request_body_vision(system: &str, prompt: &str, image_base64: &str) -> String {
     let image = format!("data:image/jpeg;base64,{image_base64}");
     serde_json::json!({
         "messages": [
@@ -829,6 +946,7 @@ fn request_body_vision(system: &str, prompt: &str, image_base64: &str) -> String
             ]}
         ],
         "stream": true,
+        "cache_prompt": true,
         "temperature": 0.3,
         "max_tokens": 1536,
         "chat_template_kwargs": { "enable_thinking": false }
@@ -951,6 +1069,8 @@ pub fn state() -> serde_json::Value {
             serde_json::json!({
                 "id": item.id,
                 "name": item.name,
+                "tag": item.tag,
+                "ram_gb": item.ram_gb,
                 "note": item.note,
                 "licence": item.licence,
                 "vision": item.projector.is_some(),
@@ -1030,12 +1150,26 @@ fn stream(
     keep_going: impl Fn() -> bool,
     on_token: &mut impl FnMut(&str),
 ) -> Result<String, String> {
+    stream_on(PORT, body, keep_going, on_token)
+}
+
+pub(super) fn stream_on(
+    port: u16,
+    body: &str,
+    keep_going: impl Fn() -> bool,
+    on_token: &mut impl FnMut(&str),
+) -> Result<String, String> {
+    let label = if port == PORT {
+        "the writer"
+    } else {
+        "the screen vision model"
+    };
     let head = format!(
-        "POST /v1/chat/completions HTTP/1.1\r\nHost: {HOST}:{PORT}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: {HOST}:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    let mut stream = TcpStream::connect((HOST, PORT))
-        .map_err(|error| format!("the writer is not answering: {error}"))?;
+    let mut stream = TcpStream::connect((HOST, port))
+        .map_err(|error| format!("{label} is not answering: {error}"))?;
     let _ = stream.set_read_timeout(Some(Duration::from_millis(25)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     stream
@@ -1052,21 +1186,37 @@ fn stream(
         let mut rest = Vec::new();
         let _ = read_line_retry(&mut reader, &mut rest, &|| true);
         return Err(format!(
-            "the writer refused the request: {head}{}",
+            "{label} refused the request: {head}{}",
             String::from_utf8_lossy(&rest)
         ));
     }
     let mut full = String::new();
     loop {
         if !keep_going() {
-            return Err("The writer stopped.".to_string());
+            return Err(format!(
+                "The {} stopped.",
+                if port == PORT {
+                    "writer"
+                } else {
+                    "screen vision model"
+                }
+            ));
         }
         let mut raw = Vec::new();
         match read_line_retry(&mut reader, &mut raw, &keep_going) {
             Ok(0) => break,
             Ok(_) => {}
-            Err(error) if error == "The writer stopped." => return Err(error),
-            Err(error) => return Err(format!("the writer stopped early: {error}")),
+            Err(error) if error == "The writer stopped." => {
+                return Err(format!(
+                    "The {} stopped.",
+                    if port == PORT {
+                        "writer"
+                    } else {
+                        "screen vision model"
+                    }
+                ))
+            }
+            Err(error) => return Err(format!("{label} stopped early: {error}")),
         }
         let line = String::from_utf8_lossy(&raw);
         if let Some(token) = sse_token(&line) {
@@ -1100,11 +1250,52 @@ mod tests {
     }
 
     #[test]
+    fn every_local_model_carries_a_plain_tag_and_ram_need() {
+        for entry in &super::MODELS {
+            assert!(!entry.tag.is_empty(), "{}", entry.id);
+            assert!(entry.ram_gb >= 4, "{}", entry.id);
+        }
+        assert_eq!(
+            super::model("qwen3-0.6b").map(|entry| entry.ram_gb),
+            Some(4)
+        );
+        assert_eq!(
+            super::model("gemma-writer").map(|entry| entry.tag),
+            Some("Vision + High precision")
+        );
+    }
+
+    #[test]
     fn the_model_is_told_not_to_think_first() {
         let body: serde_json::Value =
             serde_json::from_str(&request_body("system", &[("user", "hello")])).unwrap();
         assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
         assert_eq!(body["cache_prompt"], true);
+        assert!(body.get("grammar").is_none());
+        let guarded: serde_json::Value =
+            serde_json::from_str(&super::request_body_json("system", &[("user", "hello")]))
+                .unwrap();
+        let grammar = guarded["grammar"].as_str().unwrap();
+        assert!(grammar.starts_with("root ::= ws (call | callarray) ws"));
+        assert!(grammar.contains("quickarray ::="));
+        assert!(grammar.contains("\"\\\"click_at\\\"\""));
+        assert_eq!(guarded["stream"], true);
+    }
+
+    #[test]
+    fn the_draft_model_only_helps_when_a_tiny_model_fits() {
+        let gb = 1024 * 1024 * 1024;
+        assert!(!super::draft_choice("writer", false, 32 * gb));
+        assert!(!super::draft_choice("writer", true, 8 * gb));
+        assert!(super::draft_choice("writer", true, 16 * gb));
+        assert!(!super::draft_choice("qwen3-0.6b", true, 32 * gb));
+        let vision: serde_json::Value = serde_json::from_str(&super::request_body_vision(
+            "system",
+            "what is this?",
+            "aa==",
+        ))
+        .unwrap();
+        assert_eq!(vision["cache_prompt"], true);
     }
 
     #[test]
@@ -1187,6 +1378,13 @@ mod tests {
         assert_eq!(messages.len(), 4);
         assert_eq!(messages[2]["role"], "assistant");
         assert_eq!(messages[3]["role"], "user");
+    }
+
+    #[test]
+    fn health_accepts_ready_or_busy_headers() {
+        assert!(super::healthy_head("HTTP/1.1 200 OK\r\n"));
+        assert!(super::healthy_head("HTTP/1.1 503 no slot available"));
+        assert!(!super::healthy_head("HTTP/1.1 404 Not Found"));
     }
 
     #[test]
