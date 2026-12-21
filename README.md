@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/banner.png" alt="Murmur: your computer, on voice." width="100%">
+</p>
+
 # Murmur
 
 Murmur is a local-first voice dictation app and desktop assistant for Windows 10 and 11 (x64). It turns speech into clean text in any app, writes at the cursor, and can answer questions about the screen and act in desktop apps with the user's confirmation.
@@ -13,6 +17,14 @@ Murmur is a local-first voice dictation app and desktop assistant for Windows 10
 - **Screen-aware assistance:** control and location questions use the accessibility tree; text questions use Windows OCR; image and video questions can use a local vision model or a vision-capable provider. Murmur can draw temporary annotations and click, type, scroll, drag, switch windows, work with files, and run PowerShell commands with confirmation before risky steps.
 - **Models and providers:** speech recognition runs locally with Parakeet, Whisper, Moonshine, or SenseVoice paths. Text generation can use local GGUF models, Ollama, LM Studio, LocalAI, cloud APIs, or CLI agents.
 - **Privacy:** in local mode, audio, transcripts, and screen pixels stay on the computer. There is no telemetry. The update check to GitHub Releases is the only automatic external request.
+
+## Screenshots
+
+| Home | Dictation | AI Writer |
+| --- | --- | --- |
+| ![Home](docs/images/screenshot-home.png) | ![Dictation](docs/images/screenshot-dictation.png) | ![AI Writer](docs/images/screenshot-ai-writer.png) |
+| **Murmur** | **Cleanup** | **History** |
+| ![Murmur](docs/images/screenshot-murmur.png) | ![Cleanup](docs/images/screenshot-cleanup.png) | ![History](docs/images/screenshot-history.png) |
 
 ## Requirements
 

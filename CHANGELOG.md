@@ -10,7 +10,7 @@ All notable changes to Murmur are documented here. The format follows [Keep a Ch
 
 ### Changed
 
-- README rewritten as a concise project overview with verified setup and verification steps; removed outdated screenshots, marketing images and competitor comparisons from the README.
+- README rewritten as a concise project overview with verified setup and verification steps; removed competitor comparisons and marketing images from the README, and kept the banner and app screenshots.
 - The setup scripts keep only the speech model installers that `setup_models.py` exposes, dropping the unused TTS, translation, speaker and streaming installer code.
 
 ### Fixed
