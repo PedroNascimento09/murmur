@@ -4,6 +4,7 @@ use super::super::events::{self, AgentEvent};
 use super::super::http::{error_json, respond_json, Stream};
 use super::super::session::Session;
 use super::super::{sse, Flow};
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -22,6 +23,94 @@ fn landing_plan(lands: bool, has_text: bool, review: bool, same_window: bool) ->
         return Landing::Draft;
     }
     Landing::Insert
+}
+
+struct CursorStream {
+    window: usize,
+    enabled: bool,
+    tick: u64,
+    pending: String,
+    typed: String,
+    stopped: bool,
+    note: String,
+}
+
+impl CursorStream {
+    fn new(window: Option<usize>, enabled: bool) -> Self {
+        Self {
+            window: window.unwrap_or(0),
+            enabled: enabled && window.is_some(),
+            tick: crate::screen::last_input_tick(),
+            pending: String::new(),
+            typed: String::new(),
+            stopped: false,
+            note: String::new(),
+        }
+    }
+
+    fn front(&self) -> bool {
+        crate::insert::foreground().is_ok_and(|(window, _)| window == self.window)
+    }
+
+    fn write(&mut self, text: &str) -> bool {
+        if self.stopped || text.is_empty() {
+            return false;
+        }
+        if !self.front() {
+            self.stopped = true;
+            self.note = "Typing stopped because the window changed.".to_string();
+            return false;
+        }
+        if crate::screen::last_input_tick() != self.tick {
+            self.stopped = true;
+            self.note = "Typing stopped because you used the keyboard or mouse.".to_string();
+            return false;
+        }
+        if let Err(error) = crate::insert::type_chunk(self.window, text) {
+            self.stopped = true;
+            self.note = error;
+            return false;
+        }
+        self.typed.push_str(text);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        self.tick = crate::screen::last_input_tick();
+        true
+    }
+
+    /// Types complete words as tokens arrive. The unfinished last word waits
+    /// for the next token, or for the final flush when the reply ends.
+    fn push(&mut self, token: &str) {
+        if !self.enabled || self.stopped {
+            return;
+        }
+        self.pending.push_str(token);
+        loop {
+            let trimmed = self.pending.trim_end();
+            let cut = match trimmed.rfind(char::is_whitespace) {
+                Some(at) if !trimmed[..at].is_empty() => {
+                    Some(at + self.pending[at..].chars().next().map_or(1, char::len_utf8))
+                }
+                Some(_) => None,
+                None if self.pending.chars().count() >= 40 => Some(self.pending.len()),
+                None => None,
+            };
+            let Some(cut) = cut else { break };
+            let chunk: String = self.pending.drain(..cut).collect();
+            if !self.write(&chunk) {
+                break;
+            }
+        }
+    }
+
+    fn finish(&mut self) {
+        if !self.enabled || self.stopped {
+            return;
+        }
+        let tail = std::mem::take(&mut self.pending);
+        if !tail.is_empty() {
+            self.write(&tail);
+        }
+    }
 }
 
 pub(super) fn busy() -> bool {
@@ -52,6 +141,9 @@ pub(super) fn agent_state() -> serde_json::Value {
                 .is_some_and(|state| state.status == crate::task::Status::Stopped)
     );
     body["phase"] = serde_json::json!(status.phase);
+    if let Some(detail) = status.detail {
+        body["detail"] = serde_json::json!(detail);
+    }
     if let Some(speech) = status.speech {
         body["speech"] = speech;
     }
@@ -104,6 +196,7 @@ pub(crate) fn route(
             | ("POST", "/write/cancel")
             | ("POST", "/write/confirm")
             | ("POST", "/write/decline")
+            | ("POST", "/eyes/vision/install")
             | ("GET", "/screen/rect")
             | ("GET", "/write/state")
             | ("GET", "/write/discover")
@@ -249,6 +342,54 @@ fn handle(
             }
         }
     }
+    if path == "/eyes/vision/install" {
+        let asked: serde_json::Value =
+            serde_json::from_slice(body).unwrap_or(serde_json::Value::Null);
+        let wanted = asked
+            .get("id")
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .or_else(|| crate::generate::vision::recommended().map(str::to_string));
+        let Some(id) = wanted else {
+            return respond_json(
+                stream,
+                "409 Conflict",
+                &error_json(
+                    "This computer does not have enough memory for a screen vision model. Windows OCR and the accessibility tree still work.",
+                ),
+            )
+            .map(|()| Flow::Serve);
+        };
+        let Some(entry) = crate::generate::vision::profile(&id) else {
+            return respond_json(
+                stream,
+                "404 Not Found",
+                &serde_json::json!({ "error": "there is no screen vision model called that" })
+                    .to_string(),
+            )
+            .map(|()| Flow::Serve);
+        };
+        if crate::generate::download_active() || crate::models::installing().is_some() {
+            return respond_json(
+                stream,
+                "409 Conflict",
+                &serde_json::json!({ "error": "another download is already running" }).to_string(),
+            )
+            .map(|()| Flow::Serve);
+        }
+        let target = entry.id;
+        std::thread::spawn(move || {
+            let _ = crate::generate::vision::install(target);
+        });
+        return respond_json(
+            stream,
+            "202 Accepted",
+            &serde_json::json!({ "started": true, "id": target }).to_string(),
+        )
+        .map(|()| Flow::Serve);
+    }
     if path == "/screen/rect" {
         let asked = crate::screen::pending_rect();
         return match asked {
@@ -327,6 +468,11 @@ fn handle(
     let lands = at_cursor && crate::writer::writes_at_cursor(&text);
     let review = crate::config::load().writer_review;
     let target_window = session.captured_window();
+    let mode = crate::config::load().insert_mode;
+    let same_front = target_window
+        .is_some_and(|window| crate::insert::foreground().is_ok_and(|(front, _)| front == window));
+    let can_stream = lands && !review && mode == "type" && same_front;
+    let cursor = RefCell::new(CursorStream::new(target_window, can_stream));
     let (sender, receiver) = events::channel();
     let keep = Arc::new(AtomicBool::new(true));
     let turn = crate::coordinator::StartTurn {
@@ -350,7 +496,10 @@ fn handle(
             false,
         ),
         AgentEvent::Step(step) => (serde_json::json!({ "step": step }).to_string(), false),
-        AgentEvent::Token(token) => (serde_json::json!({ "token": token }).to_string(), false),
+        AgentEvent::Token(token) => {
+            cursor.borrow_mut().push(token);
+            (serde_json::json!({ "token": token }).to_string(), false)
+        }
         AgentEvent::State(state) => (
             serde_json::json!({ "state": state, "done": false }).to_string(),
             false,
@@ -376,19 +525,47 @@ fn handle(
             if !action.is_empty() {
                 answer["action"] = serde_json::json!(action);
             } else {
-                let same_window = target_window.is_some()
-                    && crate::insert::foreground()
-                        .is_ok_and(|(window, _)| Some(window) == target_window);
-                match landing_plan(lands, !full.trim().is_empty(), review, same_window) {
-                    Landing::Insert => match session.insert_text(full.trim(), "", 0) {
-                        Ok(()) => answer["inserted"] = serde_json::json!(true),
-                        Err(error) => {
-                            answer["draft"] = serde_json::json!(true);
-                            answer["insert_note"] = serde_json::json!(error);
-                        }
-                    },
-                    Landing::Draft => answer["draft"] = serde_json::json!(true),
-                    Landing::Skip => {}
+                let mut live = cursor.borrow_mut();
+                live.finish();
+                let enabled = live.enabled;
+                let typed = live.typed.clone();
+                let stopped = live.stopped;
+                let note = live.note.clone();
+                let window = live.window;
+                drop(live);
+                if enabled && !typed.is_empty() && stopped {
+                    crate::insert::record_stream(window, &typed);
+                    answer["streamed"] = serde_json::json!(true);
+                    answer["draft"] = serde_json::json!(true);
+                    answer["insert_note"] = serde_json::json!(note);
+                } else if enabled && !typed.is_empty() {
+                    crate::insert::record_stream(window, full.trim());
+                    answer["streamed"] = serde_json::json!(true);
+                    if typed.trim_end() == full.trim_end() {
+                        answer["inserted"] = serde_json::json!(true);
+                    } else {
+                        answer["draft"] = serde_json::json!(true);
+                        answer["insert_note"] =
+                            serde_json::json!("The typed draft and the final text differ.");
+                    }
+                } else if enabled && stopped {
+                    answer["draft"] = serde_json::json!(true);
+                    answer["insert_note"] = serde_json::json!(note);
+                } else {
+                    let same_window = target_window.is_some()
+                        && crate::insert::foreground()
+                            .is_ok_and(|(window, _)| Some(window) == target_window);
+                    match landing_plan(lands, !full.trim().is_empty(), review, same_window) {
+                        Landing::Insert => match session.insert_text(full.trim(), "", 0) {
+                            Ok(()) => answer["inserted"] = serde_json::json!(true),
+                            Err(error) => {
+                                answer["draft"] = serde_json::json!(true);
+                                answer["insert_note"] = serde_json::json!(error);
+                            }
+                        },
+                        Landing::Draft => answer["draft"] = serde_json::json!(true),
+                        Landing::Skip => {}
+                    }
                 }
             }
             (answer.to_string(), true)
