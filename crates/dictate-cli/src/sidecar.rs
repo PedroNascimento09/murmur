@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
@@ -24,10 +24,25 @@ const DECLARED_LATENCY_MS: u32 = 1_500;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 const LONG_REQUEST_TIMEOUT: Duration = Duration::from_secs(3_600);
 
+#[derive(Clone)]
+enum Origin {
+    Binary {
+        engine: std::path::PathBuf,
+        models: std::path::PathBuf,
+    },
+    Python {
+        python: String,
+        models: std::path::PathBuf,
+        dir: std::path::PathBuf,
+    },
+}
+
 pub struct SidecarEngine {
     child: Child,
     stdin: ChildStdin,
     stdout: Receiver<String>,
+    origin: Origin,
+    warmup: bool,
     id: String,
     sample_rate: u32,
     seq: u64,
@@ -73,23 +88,12 @@ impl SidecarEngine {
     }
 
     fn spawn_binary(engine: &Path, models: &Path, warmup: bool) -> Result<Self, EngineError> {
-        let mut command = Command::new(engine);
-        command
-            .env("DICTATE_MODELS_DIR", models)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
-        if !warmup {
-            command.env("DICTATE_CASCADE_WARMUP", "0");
-        }
-        for (name, value) in recogniser_environment() {
-            command.env(name, value);
-        }
-        crate::quiet::hide(&mut command);
-        let child = command.spawn().map_err(|error| {
-            EngineError::Unavailable(format!("cannot start {}: {error}", engine.display()))
-        })?;
-        Self::handshake(child)
+        let origin = Origin::Binary {
+            engine: engine.to_path_buf(),
+            models: models.to_path_buf(),
+        };
+        let child = Self::launch(&origin, warmup)?;
+        Self::handshake(child, origin, warmup)
     }
 
     fn spawn_python(
@@ -98,12 +102,29 @@ impl SidecarEngine {
         models: &Path,
         warmup: bool,
     ) -> Result<Self, EngineError> {
-        let python = discovery::quiet_python(python);
-        let mut command = Command::new(&python);
+        let origin = Origin::Python {
+            python: discovery::quiet_python(python),
+            models: models.to_path_buf(),
+            dir: script_dir.to_path_buf(),
+        };
+        let child = Self::launch(&origin, warmup)?;
+        Self::handshake(child, origin, warmup)
+    }
+
+    fn launch(origin: &Origin, warmup: bool) -> Result<Child, EngineError> {
+        let mut command = match origin {
+            Origin::Binary { engine, .. } => Command::new(engine),
+            Origin::Python { python, dir, .. } => {
+                let mut command = Command::new(python);
+                command.arg("serve.py").current_dir(dir);
+                command
+            }
+        };
+        let models = match origin {
+            Origin::Binary { models, .. } | Origin::Python { models, .. } => models,
+        };
         command
-            .arg("serve.py")
             .env("DICTATE_MODELS_DIR", models)
-            .current_dir(script_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
@@ -113,18 +134,66 @@ impl SidecarEngine {
         for (name, value) in recogniser_environment() {
             command.env(name, value);
         }
-        crate::config::apply_huggingface(&mut command);
+        if matches!(origin, Origin::Python { .. }) {
+            crate::config::apply_huggingface(&mut command);
+        }
         crate::quiet::hide(&mut command);
-        let child = command.spawn().map_err(|error| {
-            EngineError::Unavailable(format!(
-                "cannot start {python} in {}: {error}",
-                script_dir.display()
-            ))
-        })?;
-        Self::handshake(child)
+        command
+            .spawn()
+            .map_err(|error| EngineError::Unavailable(format!("cannot start the engine: {error}")))
     }
 
-    fn handshake(mut child: Child) -> Result<Self, EngineError> {
+    fn restart(&mut self) -> Result<(), EngineError> {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let child = Self::launch(&self.origin, self.warmup)?;
+        let fresh = Self::handshake(child, self.origin.clone(), self.warmup)?;
+        *self = fresh;
+        Ok(())
+    }
+
+    fn quick_health(&mut self) -> bool {
+        if !matches!(self.child.try_wait(), Ok(None)) {
+            return false;
+        }
+        if self
+            .stdin
+            .write_all(b"{\"op\":\"hello\"}\n")
+            .and_then(|()| self.stdin.flush())
+            .is_err()
+        {
+            return false;
+        }
+        let deadline = Instant::now() + Duration::from_millis(600);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            match self.stdout.recv_timeout(left) {
+                Ok(line) => {
+                    if let Ok(answer) = serde_json::from_str::<Response>(&line) {
+                        if answer.op == "hello" {
+                            return true;
+                        }
+                        if answer.op == "error" {
+                            return false;
+                        }
+                    }
+                }
+                Err(_) => return false,
+            }
+        }
+    }
+
+    fn watchdog(&mut self) -> Result<(), EngineError> {
+        if self.quick_health() {
+            return Ok(());
+        }
+        self.restart()
+    }
+
+    fn handshake(mut child: Child, origin: Origin, warmup: bool) -> Result<Self, EngineError> {
         let stdin = child
             .stdin
             .take()
@@ -154,6 +223,8 @@ impl SidecarEngine {
             child,
             stdin,
             stdout: receiver,
+            origin,
+            warmup,
             id: "sidecar".to_string(),
             sample_rate: 16_000,
             seq: 0,
@@ -189,6 +260,7 @@ impl SidecarEngine {
         samples: &[f32],
         segment: f32,
     ) -> Result<Vec<StreamEvent>, EngineError> {
+        self.watchdog()?;
         self.seq += 1;
         let response = self.request(&WindowRequest {
             op: "stream",
@@ -219,6 +291,7 @@ impl SidecarEngine {
     }
 
     pub fn dictate_timed(&mut self, pcm16: &[u8]) -> Result<(String, Vec<Word>), EngineError> {
+        self.watchdog()?;
         self.seq += 1;
         let response = self.request(&Request {
             op: "dictate",
@@ -242,6 +315,7 @@ impl SidecarEngine {
         target: Option<&str>,
         clean: Option<&str>,
     ) -> Result<(String, String), EngineError> {
+        self.watchdog()?;
         self.seq += 1;
         let response = self.request(&Request {
             op: "write",
@@ -266,6 +340,7 @@ impl SidecarEngine {
         if text.trim().is_empty() {
             return Err(EngineError::Rejected("text must not be empty".to_string()));
         }
+        self.watchdog()?;
         self.seq += 1;
         let response = self.request(&CleanRequest {
             op: "clean",
@@ -356,6 +431,7 @@ impl SidecarEngine {
         op: &str,
         pcm16: Option<String>,
     ) -> Result<Vec<StreamEvent>, EngineError> {
+        self.watchdog()?;
         let response = self.request(&Request {
             op,
             seq: Some(self.seq),
@@ -381,6 +457,7 @@ impl SidecarEngine {
         let expected = value.get("seq").and_then(serde_json::Value::as_u64);
         let timeout = match value.get("op").and_then(serde_json::Value::as_str) {
             Some("dictate" | "write" | "clean") => LONG_REQUEST_TIMEOUT,
+            Some("hello") => Duration::from_secs(5),
             _ => REQUEST_TIMEOUT,
         };
         let mut line = serde_json::to_string(&value)
