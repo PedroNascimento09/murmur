@@ -168,7 +168,26 @@ pub struct Config {
     /// Seconds an on-screen annotation stays before it fades out, 2 to 60.
     #[serde(default = "default_annotation_seconds")]
     pub annotation_seconds: u32,
+    /// Murmur may show a short help note when a window shows an error or opens
+    /// again; off keeps the screen quiet.
+    #[serde(default = "default_enabled")]
+    pub show_tips: bool,
+    /// `normal` glides the pointer visibly to each click; `fast` moves it in
+    /// the shortest time that still reaches hover targets.
+    #[serde(default)]
+    pub cursor_speed: String,
+    /// Uses UI Automation patterns to act on controls without moving the
+    /// pointer or taking focus from the window in front.
+    #[serde(default)]
+    pub silent_actions: bool,
+    /// Reads short Murmur replies aloud with the local Windows speech engine.
+    #[serde(default)]
+    pub voice_replies: bool,
     pub manage_memory: bool,
+    /// Per-process tone rules, keyed by the process name in lower case, for
+    /// example `outlook.exe` -> `formal`; empty or `off` turns the rule off.
+    #[serde(default)]
+    pub app_styles: BTreeMap<String, String>,
     pub policies: BTreeMap<String, u32>,
     pub models_dir: String,
     pub intelligence: Intelligence,
@@ -271,7 +290,12 @@ impl Default for Config {
             writer: false,
             writer_review: false,
             annotation_seconds: default_annotation_seconds(),
+            show_tips: true,
+            cursor_speed: "normal".to_string(),
+            silent_actions: false,
+            voice_replies: false,
             manage_memory: true,
+            app_styles: BTreeMap::new(),
             policies: BTreeMap::new(),
             models_dir: String::new(),
             intelligence: Intelligence::default(),

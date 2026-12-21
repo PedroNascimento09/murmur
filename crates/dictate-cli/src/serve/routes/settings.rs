@@ -136,6 +136,30 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
                     config.style = style;
                 }
             }
+            "app_styles" => {
+                let Some(map) = value.as_object() else {
+                    return fail(stream, "400 Bad Request", "app_styles must be an object");
+                };
+                let mut updated = std::collections::BTreeMap::new();
+                for (process, style) in map {
+                    let key = process.trim().to_ascii_lowercase();
+                    let Some(text) = style.as_str() else {
+                        return fail(stream, "400 Bad Request", "app style values must be text");
+                    };
+                    let chosen = text.trim().to_ascii_lowercase();
+                    if key.is_empty() || !crate::style::is_app_value(&chosen) {
+                        return fail(
+                            stream,
+                            "400 Bad Request",
+                            "app_styles needs process names with formal, casual, excited, technical or off",
+                        );
+                    }
+                    if !chosen.is_empty() {
+                        updated.insert(key, chosen);
+                    }
+                }
+                config.app_styles = updated;
+            }
             "shortcut" | "hands_free" | "command" | "undo" => {
                 if let Some(text) = value.as_str() {
                     if let Err(message) = dictate_core::Shortcut::parse(text) {
@@ -199,6 +223,19 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
             "writer_vision" => {
                 if let Some(text) = value.as_str() {
                     config.writer_vision = text.trim().to_ascii_lowercase();
+                }
+            }
+            "cursor_speed" => {
+                if let Some(text) = value.as_str() {
+                    let text = text.trim().to_ascii_lowercase();
+                    if !["normal", "fast"].contains(&text.as_str()) {
+                        return fail(
+                            stream,
+                            "400 Bad Request",
+                            "cursor_speed needs normal or fast",
+                        );
+                    }
+                    config.cursor_speed = text;
                 }
             }
             "writer_api_key" => {
@@ -265,7 +302,8 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
             | "mute_playing" | "tap_records" | "live_type" | "start_hidden"
             | "dictation_enabled" | "remove_fillers" | "apply_corrections"
             | "preserve_technical" | "echo_cancel" | "compact_island" | "writer"
-            | "writer_review" | "writer_actions" | "manage_memory" | "onboarding_done" => {
+            | "writer_review" | "writer_actions" | "manage_memory" | "onboarding_done"
+            | "show_tips" | "voice_replies" | "silent_actions" => {
                 if let Some(flag) = value.as_bool() {
                     match key.as_str() {
                         "auto_language" => config.auto_language = flag,
@@ -286,6 +324,9 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
                         "writer" => config.writer = flag,
                         "writer_review" => config.writer_review = flag,
                         "writer_actions" => config.writer_actions = flag,
+                        "show_tips" => config.show_tips = flag,
+                        "voice_replies" => config.voice_replies = flag,
+                        "silent_actions" => config.silent_actions = flag,
                         "onboarding_done" => config.onboarding_done = flag,
                         _ => config.manage_memory = flag,
                     }
