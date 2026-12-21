@@ -251,6 +251,14 @@ fn dense_ids_skip_hidden_and_duplicate_controls_and_resolve_by_number() {
 }
 
 #[test]
+fn wheel_scroll_matches_the_direction_and_size() {
+    assert_eq!(wheel_delta(Way::Up, false), (false, 120));
+    assert_eq!(wheel_delta(Way::Down, true), (false, -480));
+    assert_eq!(wheel_delta(Way::Left, false), (true, -120));
+    assert_eq!(wheel_delta(Way::Right, true), (true, 480));
+}
+
+#[test]
 fn the_screen_text_includes_the_document_text() {
     let screen = Screen {
         title: "Notes".to_string(),
@@ -354,7 +362,7 @@ fn a_readback_confirmation_names_the_text_that_landed() {
 }
 
 #[test]
-fn only_navigation_keys_are_pressed() {
+fn keys_and_combinations_are_read_in_generic_form() {
     for (asked, label) in [
         ("tab", "Tab"),
         (" Tab ", "Tab"),
@@ -367,20 +375,32 @@ fn only_navigation_keys_are_pressed() {
         ("home", "Home"),
         ("end", "End"),
         ("backspace", "Backspace"),
+        ("enter", "Enter"),
+        ("return", "Enter"),
+        ("delete", "Delete"),
+        ("space", "Space"),
+        ("ctrl+a", "Ctrl+A"),
+        ("Control + Shift + Esc", "Ctrl+Shift+Escape"),
+        ("alt+f4", "Alt+F4"),
+        ("win+r", "Win+R"),
+        ("ctrl+shift+tab", "Ctrl+Shift+Tab"),
+        ("f5", "F5"),
+        ("ctrl+0", "Ctrl+0"),
+        ("ctrl+v", "Ctrl+V"),
     ] {
         assert_eq!(key_of(asked).unwrap().label, label, "{asked}");
     }
-    for refused in ["enter", "return", "delete", "ctrl+w", "alt+f4", "", "space"] {
+    for refused in ["", "ctrl+", "ctrl+banana", "hyper+a", "ctrl+ctrl+a"] {
         assert!(key_of(refused).is_err(), "{refused} should be refused");
     }
 }
 
 #[test]
-fn a_key_refusal_names_what_dictate_presses() {
-    let reason = key_of("enter").unwrap_err();
+fn a_key_refusal_explains_the_accepted_keys() {
+    let reason = key_of("banana").unwrap_err();
     assert!(reason.contains("does not press"));
-    assert!(reason.contains("Tab"));
-    assert!(reason.contains("never Enter"));
+    assert!(reason.contains("Ctrl"));
+    assert!(reason.contains("letters"));
 }
 
 #[test]

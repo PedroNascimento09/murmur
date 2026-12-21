@@ -95,7 +95,7 @@ fn revert(step: &Step) -> Result<String, String> {
                 .map(|(handle, _)| handle)
                 .filter(|handle| *handle != 0)
                 .unwrap_or(*window);
-            crate::insert::press_key(front, 0x1B, false)?;
+            crate::insert::press_key(front, 0x1B, crate::insert::KeyModifiers::default())?;
             Ok("dialog".to_string())
         }
     }

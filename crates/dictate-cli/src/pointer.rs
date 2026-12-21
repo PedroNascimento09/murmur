@@ -3,9 +3,6 @@
 //! overlay window can draw Murmur's own cursor instead of the system pointer.
 
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
-
-const VISIBLE_FOR: Duration = Duration::from_millis(1200);
 
 struct Pointer {
     x: i32,
@@ -14,7 +11,6 @@ struct Pointer {
     pulse: u64,
     label: &'static str,
     visible: bool,
-    at: Instant,
 }
 
 static POINTER: Mutex<Option<Pointer>> = Mutex::new(None);
@@ -28,10 +24,8 @@ fn update(change: impl FnOnce(&mut Pointer)) {
             pulse: 0,
             label: "Murmur",
             visible: false,
-            at: Instant::now(),
         });
         change(pointer);
-        pointer.at = Instant::now();
     }
 }
 
@@ -72,7 +66,7 @@ pub fn hide() {
 pub fn snapshot() -> serde_json::Value {
     let pointer = POINTER.lock().ok().and_then(|slot| {
         slot.as_ref().map(|pointer| {
-            let visible = pointer.visible && pointer.at.elapsed() < VISIBLE_FOR;
+            let visible = pointer.visible;
             (
                 pointer.x,
                 pointer.y,
@@ -105,7 +99,7 @@ pub fn snapshot() -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{down, hide, move_to, snapshot};
+    use super::{down, hide, move_to, show_at, snapshot};
 
     #[test]
     fn the_pointer_snapshot_tracks_moves_presses_and_hiding() {
@@ -121,6 +115,13 @@ mod tests {
         assert_eq!(pressed["pulse"].as_u64().unwrap_or(0), before + 1);
         down(false);
         assert_eq!(snapshot()["down"], false);
+        hide();
+        assert_eq!(snapshot()["visible"], false);
+        show_at(300, 240);
+        let shown = snapshot();
+        assert_eq!(shown["visible"], true);
+        assert_eq!(shown["x"], 300);
+        assert_eq!(shown["y"], 240);
         hide();
         assert_eq!(snapshot()["visible"], false);
     }

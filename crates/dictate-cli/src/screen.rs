@@ -270,14 +270,14 @@ pub fn click(window: usize, name: &str) -> Result<String, String> {
     click_with(window, name, crate::config::load().silent_actions)
 }
 
-fn guard_control(control: &Control) -> Result<(), String> {
+fn control_label(control: &Control) -> String {
     let kind = if control.kind.trim().is_empty() {
         "control".to_string()
     } else {
         control.kind.trim().to_string()
     };
     let mut chars = kind.chars();
-    let label = match chars.next() {
+    match chars.next() {
         Some(first) => format!(
             "{}{} \"{}\"",
             first.to_uppercase(),
@@ -285,7 +285,11 @@ fn guard_control(control: &Control) -> Result<(), String> {
             control.name
         ),
         None => format!("Control \"{}\"", control.name),
-    };
+    }
+}
+
+fn guard_control(control: &Control) -> Result<(), String> {
+    let label = control_label(control);
     if !control.enabled {
         return Err(format!("{label} is currently disabled."));
     }
@@ -309,8 +313,11 @@ fn check_actionable(window: usize, reference: &str) -> Result<(), String> {
         .iter()
         .filter(|control| fold(&control.name) == folded)
         .collect();
-    if matches.len() == 1 {
-        guard_control(matches[0])?;
+    if matches.len() == 1 && !matches[0].enabled {
+        return Err(format!(
+            "{} is currently disabled.",
+            control_label(matches[0])
+        ));
     }
     Ok(())
 }
@@ -1022,73 +1029,64 @@ impl Way {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Key {
-    pub label: &'static str,
+    pub label: String,
     pub vk: u16,
-    pub shift: bool,
+    pub mods: crate::insert::KeyModifiers,
 }
 
-const KEYS: &[Key] = &[
-    Key {
-        label: "Tab",
-        vk: 0x09,
-        shift: false,
-    },
-    Key {
-        label: "Shift+Tab",
-        vk: 0x09,
-        shift: true,
-    },
-    Key {
-        label: "Up",
-        vk: 0x26,
-        shift: false,
-    },
-    Key {
-        label: "Down",
-        vk: 0x28,
-        shift: false,
-    },
-    Key {
-        label: "Left",
-        vk: 0x25,
-        shift: false,
-    },
-    Key {
-        label: "Right",
-        vk: 0x27,
-        shift: false,
-    },
-    Key {
-        label: "Page Up",
-        vk: 0x21,
-        shift: false,
-    },
-    Key {
-        label: "Page Down",
-        vk: 0x22,
-        shift: false,
-    },
-    Key {
-        label: "Home",
-        vk: 0x24,
-        shift: false,
-    },
-    Key {
-        label: "End",
-        vk: 0x23,
-        shift: false,
-    },
-    Key {
-        label: "Backspace",
-        vk: 0x08,
-        shift: false,
-    },
-];
+const KEY_LIST: &str = "letters, digits, F1 to F12, Tab, Enter, Escape, Space, Backspace, Delete, Insert, Home, End, Page Up, Page Down, the arrow keys, and combinations with Ctrl, Alt, Shift or Win";
 
-const KEY_LIST: &str =
-    "Tab, Shift+Tab, the arrow keys, Page Up, Page Down, Home, End and Backspace";
+fn key_name(name: &str) -> Option<(u16, String)> {
+    const NAMED: &[(&str, u16, &str)] = &[
+        ("tab", 0x09, "Tab"),
+        ("enter", 0x0D, "Enter"),
+        ("return", 0x0D, "Enter"),
+        ("escape", 0x1B, "Escape"),
+        ("esc", 0x1B, "Escape"),
+        ("space", 0x20, "Space"),
+        ("spacebar", 0x20, "Space"),
+        ("backspace", 0x08, "Backspace"),
+        ("delete", 0x2E, "Delete"),
+        ("del", 0x2E, "Delete"),
+        ("insert", 0x2D, "Insert"),
+        ("ins", 0x2D, "Insert"),
+        ("home", 0x24, "Home"),
+        ("end", 0x23, "End"),
+        ("pageup", 0x21, "Page Up"),
+        ("pgup", 0x21, "Page Up"),
+        ("pagedown", 0x22, "Page Down"),
+        ("pgdn", 0x22, "Page Down"),
+        ("up", 0x26, "Up"),
+        ("down", 0x28, "Down"),
+        ("left", 0x25, "Left"),
+        ("right", 0x27, "Right"),
+    ];
+    if let Some((_, vk, label)) = NAMED.iter().find(|(key, _, _)| *key == name) {
+        return Some((*vk, (*label).to_string()));
+    }
+    if let Some(rest) = name.strip_prefix('f') {
+        if let Ok(number) = rest.parse::<u16>() {
+            if (1..=12).contains(&number) {
+                let vk = 0x70 + number - 1;
+                return Some((vk, format!("F{number}")));
+            }
+        }
+    }
+    let bytes = name.as_bytes();
+    if bytes.len() == 1 {
+        let ch = bytes[0];
+        if ch.is_ascii_lowercase() {
+            let upper = ch.to_ascii_uppercase();
+            return Some((u16::from(upper), (upper as char).to_string()));
+        }
+        if ch.is_ascii_digit() {
+            return Some((u16::from(ch), (ch as char).to_string()));
+        }
+    }
+    None
+}
 
 pub fn key_of(keys: &str) -> Result<Key, String> {
     let folded: String = keys
@@ -1102,20 +1100,51 @@ pub fn key_of(keys: &str) -> Result<Key, String> {
             "press_key needs a key. Dictate presses {KEY_LIST}."
         ));
     }
-    KEYS.iter()
-        .copied()
-        .find(|key| {
-            let label: String = key
-                .label
-                .chars()
-                .filter(|character| !character.is_whitespace())
-                .collect::<String>()
-                .to_ascii_lowercase();
-            label == folded
-        })
-        .ok_or_else(|| {
-            format!("Dictate does not press \"{keys}\". It presses {KEY_LIST}, and never Enter, Delete or a shortcut.")
-        })
+    let parts: Vec<&str> = folded.split('+').collect();
+    if parts.iter().any(|part| part.is_empty()) {
+        return Err(format!(
+            "press_key does not understand \"{keys}\". Use a key or a combination like ctrl+a. Dictate presses {KEY_LIST}."
+        ));
+    }
+    let main = parts[parts.len() - 1];
+    let mut mods = crate::insert::KeyModifiers::default();
+    for modifier in &parts[..parts.len() - 1] {
+        let slot = match *modifier {
+            "ctrl" | "control" => &mut mods.ctrl,
+            "alt" | "option" => &mut mods.alt,
+            "shift" => &mut mods.shift,
+            "win" | "windows" | "meta" | "super" | "cmd" => &mut mods.win,
+            _ => {
+                return Err(format!(
+                    "press_key does not understand the modifier \"{modifier}\" in \"{keys}\". Use ctrl, alt, shift or win."
+                ));
+            }
+        };
+        if *slot {
+            return Err(format!("press_key lists a modifier twice in \"{keys}\"."));
+        }
+        *slot = true;
+    }
+    let Some((vk, name)) = key_name(main) else {
+        return Err(format!(
+            "press_key does not press \"{keys}\". Dictate presses {KEY_LIST}."
+        ));
+    };
+    let mut label = String::new();
+    if mods.ctrl {
+        label.push_str("Ctrl+");
+    }
+    if mods.alt {
+        label.push_str("Alt+");
+    }
+    if mods.shift {
+        label.push_str("Shift+");
+    }
+    if mods.win {
+        label.push_str("Win+");
+    }
+    label.push_str(&name);
+    Ok(Key { label, vk, mods })
 }
 
 pub fn way_of(direction: &str) -> Result<Way, String> {
@@ -1135,7 +1164,7 @@ pub fn press_key(window: usize, keys: &str) -> Result<String, String> {
     if !platform::front(window) {
         return Err(NOT_FRONT.to_string());
     }
-    crate::insert::press_key(window, key.vk, key.shift)?;
+    crate::insert::press_key(window, key.vk, key.mods)?;
     invalidate();
     Ok(format!("Pressed {}.", key.label))
 }
@@ -1147,35 +1176,35 @@ pub fn reflex_key(window: usize, key: crate::reflex::Key) -> Result<String, Stri
     }
     let label = match key {
         Key::Left => {
-            crate::insert::press_key(window, 0x25, false)?;
+            crate::insert::press_key(window, 0x25, crate::insert::KeyModifiers::default())?;
             "Left"
         }
         Key::Right => {
-            crate::insert::press_key(window, 0x27, false)?;
+            crate::insert::press_key(window, 0x27, crate::insert::KeyModifiers::default())?;
             "Right"
         }
         Key::Up => {
-            crate::insert::press_key(window, 0x26, false)?;
+            crate::insert::press_key(window, 0x26, crate::insert::KeyModifiers::default())?;
             "Up"
         }
         Key::Down => {
-            crate::insert::press_key(window, 0x28, false)?;
+            crate::insert::press_key(window, 0x28, crate::insert::KeyModifiers::default())?;
             "Down"
         }
         Key::PageUp => {
-            crate::insert::press_key(window, 0x21, false)?;
+            crate::insert::press_key(window, 0x21, crate::insert::KeyModifiers::default())?;
             "Page Up"
         }
         Key::PageDown => {
-            crate::insert::press_key(window, 0x22, false)?;
+            crate::insert::press_key(window, 0x22, crate::insert::KeyModifiers::default())?;
             "Page Down"
         }
         Key::Backspace => {
-            crate::insert::press_key(window, 0x08, false)?;
+            crate::insert::press_key(window, 0x08, crate::insert::KeyModifiers::default())?;
             "Backspace"
         }
         Key::Delete => {
-            crate::insert::press_key(window, 0x2E, false)?;
+            crate::insert::press_key(window, 0x2E, crate::insert::KeyModifiers::default())?;
             "Delete"
         }
         Key::Enter => {
@@ -1183,7 +1212,7 @@ pub fn reflex_key(window: usize, key: crate::reflex::Key) -> Result<String, Stri
             "Enter"
         }
         Key::Escape => {
-            crate::insert::press_key(window, 0x1B, false)?;
+            crate::insert::press_key(window, 0x1B, crate::insert::KeyModifiers::default())?;
             "Escape"
         }
     };
@@ -1194,6 +1223,24 @@ pub fn reflex_key(window: usize, key: crate::reflex::Key) -> Result<String, Stri
 #[cfg(test)]
 pub fn scroll(window: usize, direction: &str, amount: u32) -> Result<String, String> {
     scroll_cooperative(window, direction, amount, &|| true)
+}
+
+fn scroll_steps(amount: u32) -> (bool, u32) {
+    if amount >= 5 {
+        (true, 1)
+    } else {
+        (false, amount)
+    }
+}
+
+fn wheel_delta(way: Way, large: bool) -> (bool, i32) {
+    let delta = if large { 480 } else { 120 };
+    match way {
+        Way::Up => (false, delta),
+        Way::Down => (false, -delta),
+        Way::Left => (true, -delta),
+        Way::Right => (true, delta),
+    }
 }
 
 pub fn scroll_cooperative(
@@ -1210,11 +1257,7 @@ pub fn scroll_cooperative(
     if !platform::front(window) {
         return Err(NOT_FRONT.to_string());
     }
-    let (large, times) = if amount >= 5 {
-        (true, 1)
-    } else {
-        (false, amount)
-    };
+    let (large, times) = scroll_steps(amount);
     for _ in 0..times {
         if !keep_going() {
             return Err("Stopped scrolling.".to_string());
@@ -1223,6 +1266,44 @@ pub fn scroll_cooperative(
             return Err(NOT_FRONT.to_string());
         }
         answer(move || platform::scroll(window, way, large))?;
+    }
+    if !keep_going() {
+        return Err("Stopped scrolling.".to_string());
+    }
+    invalidate();
+    Ok(format!("Scrolled {}.", way.label()))
+}
+
+pub fn scroll_wheel_cooperative(
+    window: usize,
+    direction: &str,
+    amount: u32,
+    keep_going: &dyn Fn() -> bool,
+) -> Result<String, String> {
+    let way = way_of(direction)?;
+    let amount = amount.clamp(1, MAX_SCROLL);
+    if !keep_going() {
+        return Err("Stopped scrolling.".to_string());
+    }
+    if !platform::front(window) {
+        return Err(NOT_FRONT.to_string());
+    }
+    let bounds = answer(move || platform::bounds(window))?;
+    let x = bounds.x + bounds.width / 2;
+    let y = bounds.y + bounds.height / 2;
+    if !platform::on_monitor(x, y) {
+        return Err("The window is not on an active monitor.".to_string());
+    }
+    let (large, times) = scroll_steps(amount);
+    let (horizontal, delta) = wheel_delta(way, large);
+    for _ in 0..times {
+        if !keep_going() {
+            return Err("Stopped scrolling.".to_string());
+        }
+        if !platform::front(window) {
+            return Err(NOT_FRONT.to_string());
+        }
+        crate::insert::scroll_wheel(window, x, y, horizontal, delta)?;
     }
     if !keep_going() {
         return Err("Stopped scrolling.".to_string());
@@ -1291,17 +1372,20 @@ mod platform {
         CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
     };
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
-        IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern, IUIAutomationTextPattern,
+        CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
+        IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern,
+        IUIAutomationScrollItemPattern, IUIAutomationScrollPattern,
+        IUIAutomationSelectionItemPattern, IUIAutomationTextPattern, IUIAutomationTogglePattern,
         IUIAutomationTreeWalker, IUIAutomationValuePattern, ScrollAmount_LargeIncrement,
         ScrollAmount_NoAmount, ScrollAmount_SmallIncrement, UIA_ButtonControlTypeId,
         UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId, UIA_DocumentControlTypeId,
-        UIA_EditControlTypeId, UIA_HyperlinkControlTypeId, UIA_InvokePatternId,
-        UIA_ListControlTypeId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
-        UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId, UIA_ScrollPatternId,
+        UIA_EditControlTypeId, UIA_ExpandCollapsePatternId, UIA_HyperlinkControlTypeId,
+        UIA_InvokePatternId, UIA_LegacyIAccessiblePatternId, UIA_ListControlTypeId,
+        UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_PaneControlTypeId,
+        UIA_RadioButtonControlTypeId, UIA_ScrollItemPatternId, UIA_ScrollPatternId,
         UIA_SelectionItemPatternId, UIA_TabItemControlTypeId, UIA_TableControlTypeId,
-        UIA_TextControlTypeId, UIA_TextPatternId, UIA_TreeItemControlTypeId, UIA_ValuePatternId,
-        UIA_CONTROLTYPE_ID,
+        UIA_TextControlTypeId, UIA_TextPatternId, UIA_TogglePatternId, UIA_TreeItemControlTypeId,
+        UIA_ValuePatternId, UIA_CONTROLTYPE_ID,
     };
 
     #[link(name = "user32")]
@@ -1458,32 +1542,72 @@ mod platform {
             return Err(NOT_FRONT.to_string());
         }
         let screen = read(window)?;
-        let control = pick(&screen.controls, wanted)?;
-        let control_name = control.name.clone();
+        let control = match pick(&screen.controls, wanted) {
+            Ok(control) => control.clone(),
+            Err(error) => {
+                if parse_id(wanted).is_some() {
+                    return Err(error);
+                }
+                let folded = fold(wanted);
+                let hidden: Vec<&Control> = screen
+                    .controls
+                    .iter()
+                    .filter(|control| control.enabled && fold(&control.name) == folded)
+                    .collect();
+                match hidden.len() {
+                    1 => hidden[0].clone(),
+                    0 => return Err(error),
+                    _ => return Err(format!("More than one control is named \"{wanted}\".")),
+                }
+            }
+        };
         let control_label = control.name.clone();
         let automation = automation()?;
         let root = root(&automation, window)?;
         let walker = walker(&automation)?;
-        let element = find(&walker, &root, &control_name)?;
-        if !front(window) {
-            return Err(NOT_FRONT.to_string());
-        }
-        if let Ok(area) = unsafe { element.CurrentBoundingRectangle() } {
-            let width = area.right - area.left;
-            let height = area.bottom - area.top;
-            if width > 0 && height > 0 {
-                let x = area.left + width / 2;
-                let y = area.top + height / 2;
+        let element = match find(&walker, &root, &control_label) {
+            Ok(element) => element,
+            Err(error) => find_any(&walker, &root, &control_label).map_err(|_| error)?,
+        };
+        if !flag(&element, IUIAutomationElement::CurrentIsOffscreen) {
+            if let Some((x, y)) = clickable_center(&element) {
                 if crate::insert::click_point(window, x, y, false, 1).is_ok() {
                     return Ok(format!("Clicked \"{control_label}\"."));
+                }
+            }
+        } else if let Ok(scroll) = unsafe {
+            element.GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(UIA_ScrollItemPatternId)
+        } {
+            if unsafe { scroll.ScrollIntoView() }.is_ok() {
+                std::thread::sleep(std::time::Duration::from_millis(180));
+                if !front(window) {
+                    return Err(NOT_FRONT.to_string());
+                }
+                if !flag(&element, IUIAutomationElement::CurrentIsOffscreen) {
+                    if let Some((x, y)) = clickable_center(&element) {
+                        if crate::insert::click_point(window, x, y, false, 1).is_ok() {
+                            return Ok(format!("Clicked \"{control_label}\"."));
+                        }
+                    }
                 }
             }
         }
         if !front(window) {
             return Err(NOT_FRONT.to_string());
         }
-        press(&element)?;
-        Ok(format!("Pressed \"{control_label}\"."))
+        if press(&element).is_ok() {
+            return Ok(format!("Pressed \"{control_label}\"."));
+        }
+        Err(format!(
+            "\"{control_label}\" could not be clicked in front or through the accessibility tree."
+        ))
+    }
+
+    fn clickable_center(element: &IUIAutomationElement) -> Option<(i32, i32)> {
+        let area = unsafe { element.CurrentBoundingRectangle() }.ok()?;
+        let width = area.right - area.left;
+        let height = area.bottom - area.top;
+        (width > 0 && height > 0).then_some((area.left + width / 2, area.top + height / 2))
     }
 
     pub(super) fn scroll(window: usize, way: Way, large: bool) -> Result<(), String> {
@@ -1781,18 +1905,91 @@ mod platform {
         if let Ok(invoke) = unsafe {
             element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
         } {
-            return unsafe { invoke.Invoke() }
-                .map_err(|error| format!("The control could not be pressed: {error}"));
+            if unsafe { invoke.Invoke() }.is_ok() {
+                return Ok(());
+            }
         }
         if let Ok(select) = unsafe {
             element.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
                 UIA_SelectionItemPatternId,
             )
         } {
-            return unsafe { select.Select() }
-                .map_err(|error| format!("The control could not be selected: {error}"));
+            if unsafe { select.Select() }.is_ok() {
+                return Ok(());
+            }
+        }
+        if let Ok(expand) = unsafe {
+            element.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(
+                UIA_ExpandCollapsePatternId,
+            )
+        } {
+            if unsafe { expand.Expand() }.is_ok() {
+                return Ok(());
+            }
+        }
+        if let Ok(toggle) = unsafe {
+            element.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+        } {
+            if unsafe { toggle.Toggle() }.is_ok() {
+                return Ok(());
+            }
+        }
+        if let Ok(legacy) = unsafe {
+            element.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(
+                UIA_LegacyIAccessiblePatternId,
+            )
+        } {
+            if unsafe { legacy.DoDefaultAction() }.is_ok() {
+                return Ok(());
+            }
         }
         Err("This control cannot be pressed from here.".to_string())
+    }
+
+    fn find_any(
+        walker: &IUIAutomationTreeWalker,
+        parent: &IUIAutomationElement,
+        wanted: &str,
+    ) -> Result<IUIAutomationElement, String> {
+        let mut found: Option<IUIAutomationElement> = None;
+        let mut nodes = 0;
+        search_any(walker, parent, wanted, 0, &mut nodes, &mut found)?;
+        found.ok_or_else(|| format!("No control named \"{wanted}\" is available."))
+    }
+
+    fn search_any(
+        walker: &IUIAutomationTreeWalker,
+        parent: &IUIAutomationElement,
+        wanted: &str,
+        depth: usize,
+        nodes: &mut usize,
+        found: &mut Option<IUIAutomationElement>,
+    ) -> Result<(), String> {
+        if depth > MAX_DEPTH || *nodes >= MAX_NODES {
+            return Ok(());
+        }
+        let mut child = unsafe { walker.GetFirstChildElement(parent) };
+        while let Ok(element) = child {
+            *nodes += 1;
+            if *nodes >= MAX_NODES {
+                return Ok(());
+            }
+            if matches_any(&element, wanted) {
+                if found.is_some() {
+                    return Err(format!("More than one control is named \"{wanted}\"."));
+                }
+                *found = Some(element.clone());
+            }
+            search_any(walker, &element, wanted, depth + 1, nodes, found)?;
+            child = unsafe { walker.GetNextSiblingElement(&element) };
+        }
+        Ok(())
+    }
+
+    fn matches_any(element: &IUIAutomationElement, wanted: &str) -> bool {
+        fold(&name(element)) == fold(wanted)
+            && !flag(element, IUIAutomationElement::CurrentIsPassword)
+            && flag(element, IUIAutomationElement::CurrentIsEnabled)
     }
 
     pub(super) fn click_pattern(window: usize, wanted: &str) -> Result<String, String> {
@@ -1806,21 +2003,8 @@ mod platform {
         {
             return Err("This control cannot be used in the background.".to_string());
         }
-        if let Ok(invoke) = unsafe {
-            element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
-        } {
-            unsafe { invoke.Invoke() }
-                .map_err(|error| format!("The control could not be pressed: {error}"))?;
+        if press(&element).is_ok() {
             return Ok(format!("Pressed \"{wanted}\" in the background."));
-        }
-        if let Ok(select) = unsafe {
-            element.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
-                UIA_SelectionItemPatternId,
-            )
-        } {
-            unsafe { select.Select() }
-                .map_err(|error| format!("The control could not be selected: {error}"))?;
-            return Ok(format!("Selected \"{wanted}\" in the background."));
         }
         Err("This control cannot be pressed in the background.".to_string())
     }

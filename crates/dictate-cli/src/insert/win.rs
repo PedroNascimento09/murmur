@@ -9,6 +9,8 @@ const MOUSEEVENTF_LEFTDOWN: u32 = 0x0002;
 const MOUSEEVENTF_LEFTUP: u32 = 0x0004;
 const MOUSEEVENTF_RIGHTDOWN: u32 = 0x0008;
 const MOUSEEVENTF_RIGHTUP: u32 = 0x0010;
+const MOUSEEVENTF_WHEEL: u32 = 0x0800;
+const MOUSEEVENTF_HWHEEL: u32 = 0x1000;
 const MOUSEEVENTF_VIRTUALDESK: u32 = 0x4000;
 const MOUSEEVENTF_ABSOLUTE: u32 = 0x8000;
 pub const SM_XVIRTUALSCREEN: i32 = 76;
@@ -21,6 +23,8 @@ const VK_RETURN: u16 = 0x0D;
 const VK_BACK: u16 = 0x08;
 const VK_CONTROL: u16 = 0x11;
 const VK_SHIFT: u16 = 0x10;
+const VK_MENU: u16 = 0x12;
+const VK_LWIN: u16 = 0x5B;
 const VK_C: u16 = 0x43;
 pub(crate) const VK_V: u16 = 0x56;
 pub const SW_RESTORE: i32 = 9;
@@ -146,6 +150,14 @@ impl Input {
         Self::key(VK_SHIFT, released)
     }
 
+    pub fn alt(released: bool) -> Self {
+        Self::key(VK_MENU, released)
+    }
+
+    pub fn win(released: bool) -> Self {
+        Self::key(VK_LWIN, released)
+    }
+
     pub fn mouse_left(released: bool) -> Self {
         let flags = if released {
             MOUSEEVENTF_LEFTUP
@@ -169,6 +181,26 @@ impl Input {
         } else {
             MOUSEEVENTF_LEFTUP
         })
+    }
+
+    pub fn wheel(delta: i32, horizontal: bool) -> Self {
+        Self {
+            kind: INPUT_MOUSE,
+            union: Union {
+                mouse: MouseInput {
+                    dx: 0,
+                    dy: 0,
+                    mouse_data: delta as u32,
+                    flags: if horizontal {
+                        MOUSEEVENTF_HWHEEL
+                    } else {
+                        MOUSEEVENTF_WHEEL
+                    },
+                    time: 0,
+                    extra: 0,
+                },
+            },
+        }
     }
 
     pub fn mouse_move(x: i32, y: i32, left: i32, top: i32, width: i32, height: i32) -> Self {

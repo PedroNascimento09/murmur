@@ -59,6 +59,13 @@ pub fn replace_recorded(window: usize, raw: &str, cleaned: &str) -> Result<(), S
     replace_with(window, raw, cleaned, "type")
 }
 
+pub fn last_matches(window: usize, text: &str) -> bool {
+    LAST_INSERT.lock().is_ok_and(|slot| {
+        slot.as_ref()
+            .is_some_and(|record| record.target == window && record.text == text)
+    })
+}
+
 pub fn replace_with(window: usize, raw: &str, cleaned: &str, mode: &str) -> Result<(), String> {
     let recorded = LAST_INSERT.lock().ok().and_then(|slot| slot.clone());
     let matches = recorded
@@ -657,6 +664,42 @@ pub fn type_chunk(_target: usize, _text: &str) -> Result<(), String> {
     Err("streaming into a field is Windows only for now".to_string())
 }
 
+#[cfg(windows)]
+pub fn scroll_wheel(
+    target: usize,
+    x: i32,
+    y: i32,
+    horizontal: bool,
+    delta: i32,
+) -> Result<(), String> {
+    use win::*;
+    let window = target as Window;
+    if unsafe { GetForegroundWindow() } != window {
+        return Err("the window you were scrolling is not in front any more".to_string());
+    }
+    if unsafe { SetCursorPos(x, y) } == 0 {
+        return Err("the pointer could not be moved to scroll the window".to_string());
+    }
+    let input = Input::wheel(delta, horizontal);
+    let sent = unsafe { SendInput(1, &input, std::mem::size_of::<Input>() as i32) };
+    if sent == 1 {
+        Ok(())
+    } else {
+        Err("the window did not scroll".to_string())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn scroll_wheel(
+    _target: usize,
+    _x: i32,
+    _y: i32,
+    _horizontal: bool,
+    _delta: i32,
+) -> Result<(), String> {
+    Err("Scrolling with the wheel is Windows only for now.".to_string())
+}
+
 /// Records a reply that was typed in chunks as one undo step.
 pub fn record_stream(target: usize, text: &str) {
     if !text.is_empty() {
@@ -673,20 +716,46 @@ pub fn press_enter(target: usize) -> Result<(), String> {
     send(&[Input::enter(false), Input::enter(true)])
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeyModifiers {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub win: bool,
+}
+
 #[cfg(windows)]
-pub fn press_key(target: usize, vk: u16, shift: bool) -> Result<(), String> {
+pub fn press_key(target: usize, vk: u16, mods: KeyModifiers) -> Result<(), String> {
     use win::*;
     let window = target as Window;
     wait_modifiers_released()?;
     ensure_front(window)?;
     let mut batch: Vec<Input> = Vec::new();
-    if shift {
+    if mods.ctrl {
+        batch.push(Input::control(false));
+    }
+    if mods.alt {
+        batch.push(Input::alt(false));
+    }
+    if mods.shift {
         batch.push(Input::shift(false));
+    }
+    if mods.win {
+        batch.push(Input::win(false));
     }
     batch.push(Input::key(vk, false));
     batch.push(Input::key(vk, true));
-    if shift {
+    if mods.win {
+        batch.push(Input::win(true));
+    }
+    if mods.shift {
         batch.push(Input::shift(true));
+    }
+    if mods.alt {
+        batch.push(Input::alt(true));
+    }
+    if mods.ctrl {
+        batch.push(Input::control(true));
     }
     send(&batch)
 }
@@ -710,12 +779,15 @@ pub fn undo_text(_target: usize) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-pub fn press_key(_target: usize, _vk: u16, _shift: bool) -> Result<(), String> {
+pub fn press_key(_target: usize, _vk: u16, _mods: KeyModifiers) -> Result<(), String> {
     Err("Pressing a key is Windows only for now.".to_string())
 }
 
+#[cfg(not(windows))]
+pub(crate) fn pointer_on_front() {}
+
 #[cfg(windows)]
-fn pointer_on_front() {
+pub(crate) fn pointer_on_front() {
     #[repr(C)]
     struct NativeRect {
         left: i32,
