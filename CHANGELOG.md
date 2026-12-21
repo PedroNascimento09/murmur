@@ -2,19 +2,35 @@
 
 All notable changes to Murmur are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.2] - 2026-12-21
 
 ### Added
 
-- **Keep a short screen memory** switch in AI Writer settings, off by default. When off, no background screen capture runs and Murmur captures the screen only for a screen question you ask; when on, the last four frames of the front window stay in memory only.
+- `find_image(query, path?)` searches the web for images, validates and downloads a PNG or JPEG, copies it to the clipboard as an image, and saves it to `Pictures/Murmur` or the chosen folder or file.
+- Action chains can start with `plan(steps)` and end with `finish(text)`; step, action and wait budgets are larger (28 steps, 24 actions, 60 seconds).
+- `press_key` accepts any key or combination with ctrl, alt, shift or win, and the action tools can scroll with the mouse wheel and drag across windows.
+- Screen vision installs on its own after AI Writer setup when no vision model is ready yet, and local writer models warm up while you speak.
+- The companion shows a countdown ring while a confirmation waits and stays open on errors.
+- A health check overview at the top of Settings links each row to where you change it.
+
+The **Keep a short screen memory** switch in AI Writer settings stays off by default. When off, no background screen capture runs and Murmur captures the screen only for a screen question you ask; when on, the last four frames of the front window stay in memory only.
 
 ### Changed
 
+- AI Writer classifies simple writing requests before the tool loop, streams text only for write actions, and returns a `resume` flag from `/write/confirm` so a confirmed chain continues its remaining steps.
+- Screen vision is on for every provider by default, with the local vision model as a fallback when a provider call fails; API providers without a key report that they are not ready.
+- The AI Writer setup page uses numbered steps, one combined model and vision transfer card, and removes the embedded try panel.
+- The Dictation page now holds the microphone choice, polls a started model download until it activates, and the home launch button opens setup when the selected mode is not ready.
+- Shortcut reset restores the real defaults, captured keys show in place, and engine settings sit in a collapsed advanced section.
+- Companion and island windows use the new companion sizes and no longer force an island resize on every reveal.
 - README rewritten as a concise project overview with verified setup and verification steps; removed competitor comparisons and marketing images from the README, and kept the banner and app screenshots.
 - The setup scripts keep only the speech model installers that `setup_models.py` exposes, dropping the unused TTS, translation, speaker and streaming installer code.
 
 ### Fixed
 
+- Live dictation no longer types the final text a second time when streaming already wrote it into the target app.
+- Clicking controls is more reliable: Murmur shows its cursor at the click point, checks the control again after a click, and scrolls hidden controls into view first.
+- Model downloads reserve their slot before the worker starts, skip a second click on the same model, and serialize installs so one model cannot overwrite another.
 - The speech engine now gets the inference backend and speech detector in its own environment at launch, so changing engine settings no longer mutates process environment variables.
 - A settings update that sends only some `intelligence` fields keeps the saved cloud and model cleanup flags. Engine names are validated, an engine change restarts the speech pipeline, and a failed engine switch restores the saved settings.
 - Dictation refuses to type, insert or press Enter in focused password fields, including silent actions and live text.

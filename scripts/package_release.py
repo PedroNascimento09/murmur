@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Build the Windows release assets and check the release tag version.
 
-    python scripts/package_release.py check-version v0.1.1
+    python scripts/package_release.py check-version v0.1.2
     python scripts/package_release.py stage
-    python scripts/package_release.py bundle target/release/bundle/nsis/Murmur_0.1.1_x64-setup.exe
+    python scripts/package_release.py bundle target/release/bundle/nsis/Murmur_0.1.2_x64-setup.exe
 """
 
 import hashlib
