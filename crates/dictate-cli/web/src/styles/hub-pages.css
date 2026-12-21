@@ -105,17 +105,26 @@
 .note-status #note-count { font-family: var(--font-mono); font-size: 11px; }
 .note-saved { font-family: var(--font-mono); font-size: 11px; color: var(--ink-secondary); }
 
-.try-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-block-size: 210px; margin-block-end: 12px; border: var(--border-subtle); border-radius: var(--r-lg); background: var(--bg-recess); box-shadow: var(--well-shadow); overflow: hidden; }
-.try-pane { display: flex; flex-direction: column; gap: 10px; min-inline-size: 0; padding: 16px 18px; }
-.try-pane + .try-pane { border-inline-start: var(--border-subtle); background: var(--bg-panel); }
-.try-pane-label { font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-muted); }
-.try-pane textarea { flex: 1; min-block-size: 140px; padding: 0; border: 0; background: transparent; color: var(--ink-primary); font-family: var(--font-display); font-size: 15.5px; line-height: 1.68; resize: none; outline: none; }
-.try-pane textarea::placeholder { color: var(--ink-muted); }
-.try-pane textarea:focus-visible { box-shadow: 0 0 0 1px var(--accent-amber); border-radius: 4px; }
-.try-out { flex: 1; margin: 0; min-block-size: 140px; font-family: var(--font-display); font-size: 15.5px; line-height: 1.68; white-space: pre-wrap; word-break: break-word; color: var(--ink-primary); }
-.try-out:empty::before { content: "Output appears here."; color: var(--ink-muted); }
-.try-actions { margin-block-end: 4px; }
-.page[data-view="writer"] .section > .try-actions { padding-block: 6px 14px; }
+.writer-status { align-items: flex-start; }
+.writer-status .writer-transfer { flex: 1 1 100%; display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding-block-start: 10px; border-block-start: var(--border-subtle); }
+.writer-transfer .transfer-head { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; flex: 1 1 220px; min-inline-size: 0; }
+.writer-transfer .transfer-head strong { font-size: 13px; font-weight: 620; }
+.writer-transfer .transfer-head span { font-family: var(--font-mono); font-size: 12px; color: var(--ink-secondary); }
+.writer-transfer .progress { flex: 1 1 120px; inline-size: auto; block-size: 6px; }
+.step-label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px 0 10px; font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted); }
+.step-label > strong { font-family: var(--font-text); font-size: 14px; font-weight: 620; letter-spacing: 0; text-transform: none; color: var(--ink-primary); }
+.step-label > span:first-child { padding: 2px 6px; border: 1px solid var(--line); border-radius: var(--r-xs); background: var(--bg-recess); color: var(--accent-amber); font-size: 11px; }
+.vision-card { display: grid; gap: 10px; padding: 14px 16px; border: var(--border-subtle); border-radius: var(--r-lg); background: var(--bg-recess); }
+.vision-card.is-ready { border-color: color-mix(in oklab, var(--ok) 42%, var(--line-2)); background: color-mix(in oklab, var(--ok) 5%, var(--bg-panel)); }
+.vision-card.is-waiting { border-color: color-mix(in oklab, var(--accent-amber) 45%, var(--line-2)); background: color-mix(in oklab, var(--accent-amber) 6%, var(--bg-panel)); }
+.vision-card-head { display: flex; align-items: flex-start; gap: 10px; }
+.vision-card-head .dot { flex: none; margin-block-start: 5px; }
+.vision-card-head .row-text { gap: 4px; }
+.vision-card-head strong { font-size: 14.5px; font-weight: 620; }
+.vision-card-head .row-text > span { font-size: 13px; line-height: 1.5; }
+.vision-card .note { font-size: 13px; }
+.vision-progress { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; }
+.vision-progress .progress { flex: 1 1 160px; inline-size: auto; block-size: 6px; }
 
 .key-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-block-size: 36px; padding-block: 6px; border-block-start: var(--border-subtle); }
 .key-row:first-child { border-block-start: 0; }
@@ -147,9 +156,6 @@
   .note-list { flex: none; max-block-size: 220px; }
   .note-editor { min-block-size: 420px; }
   .note-area { min-block-size: 280px; }
-  .try-split { grid-template-columns: 1fr; min-block-size: 0; }
-  .try-pane + .try-pane { border-inline-start: 0; border-block-start: var(--border-subtle); }
-  .try-pane textarea, .try-out { min-block-size: 220px; }
   .schema { grid-template-columns: 1fr 1fr; }
   .schema li::after { display: none; }
   .page[data-view="notes"] { padding-inline: 24px; }

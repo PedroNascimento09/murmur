@@ -90,24 +90,94 @@
     var saved = settings.writer_api_key_set ? (settings.writer_provider || "") : "";
     var serverModels = writerServerModelsHtml(current);
     return (
+      '<p class="step-label"><span>Step 1</span> Choose the AI that writes and acts for you</p>' +
       hubAiPickHtml(writerPickKey(provider, command), saved, writerProviderQuery, "data-writer-provider-pick", "writer-provider-search",
         '<button type="button" class="btn btn-sm" id="writer-discover-refresh"' + (writerDiscoverBusy ? " disabled" : "") + ">" + icon("refresh", 12) + (writerDiscoverBusy ? " Searching…" : " Search again") + "</button>") +
       '<div class="ai-setup" id="writer-provider-setup">' +
-      '<p class="ai-setup-title">Set up <strong id="writer-provider-name">' + esc(title) + '</strong> <span id="writer-provider-badge">' + hubProviderTag(provider) + "</span></p>" +
+      '<p class="step-label"><span>Step 2</span> Set up <strong id="writer-provider-name">' + esc(title) + '</strong> <span id="writer-provider-badge">' + hubProviderTag(provider) + "</span></p>" +
       '<p class="note" id="writer-provider-hint">' + esc(writerHint(provider, external)) + "</p>" +
       '<div data-writer-kind="builtin"' + (current.kind === "builtin" ? "" : " hidden") + ">" + writerLocalHtml(localRows, active, localBusy, external) + "</div>" +
       '<div class="row" data-writer-kind="cli" data-writer-command-row' + (isCli && !knownTool ? "" : " hidden") + '><div class="row-text"><strong>CLI command</strong><span>A command name like claude or opencode. A full path works too.</span></div><input class="input" id="writer-command" value="' + esc(settings.writer_command || "") + '" placeholder="claude" /></div>' +
       '<div data-writer-kind="cli" id="writer-cli-wrap"' + (knownTool ? "" : " hidden") + ">" + (knownTool ? writerCliChooserHtml(knownTool, settings.writer_model || "") : "") + "</div>" +
       '<div data-writer-kind="server"' + (usesServer && serverModels ? "" : " hidden") + ' id="writer-server-models">' + serverModels + "</div>" +
       '<div class="row" data-writer-kind="api server"' + (usesServer ? "" : " hidden") + '><div class="row-text"><strong>Server address</strong><span>Empty uses the provider default' + esc(baseHint) + '.</span></div><input class="input" id="writer-base-url" value="' + esc(settings.writer_base_url || "") + '" placeholder="' + esc(current.base || "https://…/v1") + '" /></div>' +
-      '<div class="row" data-writer-kind="api server"' + (usesServer ? "" : " hidden") + '><div class="row-text"><strong>Model</strong><span>Pick a suggested model below or type its exact name.</span></div><input class="input" id="writer-model" list="writer-model-hints" value="' + esc(settings.writer_model || "") + '" placeholder="' + esc((current.models || [])[0] || (current.kind === "server" ? "Model from the server" : "gpt-4o-mini")) + '" /><datalist id="writer-model-hints">' + hints + "</datalist></div>" +
+      '<div class="row" data-writer-kind="api server"' + (usesServer ? "" : " hidden") + '><div class="row-text"><strong>Model</strong><span>Pick a suggested model below or type its exact name. Screen vision works with every model.</span></div><input class="input" id="writer-model" list="writer-model-hints" value="' + esc(settings.writer_model || "") + '" placeholder="' + esc((current.models || [])[0] || (current.kind === "server" ? "Model from the server" : "gpt-4o-mini")) + '" /><datalist id="writer-model-hints">' + hints + "</datalist></div>" +
       '<div class="writer-picks" id="writer-model-picks" role="group" aria-label="Suggested models" data-writer-kind="api server"' + (usesServer ? "" : " hidden") + ">" + writerModelPicks(current, settings.writer_model || "") + "</div>" +
       '<div class="row" data-writer-kind="api server"' + (usesServer ? "" : " hidden") + '><div class="row-text"><strong>API key</strong><span id="writer-api-key-note">' + (keySet ? "Saved for this provider; leave blank to keep it." : current.kind === "api" ? "Needed for this provider. Protected by Windows for your account." : "Optional for a local server. Protected by Windows for your account.") + '</span></div><input class="input" id="writer-api-key" type="password" placeholder="' + (keySet ? "Saved" : "sk-…") + '" autocomplete="off" /></div>' +
-      '<details class="adv" data-writer-kind="api server"' + (usesServer ? "" : " hidden") + '><summary>More settings<span class="adv-state">Context and vision</span></summary><div class="adv-body">' +
+      '<details class="adv" data-writer-kind="api server"' + (usesServer ? "" : " hidden") + '><summary>More settings<span class="adv-state">Context window</span></summary><div class="adv-body">' +
       '<div class="row"><div class="row-text"><strong>Context window</strong><span>How much text the model keeps in mind. 0 picks a safe default.</span></div><input class="input" id="writer-context" type="number" min="0" max="1000000" value="' + Number(settings.writer_context_window || 0) + '" /></div>' +
-      '<div class="row"><div class="row-text"><strong>Vision</strong><span>Auto checks the model. On sends screenshots. Off reads only the text on screen.</span></div><select class="input select" id="writer-vision" aria-label="Murmur vision">' + [["auto", "Auto"], ["on", "On"], ["off", "Off"]].map(function (item) { return '<option value="' + item[0] + '"' + (item[0] === (settings.writer_vision || "auto") ? " selected" : "") + ">" + item[1] + "</option>"; }).join("") + "</select></div>" +
       "</div></details>" +
       '<div class="actions-row" data-writer-save-row data-writer-kind="api server cli"' + (usesServer || isCli ? "" : " hidden") + '><button type="button" class="btn btn-sm btn-primary" id="writer-provider-save">Save and use</button><span class="row-val" id="writer-provider-state"></span></div>' +
       "</div>"
     );
+  }
+
+  function writerPaintProvider(page, key) {
+    var isCli = key.indexOf("cli:") === 0;
+    var provider = isCli ? "cli" : key;
+    var picked = writerProvider(provider) || { name: provider, label: provider, base: "", models: [], kind: "api" };
+    var hidden = page.querySelector("#writer-provider");
+    if (hidden) hidden.value = provider;
+    var commandInput = page.querySelector("#writer-command");
+    var existing = String((hub.settings && hub.settings.writer_command) || "").trim();
+    var tool = isCli && key !== "cli:other" ? key.slice(4) : "";
+    if (commandInput && isCli) commandInput.value = tool || (HUB_CLI_TOOLS.indexOf(existing) === -1 ? existing : "");
+    var savedTool = hub.settings && hub.settings.writer_provider === "cli" && HUB_CLI_TOOLS.indexOf(existing) !== -1 ? existing : "";
+    page.querySelectorAll("[data-writer-provider-pick]").forEach(function (row) {
+      var on = row.dataset.writerProviderPick === key;
+      row.classList.toggle("is-on", on);
+      row.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    page.querySelectorAll("[data-writer-kind]").forEach(function (row) {
+      row.hidden = row.dataset.writerKind.split(" ").indexOf(picked.kind) === -1;
+    });
+    var commandRow = page.querySelector("[data-writer-command-row]");
+    if (commandRow) commandRow.hidden = !isCli || Boolean(tool);
+    var wrap = page.querySelector("#writer-cli-wrap");
+    if (wrap) wrap.hidden = !tool;
+    var model = page.querySelector("#writer-model");
+    if (tool) {
+      if (model) model.value = tool === savedTool ? String((hub.settings && hub.settings.writer_model) || "") : "";
+      writerCliQuery = "";
+      writerCliFree = false;
+      writerCliLoadModels(page, tool);
+    } else if (wrap) {
+      wrap.innerHTML = "";
+    }
+    var hints = page.querySelector("#writer-model-hints");
+    if (hints) hints.innerHTML = (picked.models || []).map(function (item) { return '<option value="' + esc(item) + '"></option>'; }).join("");
+    if (!isCli && model) {
+      var first = (picked.models || [])[0] || "";
+      model.value = first;
+      model.placeholder = first || (picked.kind === "server" ? "Model from the server" : "gpt-4o-mini");
+    }
+    var picks = page.querySelector("#writer-model-picks");
+    if (picks) picks.innerHTML = writerModelPicks(picked, model ? model.value : "");
+    var serverModels = page.querySelector("#writer-server-models");
+    if (serverModels) {
+      var serverHtml = writerServerModelsHtml(picked);
+      serverModels.innerHTML = serverHtml;
+      serverModels.hidden = !serverHtml || picked.kind !== "server";
+    }
+    var hint = page.querySelector("#writer-provider-hint");
+    if (hint) hint.textContent = writerHint(provider, Boolean(hub.writer && hub.writer.provider && hub.writer.provider !== "local"));
+    var title = page.querySelector("#writer-provider-name");
+    if (title) title.textContent = tool ? (HUB_CLI_LABELS[tool] || tool) : picked.label;
+    var badge = page.querySelector("#writer-provider-badge");
+    if (badge) badge.innerHTML = hubProviderTag(provider);
+    var base = page.querySelector("#writer-base-url");
+    if (base) base.placeholder = picked.base || "https://…/v1";
+    var keyNote = page.querySelector("#writer-api-key-note");
+    var keyInput = page.querySelector("#writer-api-key");
+    var savedKey = Boolean(hub.settings && hub.settings.writer_api_key_set && hub.settings.writer_provider === provider);
+    if (keyNote) keyNote.textContent = savedKey ? "Saved for this provider; leave blank to keep it." : picked.kind === "api" ? "Needed for this provider. Protected by Windows for your account." : "Optional for a local server. Protected by Windows for your account.";
+    if (keyInput) {
+      keyInput.value = "";
+      keyInput.placeholder = savedKey ? "Saved" : "sk-…";
+    }
+    var saveRow = page.querySelector("[data-writer-save-row]");
+    if (saveRow) saveRow.hidden = picked.kind === "builtin";
+    var savedState = page.querySelector("#writer-provider-state");
+    if (savedState) savedState.textContent = "";
+    if (key === "cli:other" && commandInput) commandInput.focus();
   }
