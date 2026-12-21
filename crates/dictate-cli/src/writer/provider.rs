@@ -64,6 +64,17 @@ pub trait AgentProvider: Send + Sync {
         prompt: &str,
         keep: &dyn Fn() -> bool,
     ) -> Result<String, String>;
+    /// A tool-decision turn that should come back as one JSON object.
+    /// Providers without native grammar fall back to a plain chat.
+    fn chat_json(
+        &self,
+        system: &str,
+        turns: &[(&str, &str)],
+        keep: &dyn Fn() -> bool,
+        emit: &mut dyn FnMut(&str),
+    ) -> Result<String, String> {
+        self.chat(system, turns, keep, emit)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -608,6 +619,44 @@ fn model_ids(body: &str) -> Vec<String> {
     ids
 }
 
+fn tag_ids(body: &str) -> Vec<String> {
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(body) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<String> = json
+        .get("models")
+        .and_then(|value| value.as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    row.get("name")
+                        .or_else(|| row.get("model"))
+                        .and_then(|id| id.as_str())
+                })
+                .filter(|id| !id.trim().is_empty() && id.len() <= 120)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    ids.sort();
+    ids.dedup();
+    ids.truncate(80);
+    ids
+}
+
+fn read_probe(agent: &ureq::Agent, url: &str) -> Option<String> {
+    let mut response = agent.get(url).call().ok()?;
+    if response.status().as_u16() != 200 {
+        return None;
+    }
+    response
+        .body_mut()
+        .with_config()
+        .limit(256 * 1024)
+        .read_to_string()
+        .ok()
+}
+
 fn probe_server(
     provider: &str,
     label: &str,
@@ -615,21 +664,16 @@ fn probe_server(
     agent: &ureq::Agent,
 ) -> Option<serde_json::Value> {
     let root = server_base(base);
-    let mut response = agent.get(&format!("{root}/v1/models")).call().ok()?;
-    if response.status().as_u16() != 200 {
-        return None;
+    let mut models = read_probe(agent, &format!("{root}/v1/models")).map(|body| model_ids(&body));
+    if provider == "ollama" && models.as_ref().is_none_or(|ids| ids.is_empty()) {
+        models = read_probe(agent, &format!("{root}/api/tags")).map(|body| tag_ids(&body));
     }
-    let body = response
-        .body_mut()
-        .with_config()
-        .limit(256 * 1024)
-        .read_to_string()
-        .ok()?;
+    let models = models?;
     Some(serde_json::json!({
         "provider": provider,
         "label": label,
         "base": format!("{root}/v1"),
-        "models": model_ids(&body),
+        "models": models,
     }))
 }
 
@@ -788,14 +832,123 @@ pub fn active_provider(config: &Config) -> Result<Box<dyn AgentProvider>, String
     }
 }
 
+fn transient_error(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    [
+        "429",
+        "503",
+        "timed out",
+        "timeout",
+        "could not be reached",
+        "connection",
+        "temporarily",
+        "reset by peer",
+        "unavailable",
+        "network",
+    ]
+    .iter()
+    .any(|cue| lower.contains(cue))
+        || lower.contains(&http::retryable_status(429).to_string())
+        || lower.contains(&http::retryable_status(503).to_string())
+}
+
+fn retry_pause(nonce: &std::sync::atomic::AtomicU64) -> Duration {
+    let tick = nonce.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let clock = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.subsec_millis() as u64)
+        .unwrap_or(0);
+    Duration::from_millis(300 + (clock.wrapping_add(tick * 137) % 301))
+}
+
+fn wait_retry(delay: Duration, keep: &dyn Fn() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + delay;
+    loop {
+        if !keep() {
+            return false;
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return true;
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(25)));
+    }
+}
+
+fn retry_chat(
+    provider: &dyn AgentProvider,
+    system: &str,
+    turns: &[(&str, &str)],
+    keep: &dyn Fn() -> bool,
+    emit: &mut dyn FnMut(&str),
+    json: bool,
+    nonce: &std::sync::atomic::AtomicU64,
+) -> Result<String, String> {
+    let mut attempt = 0;
+    loop {
+        let mut emitted = false;
+        let mut forward = |token: &str| {
+            emitted = true;
+            emit(token);
+        };
+        let result = if json {
+            provider.chat_json(system, turns, keep, &mut forward)
+        } else {
+            provider.chat(system, turns, keep, &mut forward)
+        };
+        match result {
+            Ok(text) => return Ok(text),
+            Err(error) if !emitted && attempt == 0 && transient_error(&error) && keep() => {
+                attempt += 1;
+                if !wait_retry(retry_pause(nonce), keep) {
+                    return Err("The writer stopped.".to_string());
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn external_fallback(config: &Config, error: &str) -> bool {
+    let name = normalize(&config.writer_provider);
+    !matches!(name.as_str(), "local" | "cli")
+        && error.to_ascii_lowercase().contains("could not be reached")
+}
+
 pub fn chat(
     system: &str,
     turns: &[(&str, &str)],
     keep: &dyn Fn() -> bool,
     emit: &mut dyn FnMut(&str),
 ) -> Result<String, String> {
+    static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let config = crate::config::load();
-    active_provider(&config)?.chat(system, turns, keep, emit)
+    let provider = active_provider(&config)?;
+    match retry_chat(&*provider, system, turns, keep, emit, false, &NONCE) {
+        Ok(text) => Ok(text),
+        Err(error) if external_fallback(&config, &error) => LocalDriver
+            .chat(system, turns, keep, emit)
+            .map_err(|_| error),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn chat_json(
+    system: &str,
+    turns: &[(&str, &str)],
+    keep: &dyn Fn() -> bool,
+    emit: &mut dyn FnMut(&str),
+) -> Result<String, String> {
+    static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let config = crate::config::load();
+    let provider = active_provider(&config)?;
+    match retry_chat(&*provider, system, turns, keep, emit, true, &NONCE) {
+        Ok(text) => Ok(text),
+        Err(error) if external_fallback(&config, &error) => LocalDriver
+            .chat_json(system, turns, keep, emit)
+            .map_err(|_| error),
+        Err(error) => Err(error),
+    }
 }
 
 pub fn look(
@@ -804,522 +957,33 @@ pub fn look(
     prompt: &str,
     keep: &dyn Fn() -> bool,
 ) -> Result<String, String> {
+    static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let config = crate::config::load();
-    active_provider(&config)?.look(capture, system, prompt, keep)
-}
-
-fn messages(system: &str, turns: &[(&str, &str)]) -> Vec<serde_json::Value> {
-    let mut messages = vec![serde_json::json!({ "role": "system", "content": system })];
-    for (role, content) in turns {
-        messages.push(serde_json::json!({ "role": role, "content": content }));
-    }
-    messages
-}
-
-fn request_messages(
-    system: &str,
-    turns: &[(&str, &str)],
-    image: Option<&str>,
-) -> Vec<serde_json::Value> {
-    let mut out = vec![serde_json::json!({ "role": "system", "content": system })];
-    for (role, content) in turns {
-        if let Some(image) = image {
-            if *role == "user" {
-                out.push(serde_json::json!({
-                    "role": role,
-                    "content": [
-                        { "type": "text", "text": content },
-                        { "type": "image_url", "image_url": { "url": image } },
-                    ]
-                }));
-                continue;
-            }
-        }
-        out.push(serde_json::json!({ "role": role, "content": content }));
-    }
-    out
-}
-
-fn text_content(value: &serde_json::Value) -> Option<String> {
-    if let Some(text) = value.as_str() {
-        return (!text.is_empty()).then(|| text.to_string());
-    }
-    let parts = value.as_array()?;
-    let mut out = String::new();
-    for part in parts {
-        if let Some(text) = part.get("text").and_then(|text| text.as_str()) {
-            out.push_str(text);
-        }
-    }
-    (!out.is_empty()).then_some(out)
-}
-
-fn event_content(raw: &str) -> Option<String> {
-    let json: serde_json::Value = serde_json::from_str(raw).ok()?;
-    if let Some(choices) = json.get("choices").and_then(|value| value.as_array()) {
-        if let Some(first) = choices.first() {
-            for key in ["delta", "message"] {
-                if let Some(text) = first.get(key).and_then(|value| value.get("content")) {
-                    if let Some(text) = text_content(text) {
-                        return Some(text);
-                    }
+    let provider = active_provider(&config)?;
+    let mut attempt = 0;
+    loop {
+        match provider.look(capture, system, prompt, keep) {
+            Ok(text) => return Ok(text),
+            Err(error) if attempt == 0 && transient_error(&error) && keep() => {
+                attempt += 1;
+                if !wait_retry(retry_pause(&NONCE), keep) {
+                    return Err("The writer stopped.".to_string());
                 }
             }
-            if let Some(text) = first.get("text").and_then(text_content) {
-                return Some(text);
+            Err(error)
+                if external_fallback(&config, &error) && crate::generate::vision::available() =>
+            {
+                return LocalDriver
+                    .look(capture, system, prompt, keep)
+                    .map_err(|_| error);
             }
+            Err(error) => return Err(error),
         }
     }
-    if let Some(text) = json
-        .get("message")
-        .and_then(|value| value.get("content"))
-        .and_then(text_content)
-    {
-        return Some(text);
-    }
-    json.get("response").and_then(text_content)
 }
 
-fn server_error(raw: &str) -> Option<String> {
-    let json: serde_json::Value = serde_json::from_str(raw).ok()?;
-    let error = json.get("error")?;
-    if let Some(text) = error.as_str() {
-        return Some(text.to_string());
-    }
-    error
-        .get("message")
-        .and_then(|value| value.as_str())
-        .map(str::to_string)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn run_openai_messages(
-    url: &str,
-    model: &str,
-    api_key: &str,
-    max_tokens: usize,
-    system: &str,
-    turns: &[(&str, &str)],
-    keep: &dyn Fn() -> bool,
-    emit: &mut dyn FnMut(&str),
-) -> Result<String, String> {
-    run_openai_request(
-        url, model, api_key, max_tokens, system, turns, keep, emit, None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn run_openai_request(
-    url: &str,
-    model: &str,
-    api_key: &str,
-    max_tokens: usize,
-    system: &str,
-    turns: &[(&str, &str)],
-    keep: &dyn Fn() -> bool,
-    emit: &mut dyn FnMut(&str),
-    image: Option<&str>,
-) -> Result<String, String> {
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let agent = ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_connect(Some(CONNECT_TIMEOUT))
-            .timeout_recv_response(Some(READ_TIMEOUT))
-            .timeout_per_read(Some(READ_TIMEOUT))
-            .build(),
-    );
-    let payload = serde_json::json!({
-        "model": model,
-        "messages": request_messages(system, turns, image),
-        "stream": true,
-        "temperature": 0.3,
-        "max_tokens": max_tokens,
-    });
-    let mut request = agent
-        .post(url)
-        .header("Content-Type", "application/json")
-        .header("Accept", "text/event-stream");
-    if !api_key.trim().is_empty() {
-        request = request.header("Authorization", format!("Bearer {}", api_key.trim()));
-    }
-    let mut response = request
-        .send(payload.to_string())
-        .map_err(|error| format!("the writer server could not be reached: {error}"))?;
-    let status = response.status().as_u16();
-    if !(200..300).contains(&status) {
-        let detail = response
-            .body_mut()
-            .with_config()
-            .limit(4096)
-            .read_to_string()
-            .unwrap_or_default();
-        let detail = detail.trim();
-        let reason = server_error(detail).unwrap_or_else(|| detail.chars().take(300).collect());
-        return Err(if reason.is_empty() {
-            format!("the writer server answered {status}")
-        } else {
-            format!("the writer server answered {status}: {reason}")
-        });
-    }
-    let body = response.into_body();
-    read_stream(
-        body.into_reader(),
-        keep,
-        emit,
-        &event_content,
-        &openai_fallback,
-    )
-}
-
-fn http_agent() -> ureq::Agent {
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_connect(Some(CONNECT_TIMEOUT))
-            .timeout_recv_response(Some(READ_TIMEOUT))
-            .timeout_per_read(Some(READ_TIMEOUT))
-            .build(),
-    )
-}
-
-fn response_error(status: u16, detail: &str) -> String {
-    let detail = detail.trim();
-    let reason = server_error(detail).unwrap_or_else(|| detail.chars().take(300).collect());
-    if reason.is_empty() {
-        format!("the writer server answered {status}")
-    } else {
-        format!("the writer server answered {status}: {reason}")
-    }
-}
-
-fn read_stream<R: Read + Send + 'static>(
-    reader: R,
-    keep: &dyn Fn() -> bool,
-    emit: &mut dyn FnMut(&str),
-    parse: &dyn Fn(&str) -> Option<String>,
-    fallback: &dyn Fn(&str) -> Option<String>,
-) -> Result<String, String> {
-    let (sender, receiver) = mpsc::sync_channel::<Result<Vec<u8>, String>>(32);
-    std::thread::spawn(move || {
-        let mut reader = std::io::BufReader::new(reader);
-        let mut buffer = [0u8; 1024];
-        loop {
-            match reader.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(count) => {
-                    if sender.send(Ok(buffer[..count].to_vec())).is_err() {
-                        break;
-                    }
-                }
-                Err(error) => {
-                    let _ = sender.send(Err(error.to_string()));
-                    break;
-                }
-            }
-        }
-    });
-    let mut raw: Vec<u8> = Vec::new();
-    let mut pending: Vec<u8> = Vec::new();
-    let mut full = String::new();
-    let mut failure: Option<String> = None;
-    let mut done = false;
-    while !done {
-        if !keep() {
-            return Err("The writer stopped.".to_string());
-        }
-        let chunk = match receiver.recv_timeout(Duration::from_millis(25)) {
-            Ok(Ok(chunk)) => chunk,
-            Ok(Err(error)) => {
-                failure = Some(format!("the writer connection stopped early: {error}"));
-                break;
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-        };
-        if raw.len() < 16 * 1024 * 1024 {
-            raw.extend_from_slice(&chunk);
-        }
-        pending.extend_from_slice(&chunk);
-        while let Some(index) = pending.iter().position(|byte| *byte == b'\n') {
-            let line: Vec<u8> = pending.drain(..=index).collect();
-            let text = String::from_utf8_lossy(&line);
-            let text = text.trim();
-            let Some(data) = text.strip_prefix("data:") else {
-                continue;
-            };
-            let data = data.trim();
-            if data == "[DONE]" {
-                done = true;
-                break;
-            }
-            if let Some(token) = parse(data) {
-                full.push_str(&token);
-                emit(&token);
-            }
-        }
-    }
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    if full.is_empty() {
-        let raw_text = String::from_utf8_lossy(&raw);
-        let trimmed = raw_text.trim();
-        if let Some(error) = server_error(trimmed) {
-            return Err(format!("the writer server answered with an error: {error}"));
-        }
-        if let Some(content) = fallback(trimmed) {
-            emit(&content);
-            return Ok(content);
-        }
-        return Err("the writer server gave no words back.".to_string());
-    }
-    Ok(full)
-}
-
-fn openai_fallback(raw: &str) -> Option<String> {
-    let json: serde_json::Value = serde_json::from_str(raw).ok()?;
-    if let Some(choices) = json.get("choices").and_then(|value| value.as_array()) {
-        if let Some(first) = choices.first() {
-            for key in ["message", "delta"] {
-                if let Some(text) = first
-                    .get(key)
-                    .and_then(|value| value.get("content"))
-                    .and_then(text_content)
-                {
-                    return Some(text);
-                }
-            }
-            if let Some(text) = first.get("text").and_then(text_content) {
-                return Some(text);
-            }
-        }
-    }
-    if let Some(text) = json
-        .get("message")
-        .and_then(|value| value.get("content"))
-        .and_then(text_content)
-    {
-        return Some(text);
-    }
-    json.get("response").and_then(text_content)
-}
-
-fn strip_data_url(image: &str) -> (&str, &str) {
-    let Some(rest) = image.strip_prefix("data:") else {
-        return ("image/jpeg", image);
-    };
-    let Some((meta, data)) = rest.split_once(',') else {
-        return ("image/jpeg", image);
-    };
-    let media = meta.strip_suffix(";base64").unwrap_or(meta);
-    (media, data)
-}
-
-fn anthropic_body(
-    model: &str,
-    max_tokens: usize,
-    system: &str,
-    turns: &[(&str, &str)],
-    image: Option<&str>,
-) -> String {
-    let mut messages: Vec<serde_json::Value> = Vec::new();
-    for (role, content) in turns {
-        let role = if *role == "assistant" {
-            "assistant"
-        } else {
-            "user"
-        };
-        if let Some(image) = image {
-            if role == "user" {
-                let (media, data) = strip_data_url(image);
-                messages.push(serde_json::json!({
-                    "role": role,
-                    "content": [
-                        { "type": "text", "text": content },
-                        { "type": "image", "source": { "type": "base64", "media_type": media, "data": data } }
-                    ]
-                }));
-                continue;
-            }
-        }
-        messages.push(serde_json::json!({ "role": role, "content": content }));
-    }
-    serde_json::json!({
-        "model": model,
-        "max_tokens": max_tokens,
-        "system": system,
-        "messages": messages,
-        "stream": true,
-        "temperature": 0.3,
-    })
-    .to_string()
-}
-
-fn anthropic_event(raw: &str) -> Option<String> {
-    let json: serde_json::Value = serde_json::from_str(raw).ok()?;
-    if json.get("type").and_then(|value| value.as_str()) != Some("content_block_delta") {
-        return None;
-    }
-    let delta = json.get("delta")?;
-    if delta.get("type").and_then(|value| value.as_str()) != Some("text_delta") {
-        return None;
-    }
-    let text = delta.get("text").and_then(|value| value.as_str())?;
-    (!text.is_empty()).then(|| text.to_string())
-}
-
-fn anthropic_full(raw: &str) -> Option<String> {
-    let json: serde_json::Value = serde_json::from_str(raw).ok()?;
-    let blocks = json.get("content")?.as_array()?;
-    let mut out = String::new();
-    for block in blocks {
-        if block.get("type").and_then(|value| value.as_str()) == Some("text") {
-            if let Some(text) = block.get("text").and_then(|value| value.as_str()) {
-                out.push_str(text);
-            }
-        }
-    }
-    (!out.is_empty()).then_some(out)
-}
-
-fn gemini_body(
-    max_tokens: usize,
-    system: &str,
-    turns: &[(&str, &str)],
-    image: Option<&str>,
-) -> String {
-    let contents: Vec<serde_json::Value> = turns
-        .iter()
-        .map(|(role, content)| {
-            let role = if *role == "assistant" {
-                "model"
-            } else {
-                "user"
-            };
-            let mut parts: Vec<serde_json::Value> = Vec::new();
-            if let Some(image) = image {
-                if role == "user" {
-                    let (mime, data) = strip_data_url(image);
-                    parts.push(
-                        serde_json::json!({ "inlineData": { "mimeType": mime, "data": data } }),
-                    );
-                }
-            }
-            parts.push(serde_json::json!({ "text": content }));
-            serde_json::json!({ "role": role, "parts": parts })
-        })
-        .collect();
-    serde_json::json!({
-        "systemInstruction": { "parts": [{ "text": system }] },
-        "contents": contents,
-        "generationConfig": { "temperature": 0.3, "maxOutputTokens": max_tokens },
-    })
-    .to_string()
-}
-
-fn gemini_event(raw: &str) -> Option<String> {
-    let json: serde_json::Value = serde_json::from_str(raw).ok()?;
-    let parts = json
-        .get("candidates")?
-        .as_array()?
-        .first()?
-        .get("content")?
-        .get("parts")?
-        .as_array()?;
-    let mut out = String::new();
-    for part in parts {
-        if let Some(text) = part.get("text").and_then(|value| value.as_str()) {
-            out.push_str(text);
-        }
-    }
-    (!out.is_empty()).then_some(out)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn run_anthropic(
-    url: &str,
-    model: &str,
-    api_key: &str,
-    max_tokens: usize,
-    system: &str,
-    turns: &[(&str, &str)],
-    image: Option<&str>,
-    keep: &dyn Fn() -> bool,
-    emit: &mut dyn FnMut(&str),
-) -> Result<String, String> {
-    let agent = http_agent();
-    let payload = anthropic_body(model, max_tokens, system, turns, image);
-    let mut request = agent
-        .post(url)
-        .header("Content-Type", "application/json")
-        .header("Accept", "text/event-stream")
-        .header("anthropic-version", "2023-06-01");
-    if !api_key.trim().is_empty() {
-        request = request.header("x-api-key", api_key.trim());
-    }
-    let mut response = request
-        .send(payload)
-        .map_err(|error| format!("the writer server could not be reached: {error}"))?;
-    let status = response.status().as_u16();
-    if !(200..300).contains(&status) {
-        let detail = response
-            .body_mut()
-            .with_config()
-            .limit(4096)
-            .read_to_string()
-            .unwrap_or_default();
-        return Err(response_error(status, &detail));
-    }
-    let body = response.into_body();
-    read_stream(
-        body.into_reader(),
-        keep,
-        emit,
-        &anthropic_event,
-        &anthropic_full,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn run_gemini(
-    base: &str,
-    model: &str,
-    api_key: &str,
-    max_tokens: usize,
-    system: &str,
-    turns: &[(&str, &str)],
-    image: Option<&str>,
-    keep: &dyn Fn() -> bool,
-    emit: &mut dyn FnMut(&str),
-) -> Result<String, String> {
-    let url = gemini_endpoint(base, model, true);
-    let agent = http_agent();
-    let payload = gemini_body(max_tokens, system, turns, image);
-    let mut request = agent
-        .post(&url)
-        .header("Content-Type", "application/json")
-        .header("Accept", "text/event-stream");
-    if !api_key.trim().is_empty() {
-        request = request.header("x-goog-api-key", api_key.trim());
-    }
-    let mut response = request
-        .send(payload)
-        .map_err(|error| format!("the writer server could not be reached: {error}"))?;
-    let status = response.status().as_u16();
-    if !(200..300).contains(&status) {
-        let detail = response
-            .body_mut()
-            .with_config()
-            .limit(4096)
-            .read_to_string()
-            .unwrap_or_default();
-        return Err(response_error(status, &detail));
-    }
-    let body = response.into_body();
-    read_stream(body.into_reader(), keep, emit, &gemini_event, &gemini_event)
-}
+mod http;
+use http::{messages, run_anthropic, run_gemini, run_openai_messages, run_openai_request};
 
 mod drivers;
 use drivers::{AnthropicDriver, CliDriver, GeminiDriver, LocalDriver, OpenAiDriver};

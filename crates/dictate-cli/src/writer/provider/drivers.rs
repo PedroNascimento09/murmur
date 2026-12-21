@@ -26,6 +26,16 @@ impl AgentProvider for LocalDriver {
         crate::generate::chat(system, turns, keep, emit)
     }
 
+    fn chat_json(
+        &self,
+        system: &str,
+        turns: &[(&str, &str)],
+        keep: &dyn Fn() -> bool,
+        emit: &mut dyn FnMut(&str),
+    ) -> Result<String, String> {
+        crate::generate::chat_json(system, turns, keep, emit)
+    }
+
     fn look(
         &self,
         capture: &crate::vision::Capture,

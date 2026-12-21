@@ -1,10 +1,29 @@
+use super::http::event_content;
 use super::{
     active_provider, anthropic_endpoint, budget_for, capabilities_for, check, cli_label, endpoint,
-    event_content, gemini_endpoint, json_envelope, parse_command, preset_args, run_anthropic,
-    run_cli, run_gemini, Budget, Config, PROVIDERS,
+    gemini_endpoint, json_envelope, parse_command, preset_args, run_anthropic, run_cli, run_gemini,
+    Budget, Config, PROVIDERS,
 };
+use super::{retry_pause, transient_error};
 use std::io::Write;
 use std::time::{Duration, Instant};
+
+#[test]
+fn transient_errors_retry_with_short_jitter() {
+    assert!(transient_error("the writer server answered 429: slow down"));
+    assert!(transient_error("the writer server answered 503: busy"));
+    assert!(transient_error(
+        "the writer server could not be reached: timed out"
+    ));
+    assert!(!transient_error(
+        "the writer server answered 401: wrong key"
+    ));
+    let nonce = std::sync::atomic::AtomicU64::new(0);
+    for _ in 0..20 {
+        let delay = retry_pause(&nonce).as_millis();
+        assert!((300..=600).contains(&delay), "{delay}");
+    }
+}
 
 #[test]
 fn the_default_provider_is_local_and_budget_stays_conservative() {
@@ -636,4 +655,15 @@ fn a_missing_cli_is_explained_in_plain_words() {
         ..Config::default()
     };
     assert!(super::cli_missing(&present).is_none());
+}
+
+#[test]
+fn ollama_tag_lists_are_read_when_the_openai_list_is_empty() {
+    let body = r#"{"models":[{"name":"qwen3:8b"},{"name":"llama3.2:latest"},{"name":"qwen3:8b"},{"name":""}]}"#;
+    assert_eq!(
+        super::tag_ids(body),
+        vec!["llama3.2:latest".to_string(), "qwen3:8b".to_string()]
+    );
+    assert!(super::tag_ids("not json").is_empty());
+    assert!(super::tag_ids("{}").is_empty());
 }
