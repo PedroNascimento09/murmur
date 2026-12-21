@@ -256,5 +256,6 @@
     });
     hubRoute();
     hubCheckUpdate(false);
+    hubWatchTips();
     setTimeout(hubWarmWriter, 900);
   });

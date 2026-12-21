@@ -50,6 +50,8 @@ pub struct Scene {
     pub obstacles: Vec<Rect>,
     #[serde(default)]
     pub note: Option<Note>,
+    #[serde(default)]
+    pub tip: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -750,6 +752,7 @@ struct State {
     active: bool,
     ready: bool,
     persistent: bool,
+    tip: bool,
     targets: Vec<Rect>,
     script: Option<String>,
 }
@@ -759,6 +762,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     active: false,
     ready: false,
     persistent: false,
+    tip: false,
     targets: Vec::new(),
     script: None,
 });
@@ -1259,6 +1263,7 @@ pub fn overlay_show(handle: AppHandle, scene: serde_json::Value) -> Result<(), S
         state.generation = state.generation.wrapping_add(1);
         state.active = true;
         state.persistent = persistent;
+        state.tip = scene.tip;
         state.targets = targets;
         state.script = Some(script.clone());
         (state.generation, state.ready)
@@ -1316,6 +1321,7 @@ pub fn clear(handle: &AppHandle, _reason: &str) {
         state.generation = state.generation.wrapping_add(1);
         state.active = false;
         state.persistent = false;
+        state.tip = false;
         state.targets.clear();
         state.script = None;
     }
@@ -1335,6 +1341,14 @@ pub fn dismiss_transient(handle: &AppHandle, reason: &str) -> bool {
         clear(handle, reason);
     }
     transient
+}
+
+pub fn dismiss_tip(handle: &AppHandle, reason: &str) -> bool {
+    let tip = STATE.lock().is_ok_and(|state| state.active && state.tip);
+    if tip {
+        clear(handle, reason);
+    }
+    tip
 }
 
 pub fn click_target(handle: &AppHandle, x: i32, y: i32) -> bool {
@@ -1368,6 +1382,7 @@ mod tests {
             items,
             obstacles: Vec::new(),
             note: None,
+            tip: false,
         }
     }
 
