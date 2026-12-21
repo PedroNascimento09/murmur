@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "retry_engine",
@@ -18,6 +18,6 @@ fn main() {
             "companion_visible",
             "surface_hit",
         ]),
-    ))
-    .expect("cannot build the app");
+    ))?;
+    Ok(())
 }

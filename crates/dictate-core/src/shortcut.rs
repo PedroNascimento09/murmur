@@ -133,13 +133,13 @@ pub fn resolve(
     let fallback = |text: &str, default: &str| {
         Shortcut::parse(text)
             .or_else(|_| Shortcut::parse(default))
-            .expect("the documented shortcut parses")
+            .ok()
     };
     Some((
         Shortcut::parse(dictation).ok()?,
-        fallback(hands_free, HANDS_FREE),
-        fallback(undo, UNDO),
-        fallback(command, COMMAND),
+        fallback(hands_free, HANDS_FREE)?,
+        fallback(undo, UNDO)?,
+        fallback(command, COMMAND)?,
     ))
 }
 

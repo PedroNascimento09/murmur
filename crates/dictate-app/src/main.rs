@@ -113,7 +113,10 @@ fn main() {
             surfaces::surface_hit
         ])
         .build(tauri::generate_context!())
-        .expect("cannot build the window");
+        .unwrap_or_else(|error| {
+            eprintln!("cannot build the window: {error}");
+            std::process::exit(1);
+        });
 
     app.run(|handle, event| {
         if let RunEvent::Exit = event {

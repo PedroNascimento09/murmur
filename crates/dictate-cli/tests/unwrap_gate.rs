@@ -22,10 +22,16 @@ fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn production_code_does_not_unwrap() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+fn production_code_does_not_unwrap_or_expect() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut files = Vec::new();
-    rust_files(&root, &mut files);
+    for crate_name in ["dictate-cli", "dictate-core", "dictate-app"] {
+        rust_files(&root.join(crate_name).join("src"), &mut files);
+        let build = root.join(crate_name).join("build.rs");
+        if build.is_file() {
+            files.push(build);
+        }
+    }
     assert!(!files.is_empty(), "no crate sources were found");
 
     let mut offenders = Vec::new();
@@ -33,14 +39,14 @@ fn production_code_does_not_unwrap() {
         let text = std::fs::read_to_string(file).expect("a source file reads");
         let test_start = text.find("#[cfg(test)]").unwrap_or(text.len());
         for (index, line) in text[..test_start].lines().enumerate() {
-            if line.contains(".unwrap()") {
+            if line.contains(".unwrap()") || line.contains(".expect(") {
                 offenders.push(format!("{}:{}", file.display(), index + 1));
             }
         }
     }
     assert!(
         offenders.is_empty(),
-        "production code must not unwrap, use ? or expect with a reason: {}",
+        "production code must not unwrap or expect, use ? or handle the error: {}",
         offenders.join(", ")
     );
 }
