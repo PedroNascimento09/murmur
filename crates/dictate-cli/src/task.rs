@@ -256,6 +256,10 @@ impl TaskState {
         });
     }
 
+    pub fn pending_steps(&self) -> usize {
+        self.counts().1
+    }
+
     pub fn counts(&self) -> (usize, usize, usize) {
         let mut done = 0;
         let mut pending = 0;

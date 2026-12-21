@@ -854,11 +854,25 @@ impl Coordinator {
                 if let Ok(done) = &confirmed {
                     let active = crate::task::current().is_some_and(|state| state.is_active());
                     if active {
+                        let mut more = false;
                         crate::task::update(|state| {
                             state.log_action("confirmation", "confirm", done, true);
-                            state.complete();
+                            more = state.pending_steps() > 0;
+                            if more {
+                                state.set_checkpoint("Confirmed. Continue the remaining steps.");
+                            } else {
+                                state.complete();
+                            }
                         });
-                        self.end_active(Phase::Completed, false, false);
+                        self.end_active(
+                            if more {
+                                Phase::Paused
+                            } else {
+                                Phase::Completed
+                            },
+                            more,
+                            false,
+                        );
                     }
                 }
                 let _ = reply.send(confirmed);
@@ -1092,6 +1106,24 @@ impl Coordinator {
                 )
             }
             Ok(Turn::Answer(_)) => {
+                crate::task::set_status(|state| state.complete());
+                (
+                    AgentEvent::Error("the writer gave no words back. Try again.".to_string()),
+                    Phase::Completed,
+                    false,
+                    false,
+                )
+            }
+            Ok(Turn::Written(full)) if !full.trim().is_empty() => {
+                crate::task::set_status(|state| state.complete());
+                (
+                    AgentEvent::Done(full, "write".to_string()),
+                    Phase::Completed,
+                    false,
+                    false,
+                )
+            }
+            Ok(Turn::Written(_)) => {
                 crate::task::set_status(|state| state.complete());
                 (
                     AgentEvent::Error("the writer gave no words back. Try again.".to_string()),

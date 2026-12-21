@@ -9,6 +9,7 @@ enum Mode {
     Gate(Receiver<()>),
     Answer(String),
     Confirm,
+    PlanConfirm,
 }
 
 #[derive(Default)]
@@ -48,10 +49,22 @@ impl Backend for FakeBackend {
     fn chat(
         &mut self,
         system: &str,
-        _turns: &[(&str, &str)],
+        turns: &[(&str, &str)],
         keep: &dyn Fn() -> bool,
         emit: &mut dyn FnMut(&str),
     ) -> Result<String, String> {
+        if system == crate::writer::ROUTE_INTENT {
+            let brief = turns
+                .first()
+                .map(|(_, text)| text.to_ascii_lowercase())
+                .unwrap_or_default();
+            let mode = if brief.contains("write something") || brief.contains("continue.") {
+                "write"
+            } else {
+                "act"
+            };
+            return Ok(format!("{{\"mode\":\"{mode}\"}}"));
+        }
         let (mode, prefix) = {
             let mut fake = self.state.lock().expect("fake state");
             fake.system = system.to_string();
@@ -84,6 +97,11 @@ impl Backend for FakeBackend {
                 emit(call);
                 Ok(call.to_string())
             }
+            Mode::PlanConfirm => {
+                let calls = r#"[{"tool":"plan","args":{"steps":["Open Word","Paste the picture","Save the document"]}},{"tool":"click_control","args":{"name":"Save"}}]"#;
+                emit(calls);
+                Ok(calls.to_string())
+            }
         }
     }
 
@@ -97,7 +115,7 @@ impl Backend for FakeBackend {
         Backend::chat(self, system, turns, keep, emit)
     }
 
-    fn execute(&mut self, call: &Call, _state: &mut RunState, _keep: &dyn Fn() -> bool) -> Outcome {
+    fn execute(&mut self, call: &Call, state: &mut RunState, keep: &dyn Fn() -> bool) -> Outcome {
         self.state
             .lock()
             .expect("fake state")
@@ -105,6 +123,9 @@ impl Backend for FakeBackend {
             .push(call.action_name().to_string());
         if call.action_name() == "click_control" {
             return Outcome::Confirm("Press Delete?".to_string());
+        }
+        if call.action_name() == "plan" {
+            return call.execute(state, keep);
         }
         Outcome::Reply("ok".to_string())
     }
@@ -410,6 +431,43 @@ fn confirmation_completes_or_stops_the_task() {
         Some(Status::Stopped)
     );
     assert_eq!(fixture.client.status().phase, "stopped");
+
+    drop(fixture);
+    task::test_path(None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn confirmation_keeps_a_task_with_remaining_steps_paused_to_continue() {
+    let _guard = task::TEST_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let dir = isolate("confirm-plan");
+    let fixture = fixture();
+    fixture.state.lock().expect("fake state").mode = Some(Mode::PlanConfirm);
+    let (receiver, _keep) = begin(&fixture.client, "Put a picture in Word and save");
+    let events = collect_events(&receiver, Duration::from_secs(2));
+    assert_eq!(
+        tags(&events),
+        vec!["preparing", "step", "state", "step", "confirm"]
+    );
+    let before = task::current().expect("task");
+    assert_eq!(before.pending_steps(), 3, "memory: {}", before.memory(800));
+    assert!(fixture.client.confirm().is_ok());
+    let state = task::current().expect("task");
+    assert_eq!(
+        state.status,
+        Status::Paused,
+        "memory: {}",
+        state.memory(800)
+    );
+    assert_eq!(state.pending_steps(), 3);
+    assert!(state
+        .checkpoint
+        .as_ref()
+        .is_some_and(|checkpoint| checkpoint.note.contains("Continue the remaining steps")));
+    assert_eq!(fixture.client.status().phase, "paused");
+    assert!(state.memory(800).contains("Remaining steps:"));
 
     drop(fixture);
     task::test_path(None);

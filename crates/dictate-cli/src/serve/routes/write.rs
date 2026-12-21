@@ -252,7 +252,12 @@ fn handle(
     if path == "/write/prepare" {
         if !crate::writer::provider::is_local() {
             return match crate::writer::provider::prepare() {
-                Ok(()) => respond_json(stream, "200 OK", "{\"ready\":true}").map(|()| Flow::Serve),
+                Ok(()) => {
+                    std::thread::spawn(|| {
+                        let _ = crate::generate::vision::auto_install();
+                    });
+                    respond_json(stream, "200 OK", "{\"ready\":true}").map(|()| Flow::Serve)
+                }
                 Err(reason) => {
                     respond_json(stream, "409 Conflict", &error_json(&reason)).map(|()| Flow::Serve)
                 }
@@ -267,6 +272,10 @@ fn handle(
             .map(|entry| entry.id)
             .unwrap_or(crate::generate::active().id);
         if crate::generate::state()["ready"].as_bool().unwrap_or(false) {
+            std::thread::spawn(|| {
+                let _ = crate::generate::warm_prefix(&crate::writer::warm_prompt());
+                let _ = crate::generate::vision::auto_install();
+            });
             return respond_json(stream, "200 OK", "{\"ready\":true}").map(|()| Flow::Serve);
         }
         if let Some(reason) = crate::generate::missing() {
@@ -275,7 +284,10 @@ fn handle(
         }
         crate::generate::mark_starting();
         std::thread::spawn(move || {
-            let _ = crate::generate::ensure_for(target);
+            if crate::generate::ensure_for(target).is_ok() {
+                let _ = crate::generate::warm_prefix(&crate::writer::warm_prompt());
+                let _ = crate::generate::vision::auto_install();
+            }
         });
         return respond_json(stream, "202 Accepted", "{\"started\":true}").map(|()| Flow::Serve);
     }
@@ -294,7 +306,15 @@ fn handle(
             )
             .map(|()| Flow::Serve);
         };
-        if crate::generate::download_active() || crate::models::installing().is_some() {
+        if crate::generate::installed(entry.id).0 {
+            return respond_json(
+                stream,
+                "200 OK",
+                &serde_json::json!({ "installed": true, "id": id }).to_string(),
+            )
+            .map(|()| Flow::Serve);
+        }
+        if crate::models::installing().is_some() {
             return respond_json(
                 stream,
                 "409 Conflict",
@@ -303,9 +323,24 @@ fn handle(
             .map(|()| Flow::Serve);
         }
         let target = entry.id;
-        std::thread::spawn(move || {
-            let _ = crate::generate::download_model(target);
-        });
+        match crate::generate::reserve_download(target) {
+            Ok(true) => {
+                std::thread::spawn(move || {
+                    if crate::generate::download_reserved(target).is_ok() {
+                        let _ = crate::generate::vision::auto_install();
+                    }
+                });
+            }
+            Ok(false) => {}
+            Err(reason) => {
+                return respond_json(
+                    stream,
+                    "409 Conflict",
+                    &serde_json::json!({ "error": reason }).to_string(),
+                )
+                .map(|()| Flow::Serve);
+            }
+        }
         return respond_json(
             stream,
             "202 Accepted",
@@ -323,7 +358,9 @@ fn handle(
         match crate::generate::set_active(id) {
             Ok(()) => {
                 std::thread::spawn(|| {
-                    let _ = crate::generate::ensure();
+                    if crate::generate::ensure().is_ok() {
+                        let _ = crate::generate::vision::auto_install();
+                    }
                 });
                 return respond_json(
                     stream,
@@ -371,7 +408,7 @@ fn handle(
             )
             .map(|()| Flow::Serve);
         };
-        if crate::generate::download_active() || crate::models::installing().is_some() {
+        if crate::models::installing().is_some() {
             return respond_json(
                 stream,
                 "409 Conflict",
@@ -380,9 +417,22 @@ fn handle(
             .map(|()| Flow::Serve);
         }
         let target = entry.id;
-        std::thread::spawn(move || {
-            let _ = crate::generate::vision::install(target);
-        });
+        match crate::generate::reserve_download(target) {
+            Ok(true) => {
+                std::thread::spawn(move || {
+                    let _ = crate::generate::vision::install_reserved(target);
+                });
+            }
+            Ok(false) => {}
+            Err(reason) => {
+                return respond_json(
+                    stream,
+                    "409 Conflict",
+                    &serde_json::json!({ "error": reason }).to_string(),
+                )
+                .map(|()| Flow::Serve);
+            }
+        }
         return respond_json(
             stream,
             "202 Accepted",
@@ -413,12 +463,17 @@ fn handle(
     if path == "/write/confirm" {
         let confirmed = crate::coordinator::confirm();
         return match confirmed {
-            Ok(done) => respond_json(
-                stream,
-                "200 OK",
-                &serde_json::json!({ "text": done }).to_string(),
-            )
-            .map(|()| Flow::Serve),
+            Ok(done) => {
+                let resume = crate::task::current().is_some_and(|state| {
+                    state.status == crate::task::Status::Paused && state.pending_steps() > 0
+                });
+                respond_json(
+                    stream,
+                    "200 OK",
+                    &serde_json::json!({ "text": done, "resume": resume }).to_string(),
+                )
+                .map(|()| Flow::Serve)
+            }
             Err(error) => {
                 respond_json(stream, "409 Conflict", &error_json(&error)).map(|()| Flow::Serve)
             }
@@ -465,7 +520,7 @@ fn handle(
     if let Some(reason) = crate::writer::provider::missing() {
         return respond_json(stream, "409 Conflict", &error_json(&reason)).map(|()| Flow::Serve);
     }
-    let lands = at_cursor && crate::writer::writes_at_cursor(&text);
+    let lands = at_cursor;
     let review = crate::config::load().writer_review;
     let target_window = session.captured_window();
     let mode = crate::config::load().insert_mode;
@@ -524,7 +579,8 @@ fn handle(
             let mut answer = serde_json::json!({ "text": full, "done": true });
             if !action.is_empty() {
                 answer["action"] = serde_json::json!(action);
-            } else {
+            }
+            if action == "write" {
                 let mut live = cursor.borrow_mut();
                 live.finish();
                 let enabled = live.enabled;
