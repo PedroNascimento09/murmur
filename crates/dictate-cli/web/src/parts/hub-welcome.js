@@ -178,6 +178,9 @@
         if (welcome.serverProvider !== server) { welcome.serverBase = ""; welcome.serverModel = ""; }
         welcome.murmur = "server";
         welcome.serverProvider = server;
+        hubDiscover().then(function () {
+          if (hub.route === "welcome" && welcomeStep() === "murmur" && welcome.murmur === "server" && welcome.serverProvider === server) paintWelcome(page);
+        });
       } else if (key.indexOf("cli:") === 0) {
         welcome.murmur = "cli";
         var nextCommand = key === "cli:other" ? "" : key.slice(4);

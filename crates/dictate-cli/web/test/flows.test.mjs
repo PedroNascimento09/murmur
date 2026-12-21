@@ -40,3 +40,23 @@ test("no external URLs in web sources", () => {
     assert.ok(u.includes("127.0.0.1") || u.includes("localhost"), `external url ${u}`);
   }
 });
+
+test("local models show a clear hardware label and RAM need", () => {
+  const pick = read("src/parts/hub-pick.js");
+  assert.match(pick, /row\.tag \+ \(row\.ram_gb \? " · " \+ row\.ram_gb \+ " GB RAM" : ""\)/);
+  const view = read("src/parts/hub-writer-view.js");
+  assert.match(view, /recommended\.ram_gb/);
+  const engine = read("src/parts/hub-writer-engine.js");
+  assert.match(engine, /writerRefreshServer/);
+  assert.match(engine, /is not answering yet/);
+  const welcome = read("src/parts/hub-welcome.js");
+  assert.match(welcome, /hubDiscover\(\)\.then/);
+});
+
+test("CLI tools show a detected indicator from the PATH check", () => {
+  const pick = read("src/parts/hub-pick.js");
+  assert.match(pick, /Detected on your PC/);
+  assert.match(pick, /hubToolFound/);
+  const welcomeView = read("src/parts/hub-welcome-view.js");
+  assert.match(welcomeView, /Detected on your PC/);
+});

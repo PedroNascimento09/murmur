@@ -13,8 +13,9 @@
 
   function hubLocalModelBadges(row) {
     var out = hubFreeBadge();
+    if (row.tag) out += hubBadge(row.tag + (row.ram_gb ? " · " + row.ram_gb + " GB RAM" : ""), "muted");
     if (row.id === "writer") out += hubBadge("Recommended", "rec");
-    if (row.vision) out += hubBadge("Vision", "muted");
+    if (row.vision && !row.tag) out += hubBadge("Vision", "muted");
     return out;
   }
 
@@ -59,12 +60,12 @@
 
   function hubProviderHint(name) {
     if (name === "local") return "Runs on this computer and stays offline. Pick a free local model in the list below.";
-    if (name === "cli") return "Murmur runs a tool already installed on this computer. No API key. The tool keeps its own sign-in and price.";
+    if (name === "cli") return "Murmur uses a tool already detected on your PC. No API key. The tool keeps its own sign-in and price.";
     if (name === "ollama" || name === "lmstudio" || name === "localai") return "Uses a free AI server on this computer. Your words stay here.";
     if (name === "gemini") return "Google's API has a free tier with daily limits, and the free tier may use your content to improve Google's products. Paid use removes the limits.";
     if (name === "groq") return "Groq's API has a free tier with rate limits and paid tiers for more. Needs your key.";
     if (name === "openrouter") return "One key for many models. Names ending in :free cost nothing, with daily limits. Other models use credits.";
-    if (name === "custom") return "Any OpenAI-compatible server or API. http:// works only for a server on this computer; use https:// for others.";
+    if (name === "custom") return "Any server or API that uses the OpenAI format. http:// works only for a server on this computer; use https:// for others.";
     return "A cloud API. Needs your own key; the provider bills you directly.";
   }
 
@@ -107,8 +108,8 @@
         name: name,
         label: HUB_CLI_LABELS[name] || name,
         found: found,
-        status: found === true ? "Installed · no API key" : found === false ? "Not found on this computer" : "Not checked yet",
-        badge: found === true ? hubBadge("Installed", "free") : found === false ? hubBadge("Not found", "muted") : ""
+        status: found === true ? "Detected on your PC · no API key" : found === false ? "Not found on this computer" : "Not checked yet",
+        badge: found === true ? hubBadge("Detected", "free") : found === false ? hubBadge("Not found", "muted") : ""
       };
     });
   }

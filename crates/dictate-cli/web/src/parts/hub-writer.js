@@ -15,9 +15,10 @@
 
   async function writerLoadExtras() {
     try {
-      var results = await Promise.all([api("/reminders"), api("/activity"), hubDiscover()]);
+      var results = await Promise.all([api("/reminders"), api("/activity"), hubDiscover(), api("/eyes/vision").catch(function () { return null; })]);
       writerReminders = (results[0] && results[0].reminders) || [];
       writerActivity = results[1] || { entries: [], can_undo: false };
+      hub.vision = results[3] || null;
     } catch (error) {
       writerReminders = [];
       writerActivity = { entries: [], can_undo: false };
@@ -51,6 +52,7 @@
     var state = hub.writer || {};
     var devices = state.devices || [];
     var downloading = Boolean(state.download);
+    var visionBusy = ((hub.vision && hub.vision.profiles) || []).some(function (row) { return row.download; });
     var percent = Math.round(Number(state.progress || 0) * 100);
     var status = writerStatus(settings, state);
     var deviceOptions = '<option value="">Auto</option>' + devices.map(function (name) {
@@ -60,6 +62,10 @@
     var annotationOptions = [4, 8, 15, 30].map(function (seconds) {
       return '<option value="' + seconds + '"' + (seconds === stay ? " selected" : "") + ">" + seconds + " seconds</option>";
     }).join("");
+    var cursorSpeed = settings.cursor_speed === "fast" ? "fast" : "normal";
+    var speedOptions = [["normal", "Normal"], ["fast", "Fast"]].map(function (item) {
+      return '<option value="' + item[0] + '"' + (item[0] === cursorSpeed ? " selected" : "") + ">" + item[1] + "</option>";
+    }).join("");
     var localRows = (state.models && state.models.length) ? state.models : hubModelRows("llm");
     var localActive = status.external ? "" : state.active;
     var localBusy = localRows.some(function (row) { return row.download; });
@@ -68,8 +74,12 @@
       switchRow("Show me the draft before it lands", "writer_review", Boolean(settings.writer_review), "You read the draft in the card and press Confirm to insert it.") +
       switchRow("Let Murmur click and type in your apps", "writer_actions", Boolean(settings.writer_actions), "It reads the window, clicks, types, opens files and runs commands. It asks before anything you did not name.") +
       switchRow("Remember notes", "manage_memory", Boolean(settings.manage_memory), "Keep notes between requests.") +
+      switchRow("Show tips", "show_tips", settings.show_tips !== false, "A short help note on screen when a window shows an error or opens again. It never shows while you type.") +
+      switchRow("Voice replies (TTS)", "voice_replies", Boolean(settings.voice_replies), "Speaks short Murmur replies aloud on this PC. It stops at once when you start talking.") +
+      switchRow("Silent background actions", "silent_actions", Boolean(settings.silent_actions), "Presses controls and fills empty fields through Windows UI Automation without moving the pointer or taking focus. Falls back to the visible glide when a control does not support it.") +
       '<div class="row"><div class="row-text"><strong>Graphics card</strong><span>Which card runs Murmur.</span></div><select class="input select" id="writer-device" aria-label="Graphics card">' + deviceOptions + "</select></div>" +
-      '<div class="row"><div class="row-text"><strong>Pointer highlight</strong><span>How long an on-screen highlight stays.</span></div><select class="input select" id="writer-pointers" aria-label="Pointer highlight">' + annotationOptions + "</select></div>";
+      '<div class="row"><div class="row-text"><strong>Pointer highlight</strong><span>How long an on-screen highlight stays.</span></div><select class="input select" id="writer-pointers" aria-label="Pointer highlight">' + annotationOptions + "</select></div>" +
+      '<div class="row"><div class="row-text"><strong>Cursor speed</strong><span>Normal glides to each click. Fast moves without the visible glide.</span></div><select class="input select" id="writer-cursor-speed" aria-label="Cursor speed">' + speedOptions + "</select></div>";
     var tryHtml =
       '<div class="try-split"><div class="try-pane"><span class="try-pane-label">Input</span><textarea id="writer-try-input" placeholder="Ask AI Writer something…" aria-label="Ask AI Writer"></textarea></div>' +
       '<div class="try-pane"><span class="try-pane-label">Output</span><pre class="try-out" id="writer-try-out"></pre></div></div>' +
@@ -86,6 +96,7 @@
       section("AI", "Only the chosen one writes and acts for you. Everything else stays installed for later.",
         '<input type="hidden" id="writer-provider" value="' + esc(settings.writer_provider || "local") + '" />' +
         writerEngineHtml(settings, state, localRows, localBusy)) +
+      section("Screen vision", "What Murmur can see when you ask about an image, a page or a video.", writerVisionHtml(hub.vision)) +
       section("Try it", "Type a request and see what AI Writer writes back. Voice requests land at your cursor.", tryHtml) +
       section("Behaviour", "What AI Writer and Murmur may do when you speak.",
         '<details class="adv"><summary>Switches and options<span class="adv-state">' + (settings.writer ? "AI Writer on" : "AI Writer off") + '</span></summary><div class="adv-body">' + switchesHtml + "</div></details>") +
@@ -95,11 +106,11 @@
         '<p class="ai-pick-head">' + icon("keyboard", 12) + "<span>Computer activity</span></p>" + writerActivityHtml() + "</div></details>");
 
     bindWriter(page);
-    if (downloading || localBusy || (!state.ready && !state.error && state.loading)) {
+    if (downloading || localBusy || visionBusy || (!state.ready && !state.error && state.loading)) {
       laterHub(async function () {
         if (hub.route !== "writer") return;
         try {
-          await Promise.all([hubLoadWriter(true), hubLoadModels(true).catch(function () { return null; })]);
+          await Promise.all([hubLoadWriter(true), hubLoadModels(true).catch(function () { return null; }), writerLoadExtras()]);
           if (hub.route === "writer") paintWriter(page);
         } catch (error) { void error; }
       }, 1500);
@@ -209,7 +220,11 @@
       var current = page.querySelector("#writer-provider");
       var command = page.querySelector("#writer-command");
       return writerPickKey(current ? current.value : "local", command ? command.value : "");
-    }, function (key) { writerPaintProvider(page, key); }, function (value) { writerProviderQuery = value; });
+    }, function (key) {
+      writerPaintProvider(page, key);
+      var picked = key.indexOf("cli:") === 0 ? null : writerProvider(key);
+      if (picked && picked.kind === "server") writerRefreshServer(page, picked);
+    }, function (value) { writerProviderQuery = value; });
     var setup = page.querySelector("#writer-provider-setup");
     if (setup) {
       setup.addEventListener("click", function (event) {
@@ -307,6 +322,10 @@
     if (pointers) pointers.addEventListener("change", async function () {
       try { await saveSettings({ annotation_seconds: Number(pointers.value) }); } catch (error) { reportError(error); }
     });
+    var cursorSpeed = page.querySelector("#writer-cursor-speed");
+    if (cursorSpeed) cursorSpeed.addEventListener("change", async function () {
+      try { await saveSettings({ cursor_speed: cursorSpeed.value }); } catch (error) { reportError(error); }
+    });
     bindChoice(page, "[data-writer-use]", async function (button) {
       try {
         await saveSettings({ writer: true, writer_provider: "local", writer_model: "", writer_base_url: "" });
@@ -319,6 +338,13 @@
       try {
         await api("/write/install", { method: "POST", body: JSON.stringify({ id: button.dataset.writerInstall }) });
         await Promise.all([hubLoadWriter(true), hubLoadModels(true).catch(function () { return null; })]);
+        paintWriter(page);
+      } catch (error) { reportError(error); }
+    });
+    bindChoice(page, "[data-vision-install]", async function (button) {
+      try {
+        await api("/eyes/vision/install", { method: "POST", body: JSON.stringify({ id: button.dataset.visionInstall }) });
+        await writerLoadExtras();
         paintWriter(page);
       } catch (error) { reportError(error); }
     });

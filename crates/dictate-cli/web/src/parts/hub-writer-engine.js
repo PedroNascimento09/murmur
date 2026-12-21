@@ -46,7 +46,9 @@
   function writerServerModelsHtml(provider) {
     if (!provider || provider.name === "custom" || provider.kind !== "server") return "";
     var servers = ((hub.discover && hub.discover.servers) || []).filter(function (row) { return row.provider === provider.name; });
-    if (!servers.length) return "";
+    if (!servers.length) return hub.discover
+      ? '<p class="note">' + esc(provider.label || provider.name) + " is not answering yet. Start it on this computer, then press Search again.</p>"
+      : "";
     return servers.map(function (server) {
       var models = server.models || [];
       var body = models.length
@@ -56,6 +58,20 @@
         : '<p class="empty">' + esc(server.label) + " answered, but it has no models yet. Load a model there, then press Search again.</p>";
       return '<div class="row"><div class="row-text"><strong>' + esc(server.label) + " found</strong><span>" + esc(server.base) + "</span></div></div>" + body;
     }).join("");
+  }
+
+  function writerRefreshServer(page, provider) {
+    hubDiscover().then(function () {
+      if (hub.route !== "writer") return;
+      var current = page.querySelector("#writer-provider");
+      if (!current || current.value !== provider.name) return;
+      var serverModels = page.querySelector("#writer-server-models");
+      var html = writerServerModelsHtml(provider);
+      if (serverModels) {
+        serverModels.innerHTML = html;
+        serverModels.hidden = !html || provider.kind !== "server";
+      }
+    });
   }
 
   function writerEngineHtml(settings, state, localRows, localBusy) {
@@ -88,8 +104,8 @@
       '<div class="writer-picks" id="writer-model-picks" role="group" aria-label="Suggested models" data-writer-kind="api server"' + (usesServer ? "" : " hidden") + ">" + writerModelPicks(current, settings.writer_model || "") + "</div>" +
       '<div class="row" data-writer-kind="api server"' + (usesServer ? "" : " hidden") + '><div class="row-text"><strong>API key</strong><span id="writer-api-key-note">' + (keySet ? "Saved for this provider; leave blank to keep it." : current.kind === "api" ? "Needed for this provider. Protected by Windows for your account." : "Optional for a local server. Protected by Windows for your account.") + '</span></div><input class="input" id="writer-api-key" type="password" placeholder="' + (keySet ? "Saved" : "sk-…") + '" autocomplete="off" /></div>' +
       '<details class="adv" data-writer-kind="api server"' + (usesServer ? "" : " hidden") + '><summary>More settings<span class="adv-state">Context and vision</span></summary><div class="adv-body">' +
-      '<div class="row"><div class="row-text"><strong>Context window</strong><span>0 picks 4096 local or 8192 external tokens.</span></div><input class="input" id="writer-context" type="number" min="0" max="1000000" value="' + Number(settings.writer_context_window || 0) + '" /></div>' +
-      '<div class="row"><div class="row-text"><strong>Vision</strong><span>Auto guesses image support; On sends screenshots; Off uses local OCR.</span></div><select class="input select" id="writer-vision" aria-label="Murmur vision">' + [["auto", "Auto"], ["on", "On"], ["off", "Off"]].map(function (item) { return '<option value="' + item[0] + '"' + (item[0] === (settings.writer_vision || "auto") ? " selected" : "") + ">" + item[1] + "</option>"; }).join("") + "</select></div>" +
+      '<div class="row"><div class="row-text"><strong>Context window</strong><span>How much text the model keeps in mind. 0 picks a safe default.</span></div><input class="input" id="writer-context" type="number" min="0" max="1000000" value="' + Number(settings.writer_context_window || 0) + '" /></div>' +
+      '<div class="row"><div class="row-text"><strong>Vision</strong><span>Auto checks the model. On sends screenshots. Off reads only the text on screen.</span></div><select class="input select" id="writer-vision" aria-label="Murmur vision">' + [["auto", "Auto"], ["on", "On"], ["off", "Off"]].map(function (item) { return '<option value="' + item[0] + '"' + (item[0] === (settings.writer_vision || "auto") ? " selected" : "") + ">" + item[1] + "</option>"; }).join("") + "</select></div>" +
       "</div></details>" +
       '<div class="actions-row" data-writer-save-row data-writer-kind="api server cli"' + (usesServer || isCli ? "" : " hidden") + '><button type="button" class="btn btn-sm btn-primary" id="writer-provider-save">Save and use</button><span class="row-val" id="writer-provider-state"></span></div>' +
       "</div>"

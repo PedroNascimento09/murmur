@@ -17,6 +17,7 @@
     health: null,
     update: null,
     discover: null,
+    vision: null,
     mics: null,
     timers: []
   };

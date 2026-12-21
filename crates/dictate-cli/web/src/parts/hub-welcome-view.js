@@ -166,9 +166,11 @@
     var known = HUB_CLI_TOOLS.indexOf(command) !== -1;
     var tool = hubCliTools().filter(function (item) { return item.name === command; })[0];
     var missing = Boolean(tool && tool.found === false);
+    var detected = Boolean(tool && tool.found === true);
     var hint = !command
       ? "Type the command for the tool you use, for example claude or opencode."
       : missing ? "Murmur did not find “" + command + "” on this computer. Install it first, or pick another tool above."
+      : detected ? "Detected on your PC. Murmur asks the tool you already use. That tool keeps its own sign-in and may have its own price."
       : "Murmur asks the tool you already use. That tool keeps its own sign-in and may have its own price.";
     var chooser = known
       ? '<p class="cli-models-title">Model in <strong>' + esc(HUB_CLI_LABELS[command] || command) + "</strong></p>" + hubCliModelHtml(command, welcome.cliModel || "", welcome.cliQuery || "", Boolean(welcome.cliFree), "welcome")

@@ -65,3 +65,32 @@
     return '<div class="actions-row"><button type="button" class="btn btn-sm" id="writer-undo-file"' + (writerActivity.can_undo ? "" : " disabled") + '>Undo last file change</button>' +
       '<button type="button" class="btn btn-sm btn-ghost" id="writer-activity-refresh">Refresh</button></div>' + list;
   }
+
+  function writerVisionSize(bytes) {
+    var mb = Number(bytes || 0) / 1000000;
+    return mb >= 1000 ? (mb / 1000).toFixed(1) + " GB" : Math.round(mb) + " MB";
+  }
+
+  function writerVisionHtml(vision) {
+    if (!vision) return '<p class="empty">Screen vision is not available right now.</p>';
+    var rows = vision.profiles || [];
+    var downloading = rows.filter(function (row) { return row.download; })[0] || null;
+    var installed = rows.filter(function (row) { return row.installed; })[0] || null;
+    var recommended = rows.filter(function (row) { return row.recommended; })[0] || null;
+    if (downloading) {
+      var percent = Math.round(Number(downloading.progress || 0) * 100);
+      return '<div class="row"><div class="row-text"><strong>Getting ' + esc(downloading.name) + ' ready</strong><span>Downloading ' + percent + '%. It finishes on its own and stays on this computer.</span></div>' +
+        '<span class="progress progress-wide" aria-label="Downloading"><span class="progress-bar" style="width:' + (percent || 8) + '%"></span></span></div>';
+    }
+    if (installed) {
+      var status = vision.ready ? "Running on this computer for images and video." : "Installed. It loads only when Murmur looks at an image or video, and unloads after two idle minutes.";
+      var tier = installed.tag ? installed.tag + (installed.ram_gb ? " · " + installed.ram_gb + " GB RAM · " : " · ") : "";
+      return '<div class="row"><div class="row-text"><strong>' + esc(installed.name) + ' is ready</strong><span>' + esc(status + " " + tier + installed.note) + '</span></div><span class="dot is-ok" aria-hidden="true"></span></div>';
+    }
+    if (!recommended) {
+      return '<div class="row"><div class="row-text"><strong>Text and controls only</strong><span>This computer does not have enough memory for a screen vision model. Murmur reads text with Windows OCR and the accessibility tree.</span></div></div>';
+    }
+    var recommendedTier = recommended.tag ? recommended.tag + (recommended.ram_gb ? " · " + recommended.ram_gb + " GB RAM · " : " · ") : "";
+    return '<div class="row"><div class="row-text"><strong>See pictures, colours and video</strong><span>' + esc(recommended.name + " · " + recommendedTier + writerVisionSize(recommended.size) + " download. Stays on this computer and loads only when needed. " + recommended.note) + '</span></div>' +
+      '<div class="row-end"><button type="button" class="btn btn-sm btn-primary" data-vision-install="' + esc(recommended.id) + '">' + icon("download", 12) + " See the screen in more detail — install</button></div></div>";
+  }
