@@ -1,0 +1,7 @@
+[
+  {
+    "id": "write-note",
+    "text": "Save the text 'murmur harness check' to the file C:\\Users\\pedro\\murmur-harness.txt",
+    "check": {"kind": "file_contains", "path": "C:\\Users\\pedro\\murmur-harness.txt", "text": "murmur harness check"}
+  }
+]

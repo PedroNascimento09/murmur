@@ -11,10 +11,13 @@
 
 <p align="center">
   <a href="https://github.com/PedroNascimento09/murmur/releases/latest"><img src="https://img.shields.io/github/v/release/PedroNascimento09/murmur?style=for-the-badge&label=release&color=ff6b55" alt="Latest release"></a>
+  <a href="https://github.com/PedroNascimento09/murmur/stargazers"><img src="https://img.shields.io/github/stars/PedroNascimento09/murmur?style=for-the-badge&color=f5c542" alt="Stars"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-2ea3a3?style=for-the-badge" alt="Windows 10 and 11 x64">
   <img src="https://img.shields.io/badge/license-AGPL--3.0--only-555555?style=for-the-badge" alt="License: AGPL-3.0-only">
   <img src="https://img.shields.io/badge/local--first-no%20telemetry-f5c542?style=for-the-badge" alt="Local-first, no telemetry">
 </p>
+
+<p align="center">If Murmur helps you, a star helps other people find it.</p>
 
 <p align="center">
   <a href="#install"><strong>Download</strong></a> &nbsp;·&nbsp;
@@ -80,7 +83,7 @@ Murmur turns speech into clean text in any Windows app, writes at the cursor, an
 ### Screen awareness
 
 - **Silent router:** location and control questions use the accessibility tree, text questions use Windows OCR, and image or video questions use a local vision model or a vision-capable provider.
-- **Optional screen memory:** **Keep a short screen memory** in AI Writer settings is off by default. When enabled, the last four frames of the front window stay in memory only, so screen questions can look back with `seconds_ago`. Nothing is written to disk.
+- **Screen memory:** **Keep a short screen memory** in AI Writer settings is on by default. The last 30 frames of the front window stay in memory only, so screen questions can look back with `seconds_ago`. Turn it off to capture the screen only when you ask a screen question. Nothing is written to disk.
 - **Annotations:** circles, labels, arrows, and click-through notes can point at controls on screen. They clear when you click, switch away, or ask Murmur to clear them.
 
 ## Models and providers
@@ -184,7 +187,7 @@ Local data is stored in `%APPDATA%\murmur`. Place a file named `dictate.portable
 | Guarantee | How it works |
 | --- | --- |
 | Speech stays local | In local mode, speech recognition runs on the computer and audio is not sent to a provider. |
-| Screen capture is explicit | Background screen capture is off by default. **Keep a short screen memory** keeps four frames in memory only when you turn it on. |
+| Screen capture is in memory only | **Keep a short screen memory** is on by default and keeps the last 30 frames of the front window in memory only. Turn it off in AI Writer settings to capture the screen only when you ask a screen question. |
 | Keys are protected | Cloud provider API keys and tokens are stored through Windows protection, not in the plain settings file. |
 | No telemetry | The app has no analytics. It loads no CDN resources. The update check to GitHub Releases is the only automatic external call. |
 | Updates need a click | Murmur checks for a newer release at start and from **Settings → Check for updates**. It installs only after you press **Update now** and then **Restart Murmur**. |
@@ -223,6 +226,7 @@ The app verifies the downloaded update archive against `SHA256SUMS.txt` before i
 | [Keyboard shortcuts](docs/KEYBOARD-SHORTCUTS.md) | Default shortcuts and how to change them. |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | SmartScreen, microphone, paste blocks, provider setup, uninstall, and portable mode. |
 | [Benchmarks](docs/BENCHMARKS.md) | Measured results on the test machine. |
+| [Privacy](docs/PRIVACY.md) | What stays on this computer, where, and what can leave it. |
 | [FAQ](docs/FAQ.md) | Common questions about privacy, models, and support. |
 | [Roadmap](docs/ROADMAP.md) | Completed work and open items. |
 

@@ -33,7 +33,11 @@ jobs:
       - run: npm test
 
   python:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: engines/cascade
@@ -55,6 +59,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python scripts/validate_catalog.py
+      - run: python scripts/test_osworld_harness.py
 
   audit:
     runs-on: ubuntu-latest

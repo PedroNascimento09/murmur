@@ -17,6 +17,12 @@ Every claim about a language is limited to the models installed on the machine u
 
 Do not claim results for languages that were not measured. Add a row only after running the model on that language's test file and publishing the result here.
 
+## Desktop tasks
+
+`scripts/osworld_harness.py` posts each task to a running Murmur (`POST /write`) and scores one check per task: a file exists, a file holds a text, or the reply holds a text. It records the time to the first step, the total time and the pass or fail result for each task, then prints a summary and can save a JSON report.
+
+No task run is recorded here yet. Run `python scripts/osworld_harness.py --tasks scripts/osworld_tasks.json --out report.json` with Murmur running, then add a row with the machine, the model, the task count, the success rate and both times.
+
 ## Screen eyes and silent router (local machine)
 
 Machine: Windows desktop, 1920×1080 screen, AMD Radeon RX 6500 XT, 16 GB RAM (17,102,360,576 bytes from `GlobalMemoryStatusEx`). Release build. Numbers below were measured on this machine only; none are estimates.
