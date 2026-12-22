@@ -2,7 +2,9 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +16,7 @@ use crate::shortcut::{
     COMMAND as DEFAULT_COMMAND, DEFAULT as DEFAULT_SHORTCUT, UNDO as DEFAULT_UNDO,
 };
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub engine: String,
@@ -41,12 +43,6 @@ pub struct Config {
     /// `history_days`.
     #[serde(default)]
     pub history_keep: u32,
-    /// A short tone when dictation starts, lands or fails.
-    #[serde(default = "default_sounds")]
-    pub sounds: bool,
-    /// 0 to 1, only used when `sounds` is on.
-    #[serde(default = "default_sound_volume")]
-    pub sound_volume: f32,
     pub port: u16,
     pub update_channel: String,
     /// A Hugging Face read token, handed to the engines so gated weights can
@@ -161,6 +157,19 @@ pub struct Config {
     /// until the person turns it on.
     #[serde(default)]
     pub writer_actions: bool,
+    /// Frontier planner mode: the chosen cloud provider plans and sees the
+    /// screen, so screen and voice leave this PC. Off keeps everything local
+    /// unless a cloud provider is already chosen. Needs a non-local provider.
+    #[serde(default)]
+    pub skydive_mode: bool,
+    /// Guide mode: Murmur points at controls with an annotation but does not
+    /// click, type, open or run anything, like Skydive guide mode.
+    #[serde(default)]
+    pub guide_mode: bool,
+    /// Extra rules the person writes for the writer and Murmur, for example
+    /// which app to prefer. Empty adds nothing to the prompt.
+    #[serde(default)]
+    pub writer_instructions: String,
     #[serde(default)]
     pub writer: bool,
     #[serde(default)]
@@ -174,10 +183,11 @@ pub struct Config {
     pub show_tips: bool,
     /// Keeps the last four frames of the front window in memory, so screen
     /// questions can look back. Off captures the screen only for a question.
-    #[serde(default)]
+    #[serde(default = "default_enabled")]
     pub screen_memory: bool,
-    /// `normal` glides the pointer visibly to each click; `fast` moves it in
-    /// the shortest time that still reaches hover targets.
+    /// `deliberate` glides slowly so each move is easy to follow; `normal`
+    /// glides visibly to each click; `fast` moves it in the shortest time
+    /// that still reaches hover targets.
     #[serde(default)]
     pub cursor_speed: String,
     /// Uses UI Automation patterns to act on controls without moving the
@@ -232,6 +242,25 @@ impl Default for Intelligence {
     }
 }
 
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut value = serde_json::to_value(self).map_err(|_| std::fmt::Error)?;
+        if let Some(map) = value.as_object_mut() {
+            for field in SECRET_FIELDS {
+                let set = map
+                    .get(field)
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|text| !text.trim().is_empty());
+                map.insert(
+                    field.to_string(),
+                    serde_json::Value::String(if set { "[REDACTED]" } else { "" }.to_string()),
+                );
+            }
+        }
+        value.fmt(f)
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -250,8 +279,6 @@ impl Default for Config {
             languages: Vec::new(),
             history_days: 0,
             history_keep: 0,
-            sounds: true,
-            sound_volume: 0.6,
             port: 8787,
             update_channel: "stable".to_string(),
             hf_token: String::new(),
@@ -266,7 +293,7 @@ impl Default for Config {
             submit: false,
             mute_playing: false,
             hold_threshold_ms: 0,
-            tap_records: false,
+            tap_records: true,
             insert_mode: default_insert(),
             live_type: false,
             start_hidden: false,
@@ -291,11 +318,14 @@ impl Default for Config {
             writer_vision: String::new(),
             writer_context_window: 0,
             writer_actions: false,
+            skydive_mode: false,
+            guide_mode: false,
+            writer_instructions: String::new(),
             writer: false,
             writer_review: false,
             annotation_seconds: default_annotation_seconds(),
             show_tips: true,
-            screen_memory: false,
+            screen_memory: true,
             cursor_speed: "normal".to_string(),
             silent_actions: false,
             voice_replies: false,
@@ -371,14 +401,6 @@ pub fn check_device(value: &str) -> Result<String, String> {
 
 fn default_enabled() -> bool {
     true
-}
-
-fn default_sounds() -> bool {
-    true
-}
-
-fn default_sound_volume() -> f32 {
-    0.6
 }
 
 /// A copy of Dictate carried on a stick: a file named `dictate.portable` beside the
@@ -486,8 +508,33 @@ pub fn clear_secret(field: &str) -> Result<(), String> {
     crate::secrets::delete(&secret_name(field))
 }
 
+struct Cached {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    len: u64,
+    config: Config,
+}
+
+static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
+
+fn stamp(path: &Path) -> (Option<SystemTime>, u64) {
+    fs::metadata(path).map_or((None, 0), |meta| (meta.modified().ok(), meta.len()))
+}
+
+/// Reads the settings, reusing the last copy while the file is unchanged.
+/// Every dictation reads the settings several times, and reading secrets from
+/// the system store on each read costs more than the request itself.
 pub fn load() -> Config {
-    let mut config: Config = fs::read_to_string(path())
+    let path = path();
+    let (modified, len) = stamp(&path);
+    if let Ok(cache) = CACHE.lock() {
+        if let Some(entry) = cache.as_ref() {
+            if entry.path == path && entry.modified == modified && entry.len == len {
+                return entry.config.clone();
+            }
+        }
+    }
+    let mut config: Config = fs::read_to_string(&path)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default();
@@ -512,6 +559,14 @@ pub fn load() -> Config {
     if migrate {
         let _ = save(&config);
     }
+    if let Ok(mut cache) = CACHE.lock() {
+        *cache = Some(Cached {
+            path,
+            modified,
+            len,
+            config: config.clone(),
+        });
+    }
     config
 }
 
@@ -529,12 +584,11 @@ pub fn save(config: &Config) -> Result<PathBuf, String> {
                 set_secret_field(&mut stored, field, String::new());
             } else {
                 let provider = writer_provider_name(config);
-                if crate::secrets::set(&writer_key_name(&provider), &value).is_ok() {
-                    let _ = crate::secrets::set(&secret_name(field), &value);
-                    set_secret_field(&mut stored, field, String::new());
-                } else {
-                    set_secret_field(&mut stored, field, value);
-                }
+                crate::secrets::set(&writer_key_name(&provider), &value).map_err(|error| {
+                    format!("cannot save the API key in the system credential store: {error}")
+                })?;
+                let _ = crate::secrets::set(&secret_name(field), &value);
+                set_secret_field(&mut stored, field, String::new());
             }
             continue;
         }
@@ -542,10 +596,10 @@ pub fn save(config: &Config) -> Result<PathBuf, String> {
             set_secret_field(&mut stored, field, String::new());
             continue;
         }
-        match crate::secrets::set(&secret_name(field), &value) {
-            Ok(()) => set_secret_field(&mut stored, field, String::new()),
-            Err(_) => set_secret_field(&mut stored, field, value),
-        }
+        crate::secrets::set(&secret_name(field), &value).map_err(|error| {
+            format!("cannot save {field} in the system credential store: {error}")
+        })?;
+        set_secret_field(&mut stored, field, String::new());
     }
     let text = serde_json::to_string_pretty(&stored).map_err(|error| error.to_string())? + "\n";
     #[cfg(unix)]
@@ -567,6 +621,9 @@ pub fn save(config: &Config) -> Result<PathBuf, String> {
     #[cfg(not(unix))]
     {
         fs::write(&path, &text).map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    if let Ok(mut cache) = CACHE.lock() {
+        *cache = None;
     }
     Ok(path)
 }

@@ -16,6 +16,7 @@ fn a_marker_beside_the_executable_keeps_the_data_there() {
 fn defaults_carry_the_documented_shortcut() {
     assert_eq!(Config::default().shortcut, DEFAULT_SHORTCUT);
     assert_eq!(Config::default().hands_free, DEFAULT_HANDS_FREE);
+    assert!(Config::default().tap_records);
 }
 
 #[test]
@@ -28,6 +29,19 @@ fn old_configs_keep_working() {
     assert!(config.dictation_enabled);
     let text = serde_json::to_string(&config).unwrap();
     assert_eq!(serde_json::from_str::<Config>(&text).unwrap(), config);
+}
+
+#[test]
+fn debug_never_prints_a_secret() {
+    let config = Config {
+        writer_api_key: "sk-live-secret".to_string(),
+        hf_token: "hf_secret".to_string(),
+        ..Config::default()
+    };
+    let printed = format!("{config:?}");
+    assert!(!printed.contains("sk-live-secret"));
+    assert!(!printed.contains("hf_secret"));
+    assert!(printed.contains("[REDACTED]"));
 }
 
 #[test]

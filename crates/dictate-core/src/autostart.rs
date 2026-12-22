@@ -12,16 +12,43 @@ pub fn quote(path: &Path) -> String {
     }
 }
 
+/// Reading the login entry starts a `reg` process on Windows, and the settings
+/// page asks for it on every open. Keep the answer for a moment.
+const ENTRY_TTL: std::time::Duration = std::time::Duration::from_secs(10);
+static ENTRY: std::sync::Mutex<Option<(std::time::Instant, Option<String>)>> =
+    std::sync::Mutex::new(None);
+
+fn forget_entry() {
+    if let Ok(mut cache) = ENTRY.lock() {
+        *cache = None;
+    }
+}
+
 pub fn entry() -> Option<String> {
-    platform::entry()
+    if let Ok(cache) = ENTRY.lock() {
+        if let Some((at, value)) = cache.as_ref() {
+            if at.elapsed() < ENTRY_TTL {
+                return value.clone();
+            }
+        }
+    }
+    let value = platform::entry();
+    if let Ok(mut cache) = ENTRY.lock() {
+        *cache = Some((std::time::Instant::now(), value.clone()));
+    }
+    value
 }
 
 pub fn enable(command: &str) -> Result<(), String> {
-    platform::enable(command)
+    let result = platform::enable(command);
+    forget_entry();
+    result
 }
 
 pub fn disable() -> Result<(), String> {
-    platform::disable()
+    let result = platform::disable();
+    forget_entry();
+    result
 }
 
 pub fn launch_agent(program: &str) -> String {

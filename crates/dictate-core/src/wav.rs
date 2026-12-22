@@ -137,6 +137,25 @@ mod tests {
     }
 
     #[test]
+    fn skips_extra_chunks_before_the_data() {
+        let format = AudioFormat::mono(16_000).unwrap();
+        let wav = Wav {
+            format,
+            samples: vec![0.0, 0.5],
+        };
+        let plain = write_pcm16(&wav);
+        let mut with_list = Vec::new();
+        with_list.extend_from_slice(&plain[..36]);
+        with_list.extend_from_slice(b"LIST");
+        with_list.extend_from_slice(&4u32.to_le_bytes());
+        with_list.extend_from_slice(b"info");
+        with_list.extend_from_slice(&plain[36..]);
+        let decoded = read_pcm16(&with_list).unwrap();
+        assert_eq!(decoded.samples.len(), 2);
+        assert!((decoded.samples[1] - 0.5).abs() < 1e-3);
+    }
+
+    #[test]
     fn roundtrips_stereo_audio() {
         let format = AudioFormat::new(48_000, 2).unwrap();
         let wav = Wav {
