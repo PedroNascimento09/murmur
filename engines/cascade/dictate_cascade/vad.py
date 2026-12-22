@@ -17,25 +17,33 @@ MODES = ("silero", "energy", "off")
 MODEL_FILE = "silero_vad.onnx"
 
 
-def energy_trim(samples):
+def energy_span(samples) -> tuple[int, int]:
     import numpy as np
 
     values = np.asarray(samples, dtype="float32")
     count = values.size // TRIM_FRAME
     if count < 8:
-        return values
+        return 0, values.size
     frames = values[: count * TRIM_FRAME].reshape(count, TRIM_FRAME)
     energy = np.sqrt(np.mean(frames * frames, axis=1))
     peak = float(energy.max())
     if peak <= 0.0:
-        return values
+        return 0, values.size
     floor = max(TRIM_FLOOR, peak * TRIM_RELATIVE)
     voiced = np.nonzero(energy > floor)[0]
     if voiced.size == 0:
-        return values
+        return 0, values.size
     margin = max(int(TRIM_MARGIN_SECONDS * SAMPLE_RATE / TRIM_FRAME), 1)
     start = max(int(voiced[0]) - margin, 0) * TRIM_FRAME
     end = min((int(voiced[-1]) + 1 + margin) * TRIM_FRAME, values.size)
+    return start, end
+
+
+def energy_trim(samples):
+    import numpy as np
+
+    values = np.asarray(samples, dtype="float32")
+    start, end = energy_span(values)
     if start == 0 and end >= values.size:
         return values
     return values[start:end]

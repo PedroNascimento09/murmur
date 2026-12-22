@@ -168,12 +168,24 @@ class StreamingSessionTest(unittest.TestCase):
 
     def test_decodes_once_the_cadence_is_reached(self):
         session = self.session(["bom dia"])
-        events = session.feed([0.0] * 500)
+        events = session.feed([0.3] * 500)
         self.assertEqual([event.state for event in events], ["partial"])
 
     def test_does_not_decode_twice_within_the_same_cadence(self):
         session = self.session(["bom dia", "bom dia"])
-        session.feed([0.0] * 500)
+        session.feed([0.3] * 500)
+        self.assertEqual(session.feed([0.3] * 400), [])
+        self.assertEqual(session.audio_ms, 900)
+
+    def test_silence_alone_does_not_decode(self):
+        session = self.session(["bom dia", "bom dia"])
+        self.assertEqual(session.feed([0.0] * 900), [])
+        self.assertEqual(session.feed([0.0] * 900), [])
+        self.assertEqual(session.audio_ms, 1800)
+
+    def test_one_decode_covers_speech_followed_by_silence(self):
+        session = self.session(["bom dia", "second reply"])
+        session.feed([0.3] * 500)
         self.assertEqual(session.feed([0.0] * 400), [])
         self.assertEqual(session.audio_ms, 900)
 
@@ -227,6 +239,97 @@ class StreamingSessionTest(unittest.TestCase):
         session = self.session(["bom dia"])
         self.assertEqual(session.mode, "stream")
         self.assertEqual(session.policy, "local-agreement")
+
+
+class TimedScripted:
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.sizes = []
+
+    def __call__(self, samples):
+        self.sizes.append(len(samples))
+        if not self.replies:
+            return "", []
+        return self.replies.pop(0)
+
+
+def words(*pairs):
+    return [{"word": word, "start": start, "end": end} for word, start, end in pairs]
+
+
+class StreamingCommitTest(unittest.TestCase):
+    def session(self, replies, **kwargs):
+        script = TimedScripted(replies)
+        kwargs.setdefault("sample_rate", 1000)
+        kwargs.setdefault("decode_every", 0.5)
+        kwargs.setdefault("min_audio_seconds", 0.5)
+        kwargs.setdefault("segment_seconds", 5.0)
+        session = StreamingSession(
+            lambda samples: "",
+            transcribe_timed=script,
+            clock=FakeClock(),
+            **kwargs,
+        )
+        return session, script
+
+    def test_agreed_words_drop_their_audio_from_the_next_decode(self):
+        session, script = self.session(
+            [
+                ("bom dia", words(("bom", 0.0, 0.2), ("dia", 0.25, 0.45))),
+                ("bom dia", words(("bom", 0.0, 0.2), ("dia", 0.25, 0.45))),
+                ("tudo bem", words(("tudo", 0.1, 0.3), ("bem", 0.4, 0.8))),
+            ]
+        )
+        session.feed([0.3] * 500)
+        session.feed([0.3] * 500)
+        events = session.feed([0.3] * 500)
+
+        self.assertEqual(script.sizes[0], 500)
+        self.assertEqual(script.sizes[1], 1000)
+        self.assertEqual(script.sizes[2], 970)
+        self.assertEqual([(event.state, event.text) for event in events], [("partial", "bom dia tudo bem")])
+
+    def test_the_final_text_keeps_the_committed_words(self):
+        session, _script = self.session(
+            [
+                ("bom dia", words(("bom", 0.0, 0.2), ("dia", 0.25, 0.45))),
+                ("bom dia", words(("bom", 0.0, 0.2), ("dia", 0.25, 0.45))),
+                ("tudo bem", words(("tudo", 0.1, 0.3), ("bem", 0.4, 0.8))),
+                ("tudo bem", words(("tudo", 0.1, 0.3), ("bem", 0.4, 0.8))),
+            ]
+        )
+        session.feed([0.3] * 500)
+        session.feed([0.3] * 500)
+        session.feed([0.3] * 500)
+        events = session.close()
+
+        self.assertEqual([(event.state, event.text) for event in events], [("final", "bom dia tudo bem")])
+
+    def test_without_word_times_the_whole_window_is_kept(self):
+        session, script = self.session(
+            [
+                ("bom dia", []),
+                ("bom dia", []),
+            ]
+        )
+        session.feed([0.3] * 500)
+        session.feed([0.3] * 500)
+
+        self.assertEqual(script.sizes, [500, 1000])
+
+    def test_silence_closes_with_the_committed_words(self):
+        session, _script = self.session(
+            [
+                ("bom dia", words(("bom", 0.0, 0.2), ("dia", 0.25, 0.45))),
+                ("bom dia", words(("bom", 0.0, 0.2), ("dia", 0.25, 0.45))),
+            ],
+            silence_seconds=0.2,
+        )
+        session.feed([0.3] * 500)
+        session.feed([0.3] * 500)
+        events = session.feed([0.0] * 500)
+
+        self.assertEqual([(event.state, event.text) for event in events], [("final", "bom dia")])
 
 
 if __name__ == "__main__":

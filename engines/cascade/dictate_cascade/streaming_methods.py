@@ -56,7 +56,11 @@ class StreamingMixin:
             self.stream_segment = window
         samples = pcm16_to_float(pcm16)
         if self._stream is None:
-            self._stream = StreamingSession(self._transcribe, segment_seconds=window)
+            self._stream = StreamingSession(
+                self._transcribe_preview,
+                transcribe_timed=self._transcribe_preview_timed,
+                segment_seconds=window,
+            )
         return self._stream.feed(samples)
 
     def close_stream(self) -> list[TextEvent]:

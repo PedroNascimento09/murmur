@@ -2,6 +2,7 @@
 import contextlib
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -14,6 +15,14 @@ from dictate_cascade import CascadeEngine
 from dictate_cascade.protocol import handle_line
 
 
+MAX_REQUEST_LINE = 80_000_000
+
+
+def request_seq(line: str) -> int:
+    found = re.search(r'"seq"\s*:\s*(\d+)', line[:256])
+    return int(found.group(1)) if found else 0
+
+
 def answer(line: str, engine) -> dict:
     try:
         return handle_line(line, engine)
@@ -24,7 +33,7 @@ def answer(line: str, engine) -> dict:
         except ValueError:
             pass
         seq = request.get("seq", 0) if isinstance(request, dict) else 0
-        return {"op": "error", "seq": seq, "error": str(error)}
+        return {"op": "error", "seq": seq, "error": type(error).__name__}
 
 
 def main() -> int:
@@ -46,8 +55,12 @@ def main() -> int:
     def watch_idle() -> None:
         while True:
             time.sleep(60)
-            with busy:
+            if not busy.acquire(blocking=False):
+                continue
+            try:
                 dropped = engine.unload_if_idle()
+            finally:
+                busy.release()
             if dropped:
                 print(
                     "unloaded " + ", ".join(dropped) + " after sitting idle",
@@ -56,6 +69,11 @@ def main() -> int:
 
     threading.Thread(target=watch_idle, daemon=True).start()
     for line in sys.stdin:
+        if len(line) > MAX_REQUEST_LINE:
+            response = {"op": "error", "seq": request_seq(line), "error": "request is too large"}
+            sys.stdout.write(json.dumps(response) + "\n")
+            sys.stdout.flush()
+            continue
         if not line.strip():
             continue
         first = not warmed

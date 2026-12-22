@@ -1,6 +1,7 @@
 import uuid
 
 from .engine import *
+from .vad import energy_span
 
 
 class TranscribeMixin:
@@ -9,15 +10,43 @@ class TranscribeMixin:
             return self._transcribe_timed(samples)[0]
         return self._transcribe_timed(samples, language)[0]
 
+    def _transcribe_preview(self, samples) -> str:
+        # The live preview re-reads the growing buffer every few hundred
+        # milliseconds. Energy trimming keeps that cheap; the neural gate runs
+        # once on the final recording.
+        return self._transcribe_timed(samples, trim="energy")[0]
+
+    def _transcribe_preview_timed(self, samples) -> tuple[str, list[dict]]:
+        # Word times are relative to the samples handed in, so the live session
+        # can drop the audio it already confirmed. The trim offset is added back.
+        import numpy as np
+
+        values = np.asarray(samples, dtype="float32")
+        if values.size == 0:
+            return "", []
+        start, end = energy_span(values)
+        offset = start / SAMPLE_RATE
+        text, words = self._transcribe_timed(values[start:end], trim="off")
+        shifted = []
+        for word in words:
+            item = dict(word)
+            item["start"] = round(float(item.get("start", 0.0)) + offset, 3)
+            item["end"] = round(float(item.get("end", 0.0)) + offset, 3)
+            shifted.append(item)
+        return text, shifted
+
     def _transcribe_timed(
-        self, samples, language: str | None = None
+        self, samples, language: str | None = None, trim: str = "full"
     ) -> tuple[str, list[dict]]:
         import numpy as np
 
         from .words import from_aligned, from_chunks, from_whisper, merge
 
         samples = np.asarray(samples, dtype="float32")
-        samples = self._voice_gate().trim(samples)
+        if trim == "full":
+            samples = self._voice_gate().trim(samples)
+        elif trim == "energy":
+            samples = energy_trim(samples)
         if samples.size == 0 or float(np.max(np.abs(samples))) == 0.0:
             return "", []
         model = self._load_stt()

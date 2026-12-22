@@ -31,6 +31,16 @@ class AnswerTest(unittest.TestCase):
         answer = serve.answer('{"op": "unknown"}', QuietEngine())
         self.assertEqual(answer["error"], "unknown op: unknown")
 
+    def test_an_oversized_line_keeps_its_sequence_number(self):
+        self.assertEqual(serve.request_seq('{"op": "dictate", "seq": 42, "pcm16": ""}'), 42)
+        self.assertEqual(serve.request_seq("not json"), 0)
+
+    def test_the_audio_limits_cover_1800_seconds(self):
+        from dictate_cascade import protocol
+
+        self.assertEqual(protocol.MAX_PCM16_BYTES, 1_800 * 16_000 * 2)
+        self.assertEqual(protocol.MAX_BASE64_CHARS, 76_800_000)
+
     def test_a_hello_request_names_the_engine(self):
         from dictate_cascade.engine import CascadeEngine
 

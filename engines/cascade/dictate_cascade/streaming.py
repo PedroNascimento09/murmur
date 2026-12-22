@@ -76,6 +76,10 @@ class StabilityPolicy:
         self._confirmed_words = []
         self._history = []
 
+    @property
+    def confirmed_words(self) -> list[str]:
+        return list(self._confirmed_words)
+
     def observe(self, words: list[str], audio_ms: int, latency_ms: int) -> list[TextEvent]:
         events = []
         previous = self._history[-1] if self._history else []
@@ -247,12 +251,16 @@ class OnlineSession:
             del self._tail[: frames * frame_samples]
 
 
+COMMIT_MARGIN_SECONDS = 0.08
+
+
 class StreamingSession:
     mode = "stream"
 
     def __init__(
         self,
         transcribe,
+        transcribe_timed=None,
         sample_rate: int = SAMPLE_RATE,
         decode_every: float = 0.4,
         segment_seconds: float = 6.0,
@@ -266,25 +274,23 @@ class StreamingSession:
         if segment_seconds <= 0:
             raise ValueError("segment_seconds must be positive")
         self.transcribe = transcribe
+        self.transcribe_timed = transcribe_timed
         self.sample_rate = sample_rate
         self.decode_every = decode_every
         self.segment_seconds = segment_seconds
         self.min_audio_seconds = min_audio_seconds
         self._policy = StabilityPolicy(rounds)
         self._samples: list[float] = []
-        self._decoded_seconds = 0.0
+        self._total = 0
+        self._undecoded = 0.0
         self.silence_seconds = silence_seconds
         self._silence_seconds = 0.0
         self._tail: list[float] = []
         self._speech = False
         self._fresh_speech = False
+        self._committed: list[str] = []
         self._last_words: list[str] = []
-        self._last_decode_time = 0.0
         self._clock = clock
-        self._vad = VoiceActivity(
-            sample_rate=sample_rate,
-            silence_seconds=silence_seconds,
-        )
 
     @property
     def policy(self) -> str:
@@ -292,18 +298,23 @@ class StreamingSession:
 
     @property
     def audio_seconds(self) -> float:
-        return len(self._samples) / self.sample_rate
+        return self._total / self.sample_rate
 
     @property
     def audio_ms(self) -> int:
         return int(round(self.audio_seconds * 1000))
 
     def feed(self, samples) -> list[TextEvent]:
+        samples = list(samples)
+        if not samples:
+            return []
         self._samples.extend(samples)
+        self._total += len(samples)
+        self._undecoded += len(samples) / self.sample_rate
         self._track(samples)
         events = []
 
-        if self.audio_seconds - self._decoded_seconds >= self.decode_every:
+        if self._fresh_speech and self._undecoded >= self.decode_every:
             events.extend(self._decode())
         if self.audio_seconds >= self.segment_seconds or (
             self._speech
@@ -335,32 +346,76 @@ class StreamingSession:
 
     def reset(self) -> None:
         self._samples = []
-        self._decoded_seconds = 0.0
+        self._total = 0
+        self._undecoded = 0.0
         self._silence_seconds = 0.0
         self._tail = []
         self._speech = False
         self._fresh_speech = False
+        self._committed = []
         self._last_words = []
         self._policy.reset()
 
+    def _segment_text(self, words: list[str]) -> str:
+        return " ".join(self._committed + list(words)).strip()
+
     def _decode(self) -> list[TextEvent]:
-        words, latency = self._listen()
-        return self._policy.observe(words, self.audio_ms, latency)
+        words, ends, latency = self._decode_window()
+        events: list[TextEvent] = []
+        for event in self._policy.observe(words, self.audio_ms, latency):
+            if event.state == "partial":
+                events.append(
+                    TextEvent("partial", self._segment_text(words), self.audio_ms, latency)
+                )
+            else:
+                events.append(event)
+        self._commit(words, ends)
+        return events
+
+    def _commit(self, words: list[str], ends: list[float]) -> None:
+        # The agreed prefix sets the next decode window: drop its audio so each
+        # tick reads only the words that are still open.
+        confirmed = self._policy.confirmed
+        if not ends or len(ends) != len(words) or confirmed <= 0 or confirmed > len(words):
+            return
+        boundary = ends[confirmed - 1] + COMMIT_MARGIN_SECONDS
+        drop = min(int(round(boundary * self.sample_rate)), len(self._samples))
+        if drop <= 0:
+            return
+        self._committed.extend(words[:confirmed])
+        self._samples = self._samples[drop:]
+        self._policy.reset()
+        self._last_words = []
 
     def _finalize(self) -> list[TextEvent]:
         if self._last_words and not self._fresh_speech:
-            events = self._policy.finalize(self._last_words, self.audio_ms, 0)
+            words = self._last_words
+            latency = 0
         else:
-            words, latency = self._listen()
-            events = self._policy.finalize(words, self.audio_ms, latency)
+            words, _ends, latency = self._decode_window()
+        full = self._committed + words
+        stable = self._committed + self._policy.confirmed_words
+        text = " ".join(full).strip()
+        events: list[TextEvent] = []
+        if text:
+            if stable and full[: len(stable)] != stable:
+                events.append(TextEvent("corrected", text, self.audio_ms, latency))
+            events.append(TextEvent("final", text, self.audio_ms, latency))
         self.reset()
         return events
 
-    def _listen(self) -> tuple[list[str], int]:
+    def _decode_window(self) -> tuple[list[str], list[float], int]:
         started = self._clock()
-        words = self.transcribe(list(self._samples)).split()
+        ends: list[float] = []
+        if self.transcribe_timed is None:
+            words = self.transcribe(list(self._samples)).split()
+        else:
+            text, pieces = self.transcribe_timed(list(self._samples))
+            words = text.split()
+            if len(pieces) == len(words):
+                ends = [float(piece.get("end", 0.0)) for piece in pieces]
         latency = int((self._clock() - started) * 1000)
-        self._decoded_seconds = self.audio_seconds
+        self._undecoded = 0.0
         self._fresh_speech = False
         self._last_words = words
-        return words, latency
+        return words, ends, latency

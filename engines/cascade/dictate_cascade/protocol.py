@@ -5,6 +5,9 @@ import json
 
 from .engine import EngineUnavailable
 
+MAX_PCM16_BYTES = 1_800 * 16_000 * 2
+MAX_BASE64_CHARS = (MAX_PCM16_BYTES + 2) // 3 * 4
+
 
 def hello(engine) -> dict:
     return {
@@ -82,11 +85,15 @@ def decode_audio(request: dict):
     if not isinstance(payload, str):
         return None, {"op": "error", "seq": seq, "error": "pcm16 must be base64 text"}
 
+    if len(payload) > MAX_BASE64_CHARS:
+        return None, {"op": "error", "seq": seq, "error": "pcm16 is too large"}
     try:
         pcm16 = base64.b64decode(payload, validate=True)
     except (binascii.Error, ValueError):
         return None, {"op": "error", "seq": seq, "error": "pcm16 is not valid base64"}
 
+    if len(pcm16) > MAX_PCM16_BYTES:
+        return None, {"op": "error", "seq": seq, "error": "pcm16 is too large"}
     if len(pcm16) % 2 != 0:
         return None, {"op": "error", "seq": seq, "error": "pcm16 must hold 16 bit samples"}
     return pcm16, None
@@ -127,7 +134,7 @@ def write(request: dict, engine) -> dict:
         text = engine.write(pcm16, clean if isinstance(clean, str) else None, language)
     except EngineUnavailable as failure:
         return {"op": "error", "seq": seq, "error": str(failure)}
-    return {"op": "written", "seq": seq, "text": text, "translation": text}
+    return {"op": "written", "seq": seq, "text": text}
 
 
 def clean_text(request: dict, engine) -> dict:
