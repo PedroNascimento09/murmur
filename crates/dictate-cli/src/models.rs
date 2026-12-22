@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#![allow(dead_code)]
 use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 
@@ -49,7 +48,6 @@ pub struct Spec {
     pub licence: &'static str,
     pub bytes: u64,
     pub source: Source,
-    pub default: bool,
 }
 
 const fn entry(
@@ -65,21 +63,17 @@ const fn entry(
         licence,
         bytes,
         source,
-        default: false,
     }
 }
 
 pub const SPECS: [Spec; 18] = [
-    Spec {
-        default: true,
-        ..entry(
-            "parakeet",
-            "Parakeet TDT 0.6B v3 (int8)",
-            "CC-BY-4.0",
-            660_000_000,
-            Source::Parakeet,
-        )
-    },
+    entry(
+        "parakeet",
+        "Parakeet TDT 0.6B v3 (int8)",
+        "CC-BY-4.0",
+        660_000_000,
+        Source::Parakeet,
+    ),
     entry(
         "parakeet-v2",
         "Parakeet TDT 0.6B v2 (int8)",
@@ -625,19 +619,4 @@ fn remove_whisper(size: &str) -> Result<(), String> {
     } else {
         Err(format!("whisper-{size} is not installed"))
     }
-}
-
-/// The folder a bundled engine carries its weights in, if a release placed one
-/// beside this binary.
-pub fn bundled_dir() -> Option<PathBuf> {
-    let root = crate::sidecar::bundled_engine()?;
-    let parent = root.parent()?;
-    let models = parent.join("models");
-    models.is_dir().then_some(models)
-}
-
-pub fn dir_has_models(dir: &Path) -> bool {
-    fs::read_dir(dir)
-        .map(|mut entries| entries.any(|entry| entry.is_ok()))
-        .unwrap_or(false)
 }

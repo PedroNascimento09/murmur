@@ -517,7 +517,8 @@ impl Watcher {
     }
 
     fn suppress(&self) {
-        self.shared.release(ACTION_QUIET);
+        self.shared.release(WATCH_SETTLE);
+
         if let Ok(mut slot) = OBSERVER.lock() {
             if let Some(policy) = slot.as_mut() {
                 policy.silence_for(ACTION_QUIET);
@@ -1310,6 +1311,10 @@ impl Client {
         if self.tx.send(Command::Start(turn)).is_err() {
             self.control.busy.store(false, Ordering::SeqCst);
             return false;
+        }
+        let config = crate::config::load();
+        if config.writer_actions {
+            crate::generate::vision::warm();
         }
         true
     }

@@ -39,14 +39,22 @@ fn production_code_does_not_unwrap_or_expect() {
         let text = std::fs::read_to_string(file).expect("a source file reads");
         let test_start = text.find("#[cfg(test)]").unwrap_or(text.len());
         for (index, line) in text[..test_start].lines().enumerate() {
-            if line.contains(".unwrap()") || line.contains(".expect(") {
+            let forbidden = [
+                ".unwrap()",
+                ".expect(",
+                "panic!(",
+                "unreachable!(",
+                "todo!(",
+                "unimplemented!(",
+            ];
+            if forbidden.iter().any(|pattern| line.contains(pattern)) {
                 offenders.push(format!("{}:{}", file.display(), index + 1));
             }
         }
     }
     assert!(
         offenders.is_empty(),
-        "production code must not unwrap or expect, use ? or handle the error: {}",
+        "production code must not unwrap, expect or panic, use ? or handle the error: {}",
         offenders.join(", ")
     );
 }

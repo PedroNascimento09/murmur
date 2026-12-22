@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#![allow(dead_code)]
 pub use dictate_core::settings::{data_root, load, path, save};
 
 /// Hands the Hugging Face token from the settings to an engine that may have to

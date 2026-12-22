@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#![allow(dead_code)]
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -92,17 +92,6 @@ pub fn export(days: u32) -> Result<String, String> {
         entries.retain(|entry| entry.at >= cutoff);
     }
     Ok(markdown(&entries))
-}
-
-/// Trims the oldest dictations until `count` are left; 0 means no limit.
-pub fn keep(count: u32) -> Result<usize, String> {
-    let _writing = writing();
-    keep_at(&path(), count)
-}
-
-pub fn prune(days: u32) -> Result<usize, String> {
-    let _writing = writing();
-    prune_at(&path(), days, now_seconds())
 }
 
 pub fn markdown(entries: &[Entry]) -> String {
@@ -201,16 +190,6 @@ pub fn recent(limit: usize) -> Vec<Entry> {
     recent_at(&path(), limit)
 }
 
-pub fn favourites(limit: usize) -> Vec<Entry> {
-    let mut entries: Vec<Entry> = entries_at(&path())
-        .into_iter()
-        .rev()
-        .filter(|entry| entry.favourite)
-        .collect();
-    entries.truncate(limit);
-    entries
-}
-
 pub fn clear() -> Result<(), String> {
     let _writing = writing();
     clear_at(&path())
@@ -292,65 +271,12 @@ pub fn remove(id: &str) -> Result<(), String> {
     write_entries(&path, &entries)
 }
 
-pub fn get(id: &str) -> Option<Entry> {
-    get_at(&path(), id)
-}
-
-fn get_at(path: &Path, id: &str) -> Option<Entry> {
-    let wanted = id.trim();
-    if wanted.is_empty() {
-        return None;
-    }
-    entries_at(path)
-        .into_iter()
-        .find(|entry| !entry.id.is_empty() && entry.id == wanted)
-}
-
-pub fn stamp_latency(ms: u64) -> Result<(), String> {
-    if ms == 0 {
-        return Ok(());
-    }
-    let _writing = writing();
-    stamp_latency_at(&path(), ms)
-}
-
-fn stamp_latency_at(path: &Path, ms: u64) -> Result<(), String> {
-    let mut entries = entries_at(path);
-    let Some(last) = entries
-        .iter_mut()
-        .rev()
-        .find(|entry| entry.mode == "dictate")
-    else {
-        return Ok(());
-    };
-    last.latency_ms = ms;
-    write_entries(path, &entries)
-}
-
 pub fn search(query: &str, limit: usize) -> Vec<Entry> {
     let wanted = fold(query);
     if wanted.is_empty() {
         return recent(limit);
     }
     search_at(&path(), &wanted, limit)
-}
-
-pub fn search_json(query: &str, limit: usize) -> String {
-    entries_json(&search(query, limit))
-}
-
-pub fn search_project_json(query: &str, limit: usize, project: &str) -> String {
-    search_project_json_at(&path(), query, limit, project)
-}
-
-fn search_project_json_at(path: &Path, query: &str, limit: usize, project: &str) -> String {
-    let wanted = fold(query);
-    let hits = if wanted.is_empty() {
-        recent_at(path, limit)
-    } else {
-        search_at(path, &wanted, limit)
-    };
-    entries_json(&in_project(hits, project))
 }
 
 pub fn restyle(id: &str, style: &str) -> Result<Entry, String> {
@@ -426,22 +352,6 @@ fn entries_json(entries: &[Entry]) -> String {
     serde_json::json!(values).to_string()
 }
 
-pub fn project_json(limit: usize, project: &str) -> String {
-    project_json_at(&path(), limit, project)
-}
-
-fn project_json_at(path: &Path, limit: usize, project: &str) -> String {
-    entries_json(&in_project(recent_at(path, limit), project))
-}
-
-fn in_project(entries: Vec<Entry>, project: &str) -> Vec<Entry> {
-    let wanted = project.trim();
-    entries
-        .into_iter()
-        .filter(|entry| entry.project == wanted)
-        .collect()
-}
-
 fn new_id() -> String {
     let counter = NEXT.fetch_add(1, Ordering::Relaxed);
     let stamp = SystemTime::now()
@@ -469,17 +379,32 @@ fn append_to(path: &Path, entry: &Entry) -> Result<String, String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
     }
-    let mut entries = entries_at(path);
     let mut fresh = entry.clone();
     if fresh.id.is_empty() {
         fresh.id = new_id();
     }
     let id = fresh.id.clone();
-    entries.push(fresh);
-    if entries.len() > LIMIT {
-        entries.drain(..entries.len() - LIMIT);
+    let line = serde_json::to_string(&fresh).map_err(|error| error.to_string())?;
+    let existing = fs::read(path).unwrap_or_default();
+    let missing_newline = existing.last().is_some_and(|byte| *byte != b'\n');
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    if missing_newline {
+        file.write_all(b"\n")
+            .map_err(|error| format!("{}: {error}", path.display()))?;
     }
-    write_entries(path, &entries)?;
+    file.write_all(format!("{line}\n").as_bytes())
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    drop(file);
+    let lines = String::from_utf8_lossy(&existing).lines().count() + 1;
+    if lines > LIMIT {
+        let mut entries = entries_at(path);
+        entries.drain(..entries.len().saturating_sub(LIMIT));
+        write_entries(path, &entries)?;
+    }
     Ok(id)
 }
 
@@ -523,6 +448,61 @@ fn clear_at(path: &Path) -> Result<(), String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(format!("{}: {error}", path.display())),
     }
+}
+
+#[cfg(test)]
+pub fn get(id: &str) -> Option<Entry> {
+    get_at(&path(), id)
+}
+
+#[cfg(test)]
+fn get_at(path: &Path, id: &str) -> Option<Entry> {
+    let wanted = id.trim();
+    if wanted.is_empty() {
+        return None;
+    }
+    entries_at(path)
+        .into_iter()
+        .find(|entry| !entry.id.is_empty() && entry.id == wanted)
+}
+
+#[cfg(test)]
+fn stamp_latency_at(path: &Path, ms: u64) -> Result<(), String> {
+    let mut entries = entries_at(path);
+    let Some(last) = entries
+        .iter_mut()
+        .rev()
+        .find(|entry| entry.mode == "dictate")
+    else {
+        return Ok(());
+    };
+    last.latency_ms = ms;
+    write_entries(path, &entries)
+}
+
+#[cfg(test)]
+fn search_project_json_at(path: &Path, query: &str, limit: usize, project: &str) -> String {
+    let wanted = fold(query);
+    let hits = if wanted.is_empty() {
+        recent_at(path, limit)
+    } else {
+        search_at(path, &wanted, limit)
+    };
+    entries_json(&in_project(hits, project))
+}
+
+#[cfg(test)]
+fn project_json_at(path: &Path, limit: usize, project: &str) -> String {
+    entries_json(&in_project(recent_at(path, limit), project))
+}
+
+#[cfg(test)]
+fn in_project(entries: Vec<Entry>, project: &str) -> Vec<Entry> {
+    let wanted = project.trim();
+    entries
+        .into_iter()
+        .filter(|entry| entry.project == wanted)
+        .collect()
 }
 
 #[cfg(test)]

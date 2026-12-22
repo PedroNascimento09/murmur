@@ -108,8 +108,8 @@ fn print_help() {
     println!(
         "  config [--stt ID] [--from X] [--port N]  show or write the defaults in the config file"
     );
-    println!("  models [list|remove ID]      list the local models or delete one");
-    println!("  update [--check|--rollback]  install or restore the previous release");
+    println!("  models [list|use ID|remove ID]  list, pick or delete a local model");
+    println!("  update [--check|--rollback]  check, install or restore the previous release");
     println!();
     println!("audio never leaves this machine.");
 }
@@ -186,17 +186,17 @@ fn undo_command() -> Result<(), String> {
         "Dictate is not running, so there is no dictation to undo. Start Dictate and dictate first."
             .to_string()
     })?;
-    let number = |key: &str| {
-        text.split(&format!("\"{key}\":"))
-            .nth(1)
-            .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
-            .and_then(|digits| digits.parse::<u16>().ok())
-    };
-    let port = number("port").ok_or_else(|| "the running address is unreadable".to_string())?;
-    let token = text
-        .split("\"token\":\"")
-        .nth(1)
-        .and_then(|rest| rest.split('"').next())
+    let address: serde_json::Value =
+        serde_json::from_str(&text).map_err(|_| "the running address is unreadable".to_string())?;
+    let port = address
+        .get("port")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|port| u16::try_from(port).ok())
+        .ok_or_else(|| "the running address is unreadable".to_string())?;
+    let token = address
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .filter(|token| !token.is_empty())
         .ok_or_else(|| "the running address carries no token".to_string())?;
     let mut stream = TcpStream::connect(("127.0.0.1", port))
         .map_err(|_| "Dictate is not answering, so there is no dictation to undo.".to_string())?;

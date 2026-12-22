@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#![allow(dead_code)]
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -10,19 +9,8 @@ pub enum Family {
     Rocm,
     Vulkan,
     Metal,
+    #[cfg(test)]
     Cpu,
-}
-
-impl Family {
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Cuda => "cuda",
-            Self::Rocm => "rocm",
-            Self::Vulkan => "vulkan",
-            Self::Metal => "metal",
-            Self::Cpu => "cpu",
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +29,7 @@ pub struct Report {
 }
 
 impl Report {
+    #[cfg(test)]
     pub fn best_memory_mb(&self) -> Option<u32> {
         self.accelerators
             .iter()
@@ -49,8 +38,10 @@ impl Report {
             .max()
     }
 
+    #[cfg(test)]
     pub fn available(&self, family: Family) -> u64 {
         match family {
+            #[cfg(test)]
             Family::Cpu => self.memory_bytes,
             other => self
                 .accelerators
@@ -59,23 +50,6 @@ impl Report {
                 .map(|card| card.memory_bytes)
                 .unwrap_or(0),
         }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Device {
-    pub family: Family,
-    pub reason: String,
-}
-
-fn family_from_id(id: &str) -> Option<Family> {
-    match id.trim().to_ascii_lowercase().as_str() {
-        "cuda" => Some(Family::Cuda),
-        "rocm" => Some(Family::Rocm),
-        "vulkan" => Some(Family::Vulkan),
-        "metal" | "mps" => Some(Family::Metal),
-        "cpu" => Some(Family::Cpu),
-        _ => None,
     }
 }
 

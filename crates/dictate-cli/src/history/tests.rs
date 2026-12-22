@@ -121,6 +121,18 @@ fn the_store_keeps_a_bound() {
 }
 
 #[test]
+fn an_entry_after_a_missing_newline_stays_separate() {
+    let path = scratch("newline");
+    let first = Entry::now("primeira", "", "pt", "pt", "", "dictate");
+    fs::write(&path, serde_json::to_string(&first).unwrap()).unwrap();
+    kept(&path, "segunda");
+    let entries = entries_at(&path);
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[1].text, "segunda");
+    tidy(&path);
+}
+
+#[test]
 fn a_damaged_line_never_hides_the_rest() {
     let path = scratch("damaged");
     kept(&path, "primeira");

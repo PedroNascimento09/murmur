@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#![allow(dead_code)]
 use std::env;
 
 use dictate_core::autostart;
@@ -65,11 +64,4 @@ pub(crate) fn turn(on: bool) -> Result<String, String> {
         autostart::disable()?;
     }
     Ok(state_json())
-}
-
-pub(crate) fn summary() -> String {
-    match autostart::entry() {
-        Some(entry) => format!("on ({entry})"),
-        None => "off".to_string(),
-    }
 }

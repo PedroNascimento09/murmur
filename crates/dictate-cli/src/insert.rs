@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#![allow(dead_code)]
 mod mode;
 #[cfg(windows)]
 mod win;
@@ -57,6 +56,44 @@ fn undo_step(record: &Record) -> (String, Option<String>, Option<Record>) {
 
 pub fn replace_recorded(window: usize, raw: &str, cleaned: &str) -> Result<(), String> {
     replace_with(window, raw, cleaned, "type")
+}
+
+fn added_text<'a>(previous: &str, text: &'a str) -> Option<&'a str> {
+    text.strip_prefix(previous)
+}
+
+/// Types only what was added to the already typed text, so a growing live
+/// transcript does not rewrite the whole sentence on every update.
+pub fn extend_recorded(window: usize, previous: &str, text: &str) -> Result<(), String> {
+    let recorded = LAST_INSERT.lock().ok().and_then(|slot| slot.clone());
+    let matches = recorded
+        .as_ref()
+        .is_some_and(|record| record.target == window && record.text == previous);
+    if !matches {
+        return Err(
+            "Dictate cannot verify the previous text or cursor position, so it did not change the field."
+                .to_string(),
+        );
+    }
+    let Some(suffix) = added_text(previous, text) else {
+        return Err("the new text does not extend the text already typed".to_string());
+    };
+    #[cfg(windows)]
+    {
+        if suffix.is_empty() {
+            return Ok(());
+        }
+        if type_raw(window, suffix).is_err() {
+            paste_quick(window, suffix)?;
+        }
+        remember_last(window, text);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = suffix;
+        replace_with(window, previous, text, "type")
+    }
 }
 
 pub fn last_matches(window: usize, text: &str) -> bool {
@@ -181,7 +218,7 @@ fn delete_back(target: usize, text: &str) -> Result<(), String> {
     wait_modifiers_released()?;
     ensure_front(target as Window)?;
     let mut batch: Vec<Input> = Vec::new();
-    for _ in 0..text.encode_utf16().count() {
+    for _ in 0..text.chars().count() {
         batch.push(Input::backspace(false));
         batch.push(Input::backspace(true));
         if batch.len() >= 256 {
@@ -238,10 +275,73 @@ fn live_foreground() -> Result<usize, String> {
     unsafe {
         GetWindowThreadProcessId(window, &mut process);
     }
-    if process == unsafe { GetCurrentProcessId() } {
+    if own_process(process) {
         return Err("Dictate itself has the focus, so the text would land in Dictate".to_string());
     }
     Ok(window as usize)
+}
+
+#[cfg(windows)]
+fn window_class(window: win::Window) -> String {
+    use win::*;
+    let mut buffer = [0u16; 128];
+    let copied = unsafe { GetClassNameW(window, buffer.as_mut_ptr(), buffer.len() as i32) };
+    if copied <= 0 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buffer[..copied as usize])
+}
+
+#[cfg(windows)]
+fn window_behind_own() -> Option<usize> {
+    use win::*;
+    let mut window = unsafe { GetForegroundWindow() };
+    if window.is_null() {
+        return None;
+    }
+    loop {
+        window = unsafe { GetWindow(window, GW_HWNDNEXT) };
+        if window.is_null() {
+            return None;
+        }
+        let mut process = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(window, &mut process);
+        }
+        if process == 0 || own_process(process) {
+            continue;
+        }
+        if unsafe { IsWindowVisible(window) } == 0 || unsafe { IsIconic(window) } != 0 {
+            continue;
+        }
+        let style = unsafe { GetWindowLongW(window, GWL_EXSTYLE) } as u32;
+        if style & WS_EX_TOOLWINDOW != 0 {
+            continue;
+        }
+        let mut cloaked = 0u32;
+        let cloaked_result = unsafe {
+            DwmGetWindowAttribute(
+                window,
+                14,
+                (&raw mut cloaked).cast::<std::ffi::c_void>(),
+                std::mem::size_of::<u32>() as u32,
+            )
+        };
+        if cloaked_result == 0 && cloaked != 0 {
+            continue;
+        }
+        if unsafe { GetWindowTextLengthW(window) } <= 0 {
+            continue;
+        }
+        let class = window_class(window);
+        if matches!(
+            class.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        ) {
+            continue;
+        }
+        return Some(window as usize);
+    }
 }
 
 #[cfg(windows)]
@@ -255,6 +355,12 @@ pub fn capture_target() -> Result<usize, String> {
             Ok(window)
         }
         Err(error) => {
+            if let Some(window) = window_behind_own() {
+                if let Ok(mut slot) = LAST_TARGET.lock() {
+                    *slot = Some(window);
+                }
+                return Ok(window);
+            }
             let remembered = LAST_TARGET.lock().ok().and_then(|slot| *slot);
             match remembered {
                 Some(window) if unsafe { IsWindow(window as Window) } != 0 => Ok(window),
@@ -320,10 +426,34 @@ pub fn focus_window(window: usize) -> Result<(), String> {
     }
 }
 
+const CURSOR_DELIBERATE_MS: u32 = 350;
 const CURSOR_NORMAL_MS: u32 = 190;
 const CURSOR_FAST_MS: u32 = 80;
+const DRAG_DELIBERATE_MS: u32 = 220;
 const DRAG_NORMAL_MS: u32 = 140;
 const DRAG_FAST_MS: u32 = 60;
+
+fn cursor_ms() -> (u32, u32, bool) {
+    let speed = crate::config::load().cursor_speed;
+    if speed.eq_ignore_ascii_case("fast") {
+        (CURSOR_FAST_MS, 30, true)
+    } else if speed.eq_ignore_ascii_case("deliberate") {
+        (CURSOR_DELIBERATE_MS, 110, false)
+    } else {
+        (CURSOR_NORMAL_MS, 70, false)
+    }
+}
+
+fn drag_ms() -> (u32, bool) {
+    let speed = crate::config::load().cursor_speed;
+    if speed.eq_ignore_ascii_case("fast") {
+        (DRAG_FAST_MS, true)
+    } else if speed.eq_ignore_ascii_case("deliberate") {
+        (DRAG_DELIBERATE_MS, false)
+    } else {
+        (DRAG_NORMAL_MS, false)
+    }
+}
 
 fn cursor_eased(step: u32, steps: u32) -> f64 {
     let t = f64::from(step) / f64::from(steps);
@@ -366,15 +496,8 @@ fn glide_cursor(window: win::Window, x: i32, y: i32) -> Result<(), String> {
         start.x = x;
         start.y = y;
     }
-    let fast = crate::config::load()
-        .cursor_speed
-        .eq_ignore_ascii_case("fast");
-    let total = if fast {
-        CURSOR_FAST_MS
-    } else {
-        CURSOR_NORMAL_MS
-    };
-    let settle = if fast { 30u64 } else { 70u64 };
+    let (total, settle, _) = cursor_ms();
+    let settle = settle as u64;
     let (left, top, width, height) = unsafe {
         (
             GetSystemMetrics(SM_XVIRTUALSCREEN),
@@ -491,10 +614,7 @@ pub fn drag_pointer(target: usize, x1: i32, y1: i32, x2: i32, y2: i32) -> Result
         crate::pointer::down(false);
         return Err(error);
     }
-    let fast = crate::config::load()
-        .cursor_speed
-        .eq_ignore_ascii_case("fast");
-    let total = if fast { DRAG_FAST_MS } else { DRAG_NORMAL_MS };
+    let (total, fast) = drag_ms();
     let steps = (total / 14).max(2);
     let (left, top, width, height) = unsafe {
         (
@@ -553,6 +673,67 @@ pub fn app_name_of(process: u32) -> Option<String> {
     #[cfg(not(windows))]
     {
         let _ = process;
+        None
+    }
+}
+
+pub(crate) fn own_process(process: u32) -> bool {
+    if process == 0 {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        if process == unsafe { win::GetCurrentProcessId() } {
+            return true;
+        }
+        win::process_name(process).is_some_and(|name| own_name(&name))
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn own_name(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "dictate" | "dictate-app" | "dictate-engine" | "murmur"
+    )
+}
+
+#[cfg(windows)]
+pub(crate) fn same_process(first: usize, second: usize) -> bool {
+    use win::*;
+    if first == 0 || second == 0 {
+        return false;
+    }
+    let mut a = 0u32;
+    let mut b = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(first as Window, &mut a);
+        GetWindowThreadProcessId(second as Window, &mut b);
+    }
+    a != 0 && a == b
+}
+
+#[cfg(not(windows))]
+pub(crate) fn same_process(_first: usize, _second: usize) -> bool {
+    false
+}
+
+pub fn app_of_window(window: usize) -> Option<String> {
+    #[cfg(windows)]
+    {
+        use win::*;
+        let mut process = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(window as Window, &mut process);
+        }
+        app_name_of(process)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
         None
     }
 }
@@ -1131,12 +1312,15 @@ pub fn copy_selection(window: usize) -> Result<String, String> {
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
 pub trait Field: Send + Sync {
     fn write(&self, window: usize, text: &str) -> Result<(), String>;
 }
 
+#[cfg(test)]
 struct Native;
 
+#[cfg(test)]
 impl Field for Native {
     fn write(&self, window: usize, text: &str) -> Result<(), String> {
         type_text(window, text)
@@ -1144,60 +1328,7 @@ impl Field for Native {
     }
 }
 
-#[cfg(debug_assertions)]
-struct Logged {
-    path: std::path::PathBuf,
-}
-
-#[cfg(debug_assertions)]
-impl Field for Logged {
-    fn write(&self, window: usize, text: &str) -> Result<(), String> {
-        event(&self.path, "write", window, text)
-    }
-}
-
-#[cfg(debug_assertions)]
-fn event(path: &std::path::Path, op: &str, window: usize, text: &str) -> Result<(), String> {
-    use std::io::Write as _;
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let started = START.get_or_init(std::time::Instant::now);
-    let line = serde_json::json!({
-        "at_ms": started.elapsed().as_millis() as u64,
-        "op": op,
-        "window": window,
-        "text": text,
-    });
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(|error| error.to_string())?;
-    writeln!(file, "{line}").map_err(|error| error.to_string())
-}
-
-#[cfg(debug_assertions)]
-fn logged() -> Option<Box<dyn Field>> {
-    let path = std::env::var("DICTATE_FIELD_LOG").ok()?;
-    if path.trim().is_empty() {
-        return None;
-    }
-    Some(Box::new(Logged {
-        path: std::path::PathBuf::from(path),
-    }))
-}
-
-#[cfg(not(debug_assertions))]
-fn logged() -> Option<Box<dyn Field>> {
-    None
-}
-
-pub fn field() -> Box<dyn Field> {
-    match logged() {
-        Some(field) => field,
-        None => Box::new(Native),
-    }
-}
-
+#[cfg(test)]
 pub fn replace_span(
     field: &dyn Field,
     window: usize,

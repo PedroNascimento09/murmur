@@ -358,10 +358,14 @@ pub fn approved(prepared: &Prepared, request: &str) -> bool {
     if crate::desktop::negated(request) {
         return false;
     }
-    if let Action::Run { command, .. } = &prepared.action {
-        if destructive_command(command) {
-            return false;
-        }
+    match &prepared.action {
+        Action::Run { command, .. } if destructive_command(command) => return false,
+        Action::Write {
+            path,
+            append: false,
+            ..
+        } if path.exists() => return false,
+        _ => {}
     }
     let text = crate::desktop::normalize(request);
     prepared.mentions.iter().any(|mention| {
@@ -900,6 +904,11 @@ mod tests {
         assert!(!approved(&prepared, "save this somewhere"));
         let saved = write_at(&root, &prepared).unwrap();
         assert!(saved.contains("Saved"));
+        let overwrite = prepare_write(&name, "replacement", false).unwrap();
+        assert!(
+            !approved(&overwrite, "save this to notes.txt"),
+            "overwriting an existing file must wait"
+        );
         let read = read_file(&name).unwrap();
         assert!(read.contains("hello\nworld"));
         let appended = prepare_write(&name, "\nmore", true).unwrap();

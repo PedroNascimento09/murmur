@@ -87,6 +87,23 @@ const PORTUGUESE: &[(&str, &str)] = &[
     ("numero seguinte", NEXT_NUMBER),
 ];
 
+const ITALIAN: &[(&str, &str)] = &[
+    ("nuova linea", "\n"),
+    ("nuovo paragrafo", "\n\n"),
+    ("punto elenco", "\n• "),
+    ("punto finale", "."),
+    ("virgola", ","),
+    ("punto interrogativo", "?"),
+    ("punto esclamativo", "!"),
+    ("punto e virgola", ";"),
+    ("due punti", ":"),
+    ("cancella", SCRATCH),
+    ("cancella ultima parola", DELETE_WORD),
+    ("cancella parola", DELETE_WORD),
+    ("lista numerata", NUMBERED_LIST),
+    ("numero seguente", NEXT_NUMBER),
+];
+
 const NUMBERED_LIST: &str = "\u{1}";
 const NEXT_NUMBER: &str = "\u{2}";
 const SCRATCH: &str = "\u{8}";
@@ -99,6 +116,7 @@ pub fn apply(text: &str, language: &str) -> String {
         "fr" => FRENCH,
         "de" => GERMAN,
         "pt" => PORTUGUESE,
+        "it" => ITALIAN,
         _ => return text.to_string(),
     };
     apply_table(text, commands)
@@ -277,6 +295,13 @@ mod tests {
     }
 
     #[test]
+    fn italian_commands_work() {
+        assert_eq!(apply("ciao virgola tutto bene", "it"), "ciao, tutto bene");
+        assert_eq!(apply("già fatto punto finale", "it"), "già fatto.");
+        assert_eq!(apply("come stai punto interrogativo", "it"), "come stai?");
+    }
+
+    #[test]
     fn portuguese_commands_still_work() {
         assert_eq!(apply("olá vírgula tudo bem", "pt"), "olá, tudo bem");
         assert_eq!(apply("já está ponto final", "pt"), "já está.");
@@ -348,8 +373,9 @@ mod tests {
             apply("o bullet é útil vírgula sim", "pt-PT"),
             "o bullet é útil, sim"
         );
+        assert_eq!(apply("leave  this untouched", "it"), "leave this untouched");
         assert_eq!(
-            apply("leave  this untouched", "it"),
+            apply("leave  this untouched", "nl"),
             "leave  this untouched"
         );
     }

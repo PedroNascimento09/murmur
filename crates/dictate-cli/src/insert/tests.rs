@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 
+#[test]
+fn every_dictate_process_counts_as_own() {
+    assert!(own_name("dictate"));
+    assert!(own_name("dictate-app"));
+    assert!(own_name("dictate-engine"));
+    assert!(own_name("murmur"));
+    assert!(own_name("Dictate-App"));
+    assert!(!own_name("notepad"));
+    assert!(!own_name("chrome"));
+}
+
 #[cfg(windows)]
 #[test]
 fn the_keyboard_input_matches_the_system_size() {
@@ -42,6 +53,18 @@ fn an_applescript_keystroke_escapes_quotes_and_backslashes() {
 #[test]
 fn replacement_without_a_matching_record_changes_nothing() {
     assert!(replace_recorded(0, "previous", "next").is_err());
+}
+
+#[test]
+fn extending_without_a_matching_record_changes_nothing() {
+    assert!(extend_recorded(0, "previous", "previous words").is_err());
+}
+
+#[test]
+fn only_the_added_words_are_typed() {
+    assert_eq!(added_text("bom", "bom dia"), Some(" dia"));
+    assert_eq!(added_text("bom dia", "bom dia"), Some(""));
+    assert_eq!(added_text("bom dia", "boa noite"), None);
 }
 
 #[test]

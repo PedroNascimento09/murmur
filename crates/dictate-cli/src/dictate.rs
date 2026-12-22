@@ -1,9 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#![allow(dead_code)]
+#[cfg(test)]
 use std::env;
-use std::io::Write;
-use std::process::Stdio;
 
+pub fn sentence(text: String) -> String {
+    let mut chars = text.chars();
+    let capitalised = match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => return text,
+    };
+    match capitalised.chars().last() {
+        Some('.') | Some('!') | Some('?') | Some(':') | Some(';') => capitalised,
+        Some(_) => capitalised + ".",
+        None => capitalised,
+    }
+}
+
+#[cfg(test)]
 pub fn copy_tool() -> Option<(&'static str, Vec<&'static str>)> {
     if cfg!(target_os = "windows") {
         Some(("clip", Vec::new()))
@@ -18,39 +30,8 @@ pub fn copy_tool() -> Option<(&'static str, Vec<&'static str>)> {
     }
 }
 
-pub fn copy(text: &str) -> Result<String, String> {
-    let (program, args) = copy_tool()
-        .ok_or("no clipboard tool found, install wl-clipboard or xclip, or pass --no-copy")?;
-    let mut child = crate::quiet::command(program)
-        .args(&args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("cannot run {program}: {error}"))?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| format!("{program} has no input stream"))?;
-    stdin
-        .write_all(text.as_bytes())
-        .map_err(|error| format!("cannot write to {program}: {error}"))?;
-    drop(stdin);
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("{program} did not finish: {error}"))?;
-    if output.status.success() {
-        Ok(program.to_string())
-    } else {
-        Err(format!(
-            "{program} exited with {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
-    }
-}
-
-pub fn join(parts: &[String]) -> String {
+#[cfg(test)]
+fn join(parts: &[String]) -> String {
     let mut text = String::new();
     for part in parts {
         let clean = part.trim();
@@ -63,19 +44,6 @@ pub fn join(parts: &[String]) -> String {
         text.push_str(clean);
     }
     sentence(text)
-}
-
-pub fn sentence(text: String) -> String {
-    let mut chars = text.chars();
-    let capitalised = match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-        None => return text,
-    };
-    match capitalised.chars().last() {
-        Some('.') | Some('!') | Some('?') | Some(':') | Some(';') => capitalised,
-        Some(_) => capitalised + ".",
-        None => capitalised,
-    }
 }
 
 #[cfg(test)]

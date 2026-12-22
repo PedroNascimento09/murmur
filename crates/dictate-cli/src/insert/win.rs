@@ -28,6 +28,9 @@ const VK_LWIN: u16 = 0x5B;
 const VK_C: u16 = 0x43;
 pub(crate) const VK_V: u16 = 0x56;
 pub const SW_RESTORE: i32 = 9;
+pub const GW_HWNDNEXT: u32 = 2;
+pub const GWL_EXSTYLE: i32 = -20;
+pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -158,15 +161,6 @@ impl Input {
         Self::key(VK_LWIN, released)
     }
 
-    pub fn mouse_left(released: bool) -> Self {
-        let flags = if released {
-            MOUSEEVENTF_LEFTUP
-        } else {
-            MOUSEEVENTF_LEFTDOWN
-        };
-        Self::mouse(flags)
-    }
-
     pub fn mouse_down(right: bool) -> Self {
         Self::mouse(if right {
             MOUSEEVENTF_RIGHTDOWN
@@ -251,10 +245,25 @@ extern "system" {
     pub fn BringWindowToTop(window: Window) -> i32;
     pub fn AttachThreadInput(mine: u32, theirs: u32, attach: i32) -> i32;
     pub fn IsWindow(window: Window) -> i32;
+    pub fn IsWindowVisible(window: Window) -> i32;
+    pub fn GetWindow(window: Window, command: u32) -> Window;
+    pub fn GetWindowLongW(window: Window, index: i32) -> i32;
+    pub fn GetWindowTextLengthW(window: Window) -> i32;
+    pub fn GetClassNameW(window: Window, buffer: *mut u16, max: i32) -> i32;
     pub fn GetAsyncKeyState(key: i32) -> i16;
     pub fn SetCursorPos(x: i32, y: i32) -> i32;
     pub fn GetCursorPos(point: *mut Point) -> i32;
     pub fn GetSystemMetrics(index: i32) -> i32;
+}
+
+#[link(name = "dwmapi")]
+extern "system" {
+    pub fn DwmGetWindowAttribute(
+        window: Window,
+        attribute: u32,
+        value: *mut c_void,
+        size: u32,
+    ) -> i32;
 }
 
 #[link(name = "kernel32")]
