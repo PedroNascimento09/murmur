@@ -97,7 +97,7 @@
     return (
       '<button type="button" class="meta-link" data-go="dictate">' + esc(friendlyStt()) + "</button>" +
       '<span class="meta-sep" aria-hidden="true">·</span>' +
-      '<button type="button" class="meta-link" data-go="dictate">' + esc(hubLanguageName(settings.from || "en")) + "</button>" +
+      '<button type="button" class="meta-link" data-go="dictate" data-home-language>' + esc(hubLanguageName(settings.from || "")) + "</button>" +
       '<span class="meta-sep" aria-hidden="true">·</span>' +
       '<button type="button" class="meta-link" data-go="post">Cleanup ' + (cleanupOn ? "on" : "off") + "</button>" +
       '<span class="meta-sep" aria-hidden="true">·</span>' +
@@ -222,7 +222,7 @@
       '<div class="launch-grid">' +
       '<button type="button" class="launch-btn launch-dictate" id="start-dictating"' + (ready ? "" : ' data-go="dictate"') + '>' +
       '<span class="launch-mark" aria-hidden="true">' + icon("mic", 22) + '</span><span class="launch-title">Dictate</span>' +
-      '<span class="launch-keys">' + keysHtml(settings.shortcut || "Ctrl+Shift+D") + '</span>' +
+      '<span class="launch-keys">' + keysHtml(settings.shortcut || "Ctrl+Alt+D") + '</span>' +
       '<span class="launch-hint">' + (ready ? "Click to open the bar. Hold the keys to talk." : "Set up a voice model to start.") + "</span></button>" +
       '<button type="button" class="launch-btn launch-murmur" id="open-murmur" data-home-murmur' + (murmurGo ? ' data-murmur-go="' + murmurGo + '"' : "") + (homeMurmurBusy ? " disabled" : "") + '>' +
       '<span class="launch-mark" aria-hidden="true">' + icon("blob", 22) + '</span><span class="launch-title">' + (homeMurmurBusy ? "Opening Murmur…" : "Open Murmur") + '</span>' +
@@ -244,7 +244,7 @@
     var ready = Boolean((hub.models || {}).dictation_ready);
     var murmur = homeMurmurState(settings);
     var murmurGo = !murmur.speech ? "dictate" : murmur.local ? (murmur.localReady || murmur.ready ? "" : "writer") : (murmur.ready ? "" : "writer");
-    var shortcut = settings.shortcut || "Ctrl+Shift+D";
+    var shortcut = settings.shortcut || "Ctrl+Alt+D";
     var rows = history.length
       ? history.slice(0, 4).map(function (entry, index) { return recentRow(entry, index); }).join("")
       : '<p class="empty">No dictations yet. Press ' + esc(shortcut) + " in any app.</p>";

@@ -26,6 +26,16 @@ test("parts stay under the 400 line limit", () => {
   }
 });
 
+test("shortcut fallbacks match the real defaults", () => {
+  for (const name of jsParts) {
+    const text = readFileSync(join(root, "src/parts", `${name}.js`), "utf8");
+    assert.doesNotMatch(text, /Ctrl\+Shift\+D/, name);
+  }
+  const shortcuts = readFileSync(join(root, "src/parts/hub-shortcuts.js"), "utf8");
+  assert.match(shortcuts, /shortcut: "Ctrl\+Alt\+D"/);
+  assert.match(shortcuts, /copy_shortcut: ""/);
+});
+
 test("the island keeps dictation and post-processing", () => {
   const island = readFileSync(join(root, "src/parts/island.js"), "utf8");
   assert.match(island, /\/dictate/);
@@ -39,8 +49,9 @@ test("dictation words go to the cursor instead of the island", () => {
   const island = readFileSync(join(root, "src/parts/island.js"), "utf8");
   assert.doesNotMatch(island, /islandShowLive\(text\)/);
   assert.doesNotMatch(island, /islandShowLive\(islandLive/);
-  assert.match(island, /islandLiveInsert/);
+  assert.match(island, /islandLiveInsert = Boolean\(prefs\.live_type\)/);
   assert.match(island, /replace: islandLiveText/);
+  assert.doesNotMatch(island, /play_tone|islandTone\(/);
   assert.match(island, /\/dictate\/begin/);
   assert.match(island, /islandLiveDone/);
 });
@@ -102,7 +113,7 @@ test("the home page says what is ready in plain words", () => {
   assert.match(home, /Almost there/);
   assert.match(home, /downloading, it finishes on its own/);
   const dictate = readFileSync(join(root, "src/parts/hub-dictate.js"), "utf8");
-  assert.match(dictate, /Recommended/);
+  assert.match(dictate, /Murmur Pick/);
   assert.match(dictate, /parakeet/);
   assert.match(dictate, /Download now/);
   assert.match(dictate, /downloadAction/);
@@ -140,7 +151,11 @@ test("cleanup finds local models and Murmur says when a key is missing", () => {
 
 test("the home page opens the island through the app command", () => {
   const home = readFileSync(join(root, "src/parts/hub-home.js"), "utf8");
-  assert.match(home, /show_island/);
+  const boot = readFileSync(join(root, "src/parts/hub-boot.js"), "utf8");
+  assert.match(home, /show_island", \{ listen: false \}/);
+  assert.match(boot, /show_island", \{ listen: false \}/);
+  assert.match(home, /data-home-language/);
+  assert.match(boot, /hubRefreshHome/);
   assert.match(home, /data-go="dictate"/);
   assert.match(home, /data-go="post"/);
   assert.match(home, /data-go="writer"/);

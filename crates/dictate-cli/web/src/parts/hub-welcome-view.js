@@ -50,7 +50,7 @@
     return (
       '<button type="button" class="model-row pick-btn' + (on ? " is-active" : "") + '" data-welcome-choice="' + esc(row.id) + '" aria-pressed="' + (on ? "true" : "false") + '">' +
       '<span class="model-main"><strong>' + esc(row.name) + "</strong>" + hubFreeBadge() +
-      (row.id === "parakeet" ? hubBadge("Recommended", "rec") : "") +
+      (row.id === "parakeet" ? hubPickBadge() : "") +
       "<span>" + esc((row.licence || "open model") + " · " + bytesLabel(size)) + "</span></span>" +
       '<span class="model-side">' + (state ? '<span class="model-state">' + esc(state) + "</span>" : on ? icon("check", 16) : "") + "</span></button>"
     );
@@ -87,7 +87,7 @@
     var models = hub.models || {};
     var ready = Boolean(models.dictation_ready);
     var busy = Boolean(models.installing) || hubModelRows("stt").some(function (row) { return row.download; });
-    var shortcut = settings.shortcut || "Ctrl+Shift+D";
+    var shortcut = settings.shortcut || "Ctrl+Alt+D";
     var body = ready
       ? "Press the button, then press the shortcut in any app and say a sentence. Your words appear and then turn into clean text."
       : busy ? "Your voice model is still downloading. The shortcut is ready. Try it when the download finishes."
@@ -241,7 +241,7 @@
     var settings = hub.settings || {};
     var done = welcomeDoneState();
     var ready = done.ready;
-    var shortcut = settings.shortcut || "Ctrl+Shift+D";
+    var shortcut = settings.shortcut || "Ctrl+Alt+D";
     var lines = [];
     if (welcome.choice !== "murmur") {
       lines.push(ready ? "Your voice model is ready. Press " + shortcut + " in any app and talk." : done.busy ? "Your voice model is downloading. Press " + shortcut + " in any app when it finishes." : "No voice model is installed yet. Open the Dictation page and download one.");

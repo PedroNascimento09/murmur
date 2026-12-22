@@ -3,11 +3,13 @@
     var results = await Promise.allSettled([
       hubLoadSettings(true),
       api("/api/diagnostics"),
-      api("/eyes/vision")
+      api("/eyes/vision"),
+      api("/history?limit=1")
     ]);
     if (!hub.settings) throw results[0].reason;
     hub.diagnostics = results[1].status === "fulfilled" ? results[1].value : null;
     hub.vision = results[2].status === "fulfilled" ? results[2].value : null;
+    hub.lastDictation = results[3].status === "fulfilled" && Array.isArray(results[3].value) ? results[3].value[0] || null : null;
     paintSettings(page);
   }
 
@@ -103,11 +105,18 @@
     var vision = hub.vision || {};
     var visionInstalled = (vision.profiles || []).some(function (row) { return row.installed; });
     var visionNote = visionInstalled ? "Installed. Murmur can look at screens, pictures and video on this computer." : "Not installed yet. It installs on its own with AI Writer, or start it on the AI Writer page.";
+    var mic = String(diag.microphone || settings.microphone || "").trim();
+    var micNote = mic ? "Using \"" + mic + "\". Pick another one on the Dictation page." : "Using the system default microphone. Pick another one on the Dictation page.";
+    var last = hub.lastDictation || diag.last_dictation || null;
+    var lastText = last && last.text ? "\"" + String(last.text).slice(0, 90) + (String(last.text).length > 90 ? "…" : "") + "\"" : "";
+    var lastNote = last ? "Last dictation" + (last.app ? " in " + last.app : "") + ": " + lastText : "No dictation yet. Press Ctrl+Alt+D and speak.";
     return healthRow(voiceReady, voiceReady ? "is-ok" : "is-bad", "Voice engine", voiceNote, "#/dictate", "Open Dictation") +
+      healthRow(true, "is-ok", "Microphone", micNote, "#/dictate", "Open Dictation") +
+      healthRow(Boolean(last), last ? "is-ok" : "is-off", "Last dictation", lastNote, "#/history", "Open History") +
       healthRow(writerReady, writerReady ? "is-ok" : "is-bad", "AI Writer & BYOM", writerNote, "#/writer", "Open AI Writer") +
       healthRow(true, "is-ok", "Overlay & permissions", "On-screen notes, circles and click-through overlays are built in. Windows asks for the microphone on first use; for apps run as administrator, start Murmur as administrator too.", "#/companion", "Open Murmur") +
       '<div class="row"><span class="dot ' + (actions ? "is-ok" : "is-off") + '" aria-hidden="true"></span><div class="row-text"><strong>Murmur actions</strong><span>' + (actions ? "Clicking, typing and screen notes are on. Murmur still asks before anything you did not name." : "Clicking and typing are off. Turn them on in AI Writer to let Murmur act in apps.") + '</span></div><div class="row-end"><a class="btn btn-sm" href="#/writer">Open AI Writer</a></div></div>' +
-      healthRow(screenMemory, screenMemory ? "is-ok" : "is-off", "Screen memory", screenMemory ? "On. Murmur keeps the last four frames of the front window in memory only, for screen questions." : "Off. Murmur captures the screen only when you ask a screen question.", "#/writer", "Open AI Writer") +
+      healthRow(screenMemory, screenMemory ? "is-ok" : "is-off", "Screen memory", screenMemory ? "On. Murmur keeps the last 30 frames of the front window in memory only, for screen questions." : "Off. Murmur captures the screen only when you ask a screen question.", "#/writer", "Open AI Writer") +
       healthRow(visionInstalled, visionInstalled ? "is-ok" : "is-off", "Screen vision", visionNote, "#/writer", "Open AI Writer");
   }
 

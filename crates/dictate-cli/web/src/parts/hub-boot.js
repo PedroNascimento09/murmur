@@ -181,6 +181,12 @@
     var page = document.getElementById("page");
     if (page) {
       page.dataset.view = route;
+      // A page can set direct handlers on the container. Clear them so the
+      // clicks of the last page do not run on the next one.
+      page.onclick = null;
+      page.oncontextmenu = null;
+      page.onchange = null;
+      page.oninput = null;
       page.innerHTML = '<div class="loading" aria-label="Loading"><div class="skeleton short"></div><div class="skeleton title"></div><div class="skeleton"></div></div>';
       page.scrollTop = 0;
     }
@@ -213,6 +219,14 @@
   function hubWarmWriter() {
     api("/settings", { fresh: true }).then(function (prefs) {
       if (prefs && prefs.writer) return api("/write/prepare", { method: "POST" });
+    }).catch(function () {});
+  }
+
+  function hubRefreshHome() {
+    if (hub.route !== "home" || !hub.settings) return;
+    hubLoadSettings(true).then(function (settings) {
+      var node = document.querySelector("[data-home-language]");
+      if (node) node.textContent = hubLanguageName((settings && settings.from) || "");
     }).catch(function () {});
   }
 
@@ -254,6 +268,8 @@
     window.addEventListener("storage", function (event) {
       if (event.key === "murmur.companion") companionUiSync(companionPrefs());
     });
+    window.addEventListener("focus", hubRefreshHome);
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) hubRefreshHome(); });
     hubRoute();
     hubCheckUpdate(false);
     hubWatchTips();

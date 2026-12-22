@@ -86,6 +86,7 @@
     source.connect(tap);
     tap.connect(context.destination);
     return {
+      prefs: prefs,
       take: function (from) {
         var skip = from ? Math.min(total, from) : 0, list = [], length = 0;
         for (var index = 0; index < chunks.length; index += 1) {

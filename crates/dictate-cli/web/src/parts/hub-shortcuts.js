@@ -11,7 +11,7 @@
       ["", "Keyboard shortcuts", "?", "Open the shortcut list."]
     ]]
   ];
-  var SHORTCUT_DEFAULTS = { shortcut: "Ctrl+Shift+D", hands_free: "Ctrl+Alt+Shift+D", command: "Ctrl+Alt+M", undo: "Ctrl+Alt+Z", copy_shortcut: "Ctrl+Alt+F10" };
+  var SHORTCUT_DEFAULTS = { shortcut: "Ctrl+Alt+D", hands_free: "Ctrl+Alt+Shift+D", command: "Ctrl+Alt+M", undo: "Ctrl+Alt+Z", copy_shortcut: "" };
   var shortcutCapture = "";
   var shortcutsKeyboardBound = false;
 

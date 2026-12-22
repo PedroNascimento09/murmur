@@ -255,6 +255,10 @@
     if (cursorSpeed) cursorSpeed.addEventListener("change", async function () {
       try { await saveSettings({ cursor_speed: cursorSpeed.value }); } catch (error) { reportError(error); }
     });
+    var instructions = page.querySelector("#writer-instructions");
+    if (instructions) instructions.addEventListener("change", async function () {
+      try { await saveSettings({ writer_instructions: instructions.value }); } catch (error) { reportError(error); }
+    });
     bindChoice(page, "[data-writer-use]", async function (button) {
       writerWatch(20000, 300000);
       try {

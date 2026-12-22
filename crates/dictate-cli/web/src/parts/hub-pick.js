@@ -11,11 +11,13 @@
 
   function hubFreeBadge() { return hubBadge("Free", "free"); }
 
+  function hubPickBadge() { return hubBadge("Murmur Pick", "rec"); }
+
   function hubLocalModelBadges(row) {
     var out = hubFreeBadge();
-    if (row.tag) out += hubBadge(row.tag + (row.ram_gb ? " · " + row.ram_gb + " GB RAM" : ""), "muted");
-    if (row.id === "writer") out += hubBadge("Recommended", "rec");
-    if (row.vision && !row.tag) out += hubBadge("Vision", "muted");
+    if (row.id === "writer") out += hubPickBadge();
+    if (row.vision) out += hubBadge("Vision", "muted");
+    if (row.tag && !(row.vision && row.tag === "Vision")) out += hubBadge(row.tag + (row.ram_gb ? " · " + row.ram_gb + " GB RAM" : ""), "muted");
     return out;
   }
 

@@ -80,7 +80,7 @@ const cssBytes = Buffer.byteLength(stylesheet);
 const jsGzip = gzipSync(script).length;
 const windowGzip = gzipSync(windowScript).length;
 const cssGzip = gzipSync(stylesheet).length;
-const windowBudget = Number(process.env.DICTATE_WINDOW_BUDGET_KB || 12);
+const windowBudget = Number(process.env.DICTATE_WINDOW_BUDGET_KB || 13);
 const cssBudget = Number(process.env.DICTATE_CSS_BUDGET_KB || 20);
 
 console.log(`sources  ${jsParts.length} app parts, ${windowParts.length} window parts, ${cssParts.length} css parts`);

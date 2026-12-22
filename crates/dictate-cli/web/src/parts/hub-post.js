@@ -4,14 +4,20 @@
 
   async function bootPost() {
     var page = document.getElementById("page");
+    // The local server search can wait on three network probes. Paint the page
+    // first and fill the list when the search answers.
+    api("/intelligence/discover", { fresh: true }).then(function (value) {
+      intelDiscover = value || null;
+      var active = document.activeElement;
+      var typing = active && page && page.contains(active) && /INPUT|TEXTAREA|SELECT/.test(active.tagName);
+      if (hub.route === "post" && hub.settings && !typing) paintPost(page);
+    }).catch(function () { return null; });
     var results = await Promise.allSettled([
       hubLoadSettings(true),
       hubLoadIntel(true),
-      api("/vocabulary").then(function (value) { hub.vocab = value || {}; }),
-      api("/intelligence/discover", { fresh: true }).catch(function () { return null; })
+      api("/vocabulary").then(function (value) { hub.vocab = value || {}; })
     ]);
     if (!hub.settings) throw results[0].reason;
-    if (results[3] && results[3].status === "fulfilled") intelDiscover = results[3].value || null;
     paintPost(page);
   }
 

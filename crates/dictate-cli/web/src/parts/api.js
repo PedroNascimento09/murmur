@@ -1,8 +1,13 @@
   var token = (function () {
-    var given = new URLSearchParams(location.search).get("t");
+    var given = new URLSearchParams(location.hash.slice(1)).get("t");
     if (given) {
       try {
         sessionStorage.setItem("dictate.token", given);
+      } catch (error) {
+        void error;
+      }
+      try {
+        history.replaceState(null, "", location.pathname);
       } catch (error) {
         void error;
       }

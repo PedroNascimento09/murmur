@@ -108,7 +108,7 @@
       var installedTier = installedRow.tag ? installedRow.tag + (installedRow.ram_gb ? " · " + installedRow.ram_gb + " GB RAM · " : " · ") : "";
       var stateLine = vision.loading ? "Loading the screen vision model…" : vision.ready ? "Running now for images, pages and video." : "Installed. It loads only when Murmur looks at an image or video, and unloads after two idle minutes.";
       return '<div class="vision-card is-ready" aria-label="Screen vision status">' +
-        '<div class="vision-card-head"><span class="dot is-ok" aria-hidden="true"></span><div class="row-text"><strong>' + esc(installedRow.name) + " is ready</strong><span>" + esc(installedTier + stateLine + " " + installedRow.note) + "</span></div></div>" +
+        '<div class="vision-card-head"><span class="dot is-ok" aria-hidden="true"></span><div class="row-text"><strong>' + esc(installedRow.name) + (vision.recommended === installedRow.id ? " " + hubPickBadge() : "") + " is ready</strong><span>" + esc(installedTier + stateLine + " " + installedRow.note) + "</span></div></div>" +
         error + '<p class="note">Screen vision is on by default for every AI you choose. Ask Murmur about a screen, an image or a video whenever you need it.</p></div>';
     }
     if (!recommended) {
@@ -116,7 +116,7 @@
     }
     var recommendedTier = recommended.tag ? recommended.tag + (recommended.ram_gb ? " · " + recommended.ram_gb + " GB RAM · " : " · ") : "";
     return '<div class="vision-card is-waiting" aria-label="Screen vision setup">' +
-      '<div class="vision-card-head"><span class="dot is-off" aria-hidden="true"></span><div class="row-text"><strong>See pictures, colours and video</strong><span>' + esc(recommended.name + " · " + recommendedTier + writerVisionSize(recommended.size) + " download. " + recommended.note) + "</span></div></div>" +
+      '<div class="vision-card-head"><span class="dot is-off" aria-hidden="true"></span><div class="row-text"><strong>See pictures, colours and video</strong><span>' + hubPickBadge() + " " + esc(recommended.name + " · " + recommendedTier + writerVisionSize(recommended.size) + " download. " + recommended.note) + "</span></div></div>" +
       '<p class="note">Murmur uses your AI\'s own vision when it has one. This local model adds vision for local models and acts as a backup for the rest. It installs on its own after AI Writer is set up, or start it now.</p>' +
       error + '<div class="actions-row"><button type="button" class="btn btn-sm btn-primary" data-vision-install="' + esc(recommended.id) + '">' + icon("download", 12) + " Install screen vision now</button></div></div>";
   }
@@ -161,9 +161,11 @@
   }
 
   function writerMurmurHtml(settings) {
-    return switchRow("Turn AI Writer & Murmur on", "writer", Boolean(settings.writer), "Use the Murmur shortcut for AI Writer writing and Murmur tasks.") +
+    return '<div class="row"><div class="row-text"><strong>Your instructions</strong><span>Tell Murmur how you like to work, for example which app you prefer. It reads this on every request.</span></div><input class="input" id="writer-instructions" type="text" maxlength="2000" aria-label="Your instructions" value="' + esc(settings.writer_instructions || "") + '" /></div>' +
+      switchRow("Turn AI Writer & Murmur on", "writer", Boolean(settings.writer), "Use the Murmur shortcut for AI Writer writing and Murmur tasks.") +
       switchRow("Show me the draft before it lands", "writer_review", Boolean(settings.writer_review), "You read the draft in the card and press Confirm to insert it.") +
       switchRow("Let Murmur click and type in your apps", "writer_actions", Boolean(settings.writer_actions), "It reads the window, clicks, types, opens files and runs commands. It asks before anything you did not name.") +
+      switchRow("Guide mode (point only)", "guide_mode", Boolean(settings.guide_mode), "Murmur points at the control with a highlight but never clicks, types, opens or runs anything. Turn it off to let Murmur act.") +
       switchRow("Silent background actions", "silent_actions", Boolean(settings.silent_actions), "Presses controls and fills empty fields through Windows UI Automation without moving the pointer or taking focus.");
   }
 
@@ -176,14 +178,15 @@
     var annotationOptions = [4, 8, 15, 30].map(function (seconds) {
       return '<option value="' + seconds + '"' + (seconds === stay ? " selected" : "") + ">" + seconds + " seconds</option>";
     }).join("");
-    var cursorSpeed = settings.cursor_speed === "fast" ? "fast" : "normal";
-    var speedOptions = [["normal", "Normal"], ["fast", "Fast"]].map(function (item) {
+    var cursorSpeed = settings.cursor_speed === "fast" ? "fast" : settings.cursor_speed === "deliberate" ? "deliberate" : "normal";
+    var speedOptions = [["deliberate", "Deliberate"], ["normal", "Normal"], ["fast", "Fast"]].map(function (item) {
       return '<option value="' + item[0] + '"' + (item[0] === cursorSpeed ? " selected" : "") + ">" + item[1] + "</option>";
     }).join("");
-    return switchRow("Keep a short screen memory", "screen_memory", Boolean(settings.screen_memory), "Keeps the last four frames of the front window in memory only, so Murmur can answer questions about what just happened. Off captures the screen only when you ask a screen question.") +
+    return switchRow("Keep a short screen memory", "screen_memory", Boolean(settings.screen_memory), "Keeps the last 30 frames of the front window in memory only, so Murmur sees the screen while it works and can answer questions about what just happened. Turn it off to capture the screen only when you ask a screen question. On by default.") +
       '<div class="row"><div class="row-text"><strong>Graphics card</strong><span>Which card runs local models. Used the next time a model starts.</span></div><select class="input select" id="writer-device" aria-label="Graphics card">' + deviceOptions + "</select></div>" +
       '<div class="row"><div class="row-text"><strong>Pointer highlight</strong><span>How long an on-screen highlight stays.</span></div><select class="input select" id="writer-pointers" aria-label="Pointer highlight">' + annotationOptions + "</select></div>" +
-      '<div class="row"><div class="row-text"><strong>Cursor speed</strong><span>Normal glides to each click. Fast moves without the visible glide.</span></div><select class="input select" id="writer-cursor-speed" aria-label="Cursor speed">' + speedOptions + "</select></div>";
+      '<div class="row"><div class="row-text"><strong>Cursor speed</strong><span>Deliberate glides slowly so each move is easy to follow. Normal glides to each click. Fast moves without the visible glide.</span></div><select class="input select" id="writer-cursor-speed" aria-label="Cursor speed">' + speedOptions + "</select></div>" +
+      switchRow("Frontier mode", "skydive_mode", Boolean(settings.skydive_mode), "Plans with your cloud AI instead of a local model, like OpenAI Skydive. Your screen and voice go to that provider. Needs a cloud AI picked above. Local mode is the default.");
   }
 
   function writerExtrasHtml(settings) {

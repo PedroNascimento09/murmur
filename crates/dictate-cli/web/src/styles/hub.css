@@ -22,7 +22,7 @@
 .titlebar-close:hover { background: var(--accent-coral); color: #14110f; }
 .titlebar-btn svg { inline-size: 11px; block-size: 11px; stroke-width: 1.7; }
 
-.rail { position: relative; display: flex; flex-direction: column; padding: 14px 10px 10px; border-inline-end: var(--border-subtle); background: var(--bg-sidebar); color: var(--ink-secondary); overflow-y: auto; scrollbar-gutter: stable; }
+.rail { position: relative; display: flex; flex-direction: column; padding: 20px 12px 14px; border-inline-end: var(--border-subtle); background: var(--bg-sidebar); color: var(--ink-secondary); overflow-y: auto; scrollbar-gutter: stable; }
 .rail-group { display: flex; align-items: center; gap: 6px; inline-size: 100%; margin-block-start: 16px; padding: 0 10px 6px; font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-muted); text-align: start; transition: color var(--dur-fast) var(--ease); }
 .rail-group::after { content: ""; flex: 1; block-size: 1px; margin-inline-start: 4px; background: var(--line); opacity: 0.6; }
 .rail-group:hover { color: var(--ink-secondary); }
@@ -55,7 +55,7 @@
 .dot-state .dot { inline-size: 6px; block-size: 6px; }
 .deck-kicker { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: 0.13em; text-transform: uppercase; color: var(--ink-secondary); }
 
-.page { position: relative; overflow-y: auto; padding: 28px 36px 56px; background: var(--bg-canvas); }
+.page { position: relative; overflow-y: auto; padding: 36px 40px 64px; background: var(--bg-canvas); }
 .page > * { max-inline-size: none; margin-inline: 0; }
 
 .loading { display: grid; gap: 12px; padding-block: 8px; }
@@ -67,13 +67,13 @@
 .page-alert { position: sticky; top: 0; z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block-end: 18px; padding: 10px 10px 10px 14px; border: 1px solid rgb(226 124 99 / 0.45); border-inline-start: 3px solid var(--accent-coral); border-radius: var(--r-md); background: #261b18; color: #f6dcd2; font-size: 13px; box-shadow: 0 2px 0 #0b0a09; }
 .page-alert span { flex: 1; line-height: 1.45; }
 
-.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 22px; flex-wrap: wrap; margin-block-end: 22px; padding-block-end: 13px; border-block-end: var(--border-subtle); }
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 22px; flex-wrap: wrap; margin-block-end: 28px; padding-block-end: 16px; border-block-end: var(--border-subtle); }
 .page-head-main { min-inline-size: 0; }
 .page-head h1 { margin: 0; font-family: var(--font-display); font-size: var(--t-h1); font-weight: 600; line-height: 1.02; letter-spacing: -0.018em; color: var(--ink-primary); }
 .page-head p { margin: 7px 0 0; max-inline-size: 680px; color: var(--ink-secondary); font-size: 13.5px; line-height: 1.55; }
 .page-head-side { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-block-end: 2px; }
 
-.section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin-block-end: 22px; min-inline-size: 0; }
+.section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin-block-end: 28px; min-inline-size: 0; }
 .section-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-block-end: 8px; }
 .section-head h2 { margin: 0; font-family: var(--font-display); font-size: 19px; font-weight: 600; letter-spacing: -0.008em; color: var(--ink-primary); }
 .section-head p { margin: 0 0 0 auto; font-size: 12px; line-height: 1.4; color: var(--ink-muted); text-align: end; }
@@ -97,7 +97,7 @@
 .section > .rows > .row:last-child,
 .section > .section-pad:last-child { border-block-end: 0; }
 
-.row { display: flex; align-items: center; justify-content: space-between; gap: 10px 22px; min-block-size: 56px; padding-block: 10px; border-block-end: var(--border-subtle); }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 10px 22px; min-block-size: 64px; padding-block: 14px; border-block-end: var(--border-subtle); }
 .row:last-child { border-block-end: 0; }
 .row-text { display: grid; gap: 3px; min-inline-size: 0; flex: 1 1 220px; }
 .row-text strong { font-size: 14px; font-weight: 560; color: var(--ink-primary); }

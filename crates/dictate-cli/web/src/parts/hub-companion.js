@@ -57,7 +57,7 @@
         '<div class="seg" id="companion-position" role="group" aria-label="Dot position">' + choiceButtons(positions, prefs.position, "data-position") + "</div></div>") +
       section("How it starts", null,
         '<ul class="steps-list">' +
-        '<li><span class="step-mark">01</span><span><strong>Start listening</strong>Press ' + esc(settings.shortcut || "Ctrl+Shift+D") + ' to dictate or ' + esc(settings.command || "Ctrl+Alt+M") + ' to start Murmur listening in any app. The dot at the top says Listening.</span></li>' +
+        '<li><span class="step-mark">01</span><span><strong>Start listening</strong>Press ' + esc(settings.shortcut || "Ctrl+Alt+D") + ' to dictate or ' + esc(settings.command || "Ctrl+Alt+M") + ' to start Murmur listening in any app. The dot at the top says Listening.</span></li>' +
         '<li><span class="step-mark">02</span><span><strong>Speak, then pause</strong>Murmur waits through a short silence and sends the request by itself. The dot shows Generating and Acting while it works, then returns to Listening.</span></li>' +
         '<li><span class="step-mark">03</span><span><strong>Stop or close</strong>Double-click the dot or press Esc twice. You can also say "stop listening" or "desliga o murmur".</span></li></ul>');
 

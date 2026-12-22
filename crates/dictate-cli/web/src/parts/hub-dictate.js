@@ -37,7 +37,7 @@
     return (
       '<section class="deck-band" aria-label="Active speech model">' +
       '<span class="deck-band-mark">' + icon("mic", 18) + "</span>" +
-      '<div class="deck-band-main"><div class="deck-band-title"><strong>' + esc(row.name) + "</strong>" + hubFreeBadge() + "</div>" +
+      '<div class="deck-band-main"><div class="deck-band-title"><strong>' + esc(row.name) + "</strong>" + hubFreeBadge() + (row.id === "parakeet" ? hubPickBadge() : "") + "</div>" +
       '<div class="deck-band-meta"><span class="deck-active"><span class="dot is-ok" aria-hidden="true"></span>Active</span>' +
       meta.map(function (part) { return "<span>" + esc(part) + "</span>"; }).join('<span aria-hidden="true">·</span>') + "</div></div>" +
       '<div class="deck-band-side">' +
@@ -89,8 +89,8 @@
       ? '<button type="button" class="btn btn-sm btn-primary" data-model-use="parakeet">Use Parakeet v3</button>'
       : '<button type="button" class="btn btn-sm btn-primary" data-model-download="parakeet">' + icon("download", 12) + " Download Parakeet v3</button>";
     return (
-      '<div class="strip-banner" aria-label="Recommended voice model"><span class="dot ' + (row.installed ? "is-ok" : "is-off") + '" aria-hidden="true"></span>' +
-      "<div><strong>Recommended</strong> <span>Parakeet v3. About 660 MB. Free. It runs on this computer.</span></div>" +
+      '<div class="strip-banner" aria-label="Murmur Pick voice model"><span class="dot ' + (row.installed ? "is-ok" : "is-off") + '" aria-hidden="true"></span>' +
+      "<div><strong>Murmur Pick</strong> <span>Parakeet v3. About 660 MB. Free. It runs on this computer.</span></div>" +
       '<span class="actions-row">' + action + "</span></div>"
     );
   }
@@ -140,8 +140,8 @@
         return '<button type="button" class="seg-btn" data-dictate-filter="' + pair[0] + '" aria-pressed="' + (dictateFilter === pair[0] ? "true" : "false") + '">' + esc(pair[1]) + "</button>";
       }).join("") + "</div></div>" +
       '<div id="dictate-groups">' + renderCatalog(installing, anyDownload) + "</div></details>" +
-      section("Language", "Murmur asks the voice model to detect the language. Parakeet v3 declares pt-PT, en, es, fr, de and it.",
-        '<div class="row"><div class="row-text"><strong>Main language</strong><span>Used for cleanup and AI Writer. The voice model gets the language automatically.</span></div>' +
+      section("Language", "The voice model detects the spoken language on its own.",
+        '<div class="row"><div class="row-text"><strong>Main language</strong><span>Used for cleanup and AI writing.</span></div>' +
         '<select class="input select" id="dictate-language" aria-label="Main language">' +
         LANGUAGES.map(function (pair) { return '<option value="' + pair[0] + '"' + (pair[0] === settings.from ? " selected" : "") + ">" + esc(pair[1]) + "</option>"; }).join("") +
         "</select></div>") +
@@ -150,14 +150,15 @@
         '<div class="seg" id="dictate-insert">' + choiceButtons([["paste", "Paste"], ["type", "Type"], ["clipboard", "Clipboard"]], settings.insert_mode || "paste", "data-insert") + "</div></div>" +
         switchRow("Type while speaking", "live_type", Boolean(settings.live_type), "Insert words while you are still talking.") +
         switchRow("Trailing space", "trailing_space", Boolean(settings.trailing_space), "Add a space after each dictation.") +
-        switchRow("Press Enter when done", "submit", Boolean(settings.submit), "Submit chats and commands hands free.") +
-        switchRow("Sounds", "sounds", settings.sounds !== false, "Play a short tone on start, done and errors.")) +
+        switchRow("Press Enter when done", "submit", Boolean(settings.submit), "Submit chats and commands hands free.")) +
       section("Options", "How dictation behaves while you speak.",
         micRow(settings) +
-        switchRow("Tap records", "tap_records", Boolean(settings.tap_records), "A short shortcut press records at once; hold still opens the options.") +
+        switchRow("Tap records", "tap_records", Boolean(settings.tap_records), "On: a short press records at once; press again to stop. Off: a tap opens the options.") +
+        '<details class="adv"><summary>More options<span class="adv-state">island and audio</span></summary><div class="adv-body">' +
         switchRow("Compact island", "compact_island", Boolean(settings.compact_island), "Show only the level and timer while recording.") +
         switchRow("Mute audio while dictating", "mute_playing", Boolean(settings.mute_playing), "Pause playback, then restore it.") +
-        switchRow("Cancel echo", "echo_cancel", Boolean(settings.echo_cancel), "Let the browser remove speaker sound from the microphone."));
+        switchRow("Cancel echo", "echo_cancel", Boolean(settings.echo_cancel), "Let the browser remove speaker sound from the microphone.") +
+        "</div></details>");
 
     bindDictate(page);
     fillMicOptions(page);
@@ -181,7 +182,7 @@
     }
     return (
       '<div class="model-row' + (active ? " is-active" : "") + '" data-model="' + esc(row.id) + '" data-installed="' + (row.installed ? "1" : "0") + '" data-active="' + (active ? "1" : "0") + '">' +
-      '<div class="model-main"><strong>' + esc(row.name) + "</strong>" + hubFreeBadge() + "<span>" + esc(row.licence || "speech model") + " · " +
+      '<div class="model-main"><strong>' + esc(row.name) + "</strong>" + hubFreeBadge() + (row.id === "parakeet" ? hubPickBadge() : "") + "<span>" + esc(row.licence || "speech model") + " · " +
       esc(row.installed ? bytesLabel(row.bytes) : bytesLabel(row.size)) + "</span></div>" +
       '<div class="model-side">' + side + "</div></div>"
     );
