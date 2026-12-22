@@ -1,6 +1,23 @@
 use super::{copy_recovery, settings, tell, AppHandle, Manager, Shortcut, ISLAND};
 
 #[cfg(windows)]
+static RECORDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(windows)]
+static ISLAND_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(windows)]
+pub fn set_recording(on: bool) {
+    use std::sync::atomic::Ordering;
+    ISLAND_ACTIVE.store(on, Ordering::Relaxed);
+    if !on {
+        RECORDING.store(false, Ordering::Relaxed);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_recording(_on: bool) {}
+
+#[cfg(windows)]
 fn off_shortcut() -> Shortcut {
     Shortcut {
         modifiers: 0,
@@ -107,7 +124,6 @@ pub fn listen(handle: AppHandle) {
     static UNDO_MODS: AtomicU32 = AtomicU32::new(0);
     static COPY_SHORTCUT: AtomicU32 = AtomicU32::new(0);
     static HELD: AtomicBool = AtomicBool::new(false);
-    static RECORDING: AtomicBool = AtomicBool::new(false);
     static ESCAPE_LATCH: AtomicBool = AtomicBool::new(false);
     static ESCAPE_DISMISSED: AtomicBool = AtomicBool::new(false);
     static ESCAPE_TIME: Mutex<Option<Instant>> = Mutex::new(None);
@@ -266,7 +282,7 @@ pub fn listen(handle: AppHandle) {
                     break;
                 }
                 if !still_down() {
-                    if !RECORDING.load(Ordering::Relaxed) {
+                    if !recording() {
                         crate::fit_island(&handle, crate::ISLAND_OPTIONS);
                         crate::island::present(
                             &handle,
@@ -361,12 +377,18 @@ pub fn listen(handle: AppHandle) {
         });
     }
 
+    fn recording() -> bool {
+        RECORDING.load(Ordering::Relaxed) || ISLAND_ACTIVE.load(Ordering::Relaxed)
+    }
+
     fn key_up() {
         if let Ok(mut slot) = PRESSED_AT.lock() {
             *slot = None;
         }
         with_app(|handle| {
-            if RECORDING.swap(false, Ordering::Relaxed) {
+            if RECORDING.swap(false, Ordering::Relaxed)
+                || ISLAND_ACTIVE.swap(false, Ordering::Relaxed)
+            {
                 crate::fit_island(handle, crate::ISLAND_OPTIONS);
                 tell(handle, "window.dictateStop && window.dictateStop()");
             } else {
@@ -458,7 +480,7 @@ pub fn listen(handle: AppHandle) {
                         .and_then(|slot| *slot)
                         .map_or(u64::MAX, |start| start.elapsed().as_millis() as u64);
                     if TAP_RECORDS.load(Ordering::Relaxed)
-                        && !RECORDING.load(Ordering::Relaxed)
+                        && !recording()
                         && dictate_core::hotkey::tap_keeps(elapsed, HOLD.load(Ordering::Relaxed))
                     {
                         tap_start();
@@ -467,8 +489,7 @@ pub fn listen(handle: AppHandle) {
                     }
                 } else if matches(KEY.load(Ordering::Relaxed), MODS.load(Ordering::Relaxed)) {
                     if pressed && !HELD.load(Ordering::Relaxed) {
-                        if RECORDING.load(Ordering::Relaxed) {
-                            RECORDING.store(false, Ordering::Relaxed);
+                        if recording() {
                             key_up();
                         } else {
                             HELD.store(true, Ordering::Relaxed);

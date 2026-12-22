@@ -76,7 +76,7 @@ fn reveal(handle: &AppHandle, follow: &'static str) {
             }
             return;
         };
-        match Url::parse(&format!("http://127.0.0.1:{port}/island?t={token}")) {
+        match Url::parse(&format!("http://127.0.0.1:{port}/island#t={token}")) {
             Ok(url) => {
                 if let Ok(mut load) = LOAD.lock() {
                     load.loading = true;
@@ -164,7 +164,10 @@ fn reveal(handle: &AppHandle, follow: &'static str) {
 }
 
 #[tauri::command]
-pub fn island_focus(handle: AppHandle, on: bool) {
+pub fn island_focus(handle: AppHandle, on: bool, recording: Option<bool>) {
+    if let Some(recording) = recording {
+        listen::set_recording(recording);
+    }
     let Some(window) = handle.get_webview_window(ISLAND) else {
         return;
     };
@@ -218,7 +221,23 @@ fn tell(handle: &AppHandle, script: &'static str) {
         }
     }
     if loaded(&window) {
-        let _ = window.eval(script);
+        let name = script
+            .strip_prefix("window.")
+            .and_then(|rest| {
+                rest.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .next()
+            })
+            .unwrap_or("");
+        if name.is_empty() {
+            let _ = window.eval(script);
+        } else {
+            // The page can report its URL before the script has run. Wait for the
+            // entry point so a tap or a hold never gets lost.
+            let retry = format!(
+                "(function(){{var n=0;function c(){{if(typeof window.{name}===\"function\"){{{script}}}else if(n++<100){{setTimeout(c,50);}}}}c();}})()"
+            );
+            let _ = window.eval(retry);
+        }
     }
 }
 
@@ -284,7 +303,9 @@ mod bridge_tests {
         );
         let web = include_str!("../../dictate-cli/web/src/parts/island.js");
         assert!(web.contains("window.dictatePeek"));
-        assert!(web.contains("islandFocus(phase === \"options\" && !islandPeek)"));
+        assert!(web.contains(
+            "islandFocus(phase === \"options\" && !islandPeek, phase === \"listening\")"
+        ));
     }
 
     #[test]
@@ -338,6 +359,31 @@ mod bridge_tests {
     }
 
     #[test]
+    fn a_press_while_recording_stops_through_key_up() {
+        let hook = include_str!("island/listen.rs");
+        let start = hook
+            .find("} else if matches(KEY.load(Ordering::Relaxed), MODS.load(Ordering::Relaxed))")
+            .expect("there is no dictation shortcut press");
+        let end = start
+            + hook[start..]
+                .find("FREE_KEY.load")
+                .expect("there is no hands free key");
+        let body = &hook[start..end];
+        assert!(
+            body.contains("if recording() {\n                            key_up();"),
+            "a press while recording does not stop it"
+        );
+        assert!(
+            !body.contains("RECORDING.store(false"),
+            "the recording state is cleared before key_up can see it"
+        );
+        assert!(
+            hook.contains("ISLAND_ACTIVE.swap(false"),
+            "a recording started in the app cannot be stopped by the shortcut"
+        );
+    }
+
+    #[test]
     fn the_island_is_placed_before_it_is_shown() {
         let hook = include_str!("island.rs");
         let start = hook.find("fn reveal(").expect("there is no show");
@@ -359,6 +405,19 @@ mod bridge_tests {
         let end = hook.find("pub fn hide(").expect("there is no hide");
         let body = &hook[start..end];
         assert!(body.contains("if !window.is_visible().unwrap_or(false)"));
+    }
+
+    #[test]
+    fn a_command_waits_until_the_island_page_is_ready() {
+        let hook = include_str!("island.rs");
+        assert!(
+            hook.contains("typeof window.{name}"),
+            "the island command runs before the page defines its entry point"
+        );
+        assert!(
+            hook.contains("n++<100"),
+            "the island command is not retried"
+        );
     }
 
     #[test]

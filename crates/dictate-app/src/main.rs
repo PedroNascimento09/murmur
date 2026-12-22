@@ -17,7 +17,6 @@ mod input_watch;
 mod island;
 mod overlay;
 mod presence;
-mod sound;
 mod surfaces;
 use surfaces::place;
 pub use surfaces::{fit_island, ISLAND_LIVE, ISLAND_OPTIONS};
@@ -107,7 +106,6 @@ fn main() {
             overlay::overlay_clear,
             overlay::overlay_ready,
             island::island_focus,
-            play_tone,
             surfaces::surface_hit
         ])
         .build(tauri::generate_context!())
@@ -232,7 +230,7 @@ fn serve(handle: tauri::AppHandle, window: WebviewWindow) {
 
     let _ = window.eval("document.documentElement.classList.add('leaving')");
     std::thread::sleep(Duration::from_millis(130));
-    match Url::parse(&format!("http://127.0.0.1:{port}/?t={token}")) {
+    match Url::parse(&format!("http://127.0.0.1:{port}/#t={token}")) {
         Ok(url) => {
             if let Err(error) = window.navigate(url) {
                 note(&format!("cannot open the app: {error}"));
@@ -512,11 +510,6 @@ fn companion_visible(app: tauri::AppHandle) -> bool {
 #[tauri::command]
 fn hide_island(app: tauri::AppHandle) {
     crate::island::hide(&app);
-}
-
-#[tauri::command]
-fn play_tone(kind: String) {
-    crate::sound::play(&kind);
 }
 
 #[tauri::command]

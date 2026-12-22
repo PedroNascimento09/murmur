@@ -23,6 +23,13 @@ pub fn command(handle: &AppHandle) {
         .ok()
         .and_then(|slot| slot.clone())
         .unwrap_or_else(|| "center".to_string());
+    if let Some(window) = handle.get_webview_window(COMPANION) {
+        let loaded = window.url().is_ok_and(|url| url.path() == "/companion");
+        if loaded && window.is_visible().unwrap_or(false) {
+            let _ = window.eval("(function(){var n=0;function c(){if(window.dictateCompanionHalt){window.dictateCompanionHalt();}else if(n++<100){setTimeout(c,50);}}c();})()");
+            return;
+        }
+    }
     listen(handle, &position);
 }
 
@@ -73,7 +80,7 @@ pub fn show(handle: &AppHandle, position: &str) {
             }
             return;
         };
-        match Url::parse(&format!("http://127.0.0.1:{port}/companion?t={token}")) {
+        match Url::parse(&format!("http://127.0.0.1:{port}/companion#t={token}")) {
             Ok(url) => {
                 if let Err(error) = window.navigate(url) {
                     crate::note(&format!("cannot open the companion: {error}"));

@@ -29,11 +29,8 @@ pub(super) fn settle(window: &WebviewWindow) {
     let area = monitor.work_area();
     let size = window.outer_size().unwrap_or(PhysicalSize::new(0, 0));
     let x = area.position.x + (area.size.width as i32 - size.width as i32) / 2;
-    let y = area.position.y + area.size.height as i32 - size.height as i32;
-    let _ = window.set_position(PhysicalPosition::new(
-        x.max(area.position.x),
-        y.max(area.position.y),
-    ));
+    let y = area.position.y + 12;
+    let _ = window.set_position(PhysicalPosition::new(x.max(area.position.x), y));
 }
 
 pub(super) fn place(window: &WebviewWindow) {
