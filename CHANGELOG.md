@@ -2,6 +2,68 @@
 
 All notable changes to Murmur are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [0.1.3] - 2026-12-22
+
+### Added
+
+- **Murmur Pick** marks the models Murmur suggests: Parakeet v3 for dictation, Qwen3 4B for AI Writer and the recommended screen vision model for this computer. Local models that read screenshots now keep a Vision badge in the AI Writer list.
+- `scripts/osworld_harness.py` runs numbered desktop tasks against a running Murmur and reports success rate, time to the first action and total time per task. It saves the full report as JSON. No task run is recorded yet; add rows to `docs/BENCHMARKS.md` only after running it.
+- **Frontier mode** on the AI Writer page sends screen and voice to the chosen cloud provider instead of a local model. It needs a cloud provider and is off by default.
+- **Your instructions** on the AI Writer page adds a short text to every writer and Murmur request.
+- Cursor speed now has three levels: **Deliberate**, **Normal** and **Fast**.
+- The screen vision model starts loading while you speak in Frontier mode, so the first screen question does not wait for the load.
+
+### Fixed
+
+- `docs/COMMANDS.md`, `docs/PRIVACY.md`, `README.md` and the Settings health row now match the code: screen memory is on by default and keeps 30 frames in memory, a batch takes up to 16 quick actions, and cursor speed lists Deliberate, Normal and Fast. The CI catalog job also runs the OSWorld harness tests.
+- Live captions now trim silence with the fast energy check and skip the neural voice gate on each preview tick; the final dictation keeps the neural gate.
+- Live captions now decode only the words that are not yet agreed: once words are confirmed, their audio leaves the window, so each tick reads a short tail instead of the whole phrase. The island asks for a fresh preview every 500 ms.
+- Live typing now types only the words that were added, instead of deleting and typing the whole sentence again on every update.
+- The island draws the microphone wave at most once per animation frame, and reuses the settings read when the microphone opened.
+- A dictation is added to the end of the history file instead of rewriting the whole file each time.
+- Settings are reused while the file is unchanged, so one dictation no longer reads the system credential store several times.
+- The screen watcher resumes 450 ms after an action instead of staying quiet for 30 seconds, so a window change pauses a task right away.
+- The intent router call can only generate the short JSON answer it needs.
+- The speech engine no longer decodes silent audio on every live caption tick. It decodes only after new speech arrives, so long pauses do not keep the engine busy.
+- The Settings health check now shows the microphone in use and the last dictation, with a link to each page.
+- The web page now removes the session key from the address bar after first load.
+- `dictate undo` now reads the running address as JSON instead of splitting text by hand.
+- Undo now deletes one character per backspace, so emoji are not deleted twice.
+- Italian spoken punctuation commands now work (Parakeet v3 declares Italian).
+- Recordings up to 1800 seconds now pass the HTTP body limit and the speech engine payload limit; before, anything longer than about 13 minutes failed.
+- The Python speech engine now refuses oversized audio payloads and no longer blocks dictation to unload idle models.
+- The Sounds setting and the short start, done and error tones are removed; Murmur runs silently and old config files still load.
+- `docs/COMMANDS.md` now matches the real task limits (28 steps, 24 actions, 20 navigation actions, 60 seconds of waits), the real `press_key` keys, the 500 ms live typing cadence and the default screen memory.
+- Writing to a file that already exists now always asks for confirmation before it is replaced.
+- The speech engine health check no longer sends a `hello` before every request and no longer restarts the engine when a model is still warming up. The first dictation after launch no longer kills and reloads the engine.
+- Automatic dictation now asks the engine for the words only; the second cleanup pass on the engine side is gone.
+- The island now says **Loading model…** when the voice model is still warming up, and has plain error messages for unreadable or empty audio.
+- The Home, Welcome, Companion and Shortcuts pages now show the real default shortcut `Ctrl+Alt+D`, and the copy shortcut is shown as unset until you set one.
+- The island now waits until its page has loaded before it runs a command. A tap or a hold can no longer get lost and leave the island hidden or stuck.
+- Island errors wrap to three lines and stay visible for 6.5 seconds instead of being cut to one line for 4 seconds.
+- The settings route reads the login entry once and caches it for 10 seconds. It started two `reg` processes on every page open.
+- The cleanup page no longer waits for the local AI server search before it paints, and the provider status is cached for 30 seconds instead of starting Python each time.
+- The main window clears direct click handlers when it changes page, so old handlers do not run on a new page.
+- The Dictation page hides the less used audio options under More options, and its language text is shorter.
+- Error messages for a disabled dictation, unreadable audio and a long recording are now plain sentences with an action.
+- The island now opens the microphone while it asks the engine to begin, instead of one after the other. The recording starts sooner.
+- The Murmur dot now sends only the new audio to live captions. Before, it sent the last few seconds again every 450 ms, so the engine re-transcribed the same speech and held the engine busy before the final sentence arrived.
+- The dot closes a sentence after 650 ms of silence when live words are already there (1000 ms otherwise) instead of always waiting 1100 ms.
+- The dot warms the writer and its prompt cache when listening starts, so the first order does not carry the model load.
+- The dot starts capturing the target window before the final transcription, in parallel, instead of after it.
+- The dot shows the answer as it streams in the companion card and asks for agent state 14 times a second instead of 40.
+- A clear writing request ("write a poem", "traduz isto") goes straight to the writer and skips the model router call. Requests that name a field, file, window or app still go to the router.
+- With cleanup off, the engine no longer runs the cleanup pass on the sidecar or the cleanup rules in Rust. Words come back as spoken.
+- Stop in the dot during Generating or Acting now ends only the current order and keeps listening; the Stop button stays visible, and the companion shortcut stops the turn the same way. A stop during transcription no longer lets the old sentence start a turn.
+- If the model calls finish while the plan still has pending steps, Murmur sends the plan back once and asks for the next step. It does not accept a done answer while planned steps are open.
+- The writer copies selected text with Ctrl+C only when the order points at it ("isto", "traduz", "reescreve", "make it more formal"). Other orders skip the copy and its wait.
+- The writer reads the target window once for both the accessibility brief and the semantic line, instead of twice.
+- The accessibility walk now runs in parallel with the rest of the turn context (selection, clipboard, language, memory) instead of after it, so the first model call starts sooner. The language list is built once per turn instead of twice.
+- A screen question now warms the local vision server while you are still speaking, so the first visual answer does not pay the model load afterwards.
+- The screen watcher (the last four frames of the front window, in memory only) is now on by default, like a constant eye on the screen. The **Keep a short screen memory** switch in AI Writer settings turns it off; existing settings keep the choice already saved.
+
 ## [0.1.2] - 2026-12-21
 
 ### Added

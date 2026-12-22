@@ -1,6 +1,6 @@
 # Murmur Command Guide
 
-This guide lists the voice commands, tools and provider setup that Murmur 0.1.2 supports on Windows 10 and 11 (x64). It follows the source code in `crates/dictate-cli/src/reflex.rs`, `writer/tools.rs`, `coordinator.rs`, `writer/provider.rs` and the web client in `crates/dictate-cli/web/src/parts/`.
+This guide lists the voice commands, tools and provider setup that Murmur 0.1.3 supports on Windows 10 and 11 (x64). It follows the source code in `crates/dictate-cli/src/reflex.rs`, `writer/tools.rs`, `coordinator.rs`, `writer/provider.rs` and the web client in `crates/dictate-cli/web/src/parts/`.
 
 Murmur has three working modes:
 
@@ -48,8 +48,8 @@ All shortcuts can be changed on the Shortcuts page or in `config.json`.
 Push-to-talk works like this:
 
 - Hold `Ctrl+Alt+D` for at least the hold threshold (250 ms by default, set by `hold_threshold_ms`). The island shows the live audio level while recording. Release the shortcut to stop and transcribe.
-- A tap shorter than the threshold opens the Dictate options panel instead: **Start**, spoken language, tone, **Cleanup**, and **Press Enter twice**.
-- If **Tap records** (`tap_records`) is on, a short press starts recording at once. Press the shortcut again to stop and transcribe.
+- **Tap records** (`tap_records`) is on by default: a short press starts recording at once, and the next press stops and transcribes.
+- With **Tap records** off, a tap shorter than the threshold opens the Dictate options panel instead: **Start**, spoken language, tone, **Cleanup**, and **Press Enter twice**.
 - The microphone records 16 kHz mono PCM. Dictation accepts recordings up to 1800 seconds at a time, and long audio can be processed in blocks (`chunk`, 6 seconds by default).
 - `Esc` dismisses the island. The island **Undo** button calls the same undo path as `dictate undo` (or `Ctrl+Alt+Z`). Pressing Undo twice within 1.8 seconds undoes two recent dictations if both exist.
 
@@ -59,7 +59,7 @@ The text is delivered by the selected **Insert method** on the Dictation page:
 - **Type** (`type`): types the text; useful where paste is blocked.
 - **Clipboard** (`clipboard`): copies the text so you can press `Ctrl+V` yourself.
 
-Other output switches are **Trailing space** (`trailing_space`), **Press Enter when done** (`submit`), and **Type while speaking** (`live_type`). With live typing, the island updates the partial text at the cursor through `/live/captions` and `/insert` every 800 ms, then replaces the live text with the final sentence.
+Other output switches are **Trailing space** (`trailing_space`), **Press Enter when done** (`submit`), and **Type while speaking** (`live_type`). With live typing, the island updates the partial text at the cursor through `/live/captions` and `/insert` every 500 ms, then replaces the live text with the final sentence.
 
 Language settings:
 
@@ -160,7 +160,7 @@ Vocabulary lives in `vocabulary.json` in the Murmur data folder. Replacements ar
 4. Keep **Let Murmur click and type in your apps** (`writer_actions`) off for pure writing; turn it on only when you also want desktop control and annotations.
 5. Press `Ctrl+Alt+M` in any app to start Murmur listening, then say your writing request and pause. You can also test requests on the AI Writer page under **Try it**, with **Insert at cursor** and **Copy**.
 
-The AI Writer context includes the active app name, selected text (up to 1800 characters), clipboard text (up to 800 characters when different from the selection), the last three dictations, preferred terms and phrases, the active window’s accessibility summary (when app actions are on), preferred tone, the request language, every language mixed into the request, the usual writing language, and saved task memory when resuming a task.
+The AI Writer context includes the active app name, selected text (up to 1800 characters), clipboard text (up to 800 characters when different from the selection), the last three dictations, preferred terms and phrases, the active window’s accessibility summary (when app actions are on), your saved instructions, preferred tone, the request language, every language mixed into the request, the usual writing language, and saved task memory when resuming a task.
 
 ### How a text result lands
 
@@ -199,7 +199,7 @@ Murmur recognises these task intents from cues in many languages: **Translate**,
 - Say **“stop listening”**, **“stop murmur”**, **“desliga o murmur”**, **“desliga murmur”** or **“desliga a escuta”** to close the companion session. You can also double-click the dot or press `Esc` twice to dismiss Murmur, the island and overlay. A single `Esc` closes the companion card when it is open.
 - A task finishes or stops and returns control instead of leaving the coordinator busy.
 
-Murmur calls one JSON tool per step (or a short array/batch). The tool result goes back to the model, the screen block is refreshed, and Murmur continues until it can answer in one short sentence. Limits per request are **16 steps**, **8 mutating actions** (click, type, key, click-at, drag, close window, write file, command) and **12 navigation actions** (scroll, open, focus window). A batch accepts at most **8** quick actions, and one model step can contain at most **4** calls.
+Murmur calls one JSON tool per step (or a short array/batch). The tool result goes back to the model, the screen block is refreshed, and Murmur continues until it can answer in one short sentence. Limits per request are **28 steps**, **24 mutating actions** (click, type, key, click-at, drag, close window, write file, command), **20 navigation actions** (scroll, open, focus window) and **60 seconds** of waits. A batch accepts at most **16** quick actions, and one model step can contain at most **4** calls.
 
 ### Screen Annotations
 
@@ -235,11 +235,11 @@ Browser content uses the same Windows accessibility tree as desktop apps. Murmur
 | `read_screen` | none | Reads the accessibility tree of the front window: title, focused control, text, scroll position and numbered controls like `#1 btn "Save"` or `#2 inp "Subject" val="Hi"`. | “Read this window.” |
 | `click_control` | `name` or `id` | Presses a button, link, tab or menu item by name or `#number`. Destructive names (Send, Submit, Delete, Pay, Buy, Close, Confirm, etc.) ask for confirmation first. | “Click Save.” / “Click Delete.” (asks first) |
 | `type_text` | `text` | Types up to 20 lines and 4,000 characters into the focused editable field. It refuses password fields and non-text focus. | “Type the meeting notes.” |
-| `press_key` | `keys` | Presses Tab, Shift+Tab, arrow keys, Page Up, Page Down, Home, End or Backspace. It never presses Enter, Delete or keyboard shortcuts. Use voice reflexes for Enter, Delete, Escape and page keys when a task is active. | “Press Tab.” |
+| `press_key` | `keys` | Presses any named key or combination with ctrl, alt, shift or win, such as Tab, arrows, Page Up, Page Down, Home, End, Backspace, Enter, Delete, Escape, F1-F12, letters and numbers, or ctrl+a and alt+tab. Unknown keys are refused with the supported list. | “Press Tab.” |
 | `click_at` | `x`, `y`, `button` (`left`/`right`), `count` (`1`/`2`) | Clicks a screen pixel point. It asks for confirmation unless the request explicitly asks to click there. | “Double-click at 500, 320.” |
 | `drag` | `x1`, `y1`, `x2`, `y2` | Drags between two screen points. It asks for confirmation unless the request explicitly asks for a drag. | “Drag from 200, 300 to 600, 300.” |
 | `scroll` | `direction` (`up`/`down`/`left`/`right`), `amount` 1–10 (default 3) | Scrolls the front window; amounts of 5 or more scroll one large page. | “Scroll down the page to the pricing section.” |
-| `batch` | `actions` array | Runs up to 8 quick actions in order: `click_control`, `type_text`, `press_key`, `click_at`, `drag`, `scroll`, `wait`, `focus_window`. It stops on a stop signal, an action failure, or an unexpected foreground window change. Nested batches are rejected. | “In the form, click Name, type Ana, click Email, type ana@example.com, and click Save.” |
+| `batch` | `actions` array | Runs up to 16 quick actions in order: `click_control`, `type_text`, `press_key`, `click_at`, `drag`, `scroll`, `wait`, `focus_window`. It stops on a stop signal, an action failure, or an unexpected foreground window change. Nested batches are rejected. | “In the form, click Name, type Ana, click Email, type ana@example.com, and click Save.” |
 | `wait` | `seconds` 0.5–5 | Waits briefly, waking every 50 ms to check for a stop. | “Wait a moment.” |
 | `plan` | `steps` | Stores a short plan of up to 8 steps in task memory. | “Plan the steps first.” |
 
@@ -248,7 +248,7 @@ Browser content uses the same Windows accessibility tree as desktop apps. Murmur
 Use `inspect_screen(question, region?, seconds_ago?)` when the accessibility tree is not enough: images, icons, charts, dialogs rendered on screen, or “where is…” questions.
 
 - `region` (optional, string `"x,y,width,height"` in screen pixels) limits the answer to one screen rectangle. `seconds_ago` (optional, 0 to 30) looks at a recent frame from the screen ring instead of the live screen. If the ring has no frame old enough, Murmur says so instead of guessing; it never takes a fresh GDI screenshot for a past time.
-- **Screen memory is off by default.** Turn on **Keep a short screen memory** in AI Writer settings (`screen_memory` in the config) to keep the last four frames of the front window in memory only. While it is off, no background frame capture runs and Murmur captures the screen only for a screen question you asked; `seconds_ago` older than live needs screen memory on. Nothing is written to disk.
+- **Screen memory is on by default.** Turn off **Keep a short screen memory** in AI Writer settings (`screen_memory` in the config) to capture the screen only when you ask a screen question. While it is on, Murmur keeps the last 30 frames of the front window in memory only; nothing is written to disk.
 - **Silent router**: the question decides the cheapest path. Control and location questions (“where is the Save button”, “what should I click”) use the accessibility tree from a 4-second cache (no screenshot). Text questions (“read the screen”, “what does the error say”) use Windows OCR on the changed part of the screen. Image, video, colour and picture questions use the screen vision model. One screenshot is reused from the ring buffer when the last frame is under 10 seconds old; GDI capture is only a fallback.
 - **Screen vision model on port `8178`**: loaded only when needed, from the AI Writer page (**Screen vision → See the screen in more detail — install**). It stays in memory while in use and unloads after 120 seconds idle, or at once when Murmur is busy with a task; the writer model on `8177` is not touched. Profiles pick themselves from RAM (`GlobalMemoryStatusEx`): under 8 GB uses UIA and OCR only; 8–16 GB recommends SmolVLM2 2.2B; 16 GB or more recommends Qwen2.5-VL 3B (Moondream 2 is also listed). The JSON state is at `GET /eyes/vision`; a download starts with `POST /eyes/vision/install` (body `{"id":"qwen25vl3b"}` is optional; 202 on start, 409 when a download is already running or RAM is under 8 GB).
 - **Set-of-Mark overlay**: before a vision request, Murmur draws high-contrast numbered markers (`[1]`, `[2]`, ...) on candidate regions found by UIA and Windows OCR. The markers exist only in the private image sent to the model; the user’s screen is not changed. The prompt lists each mark with its centre, and the model can answer with `click_mark(id=N)`. `click_mark(id)` clicks the centre of mark N from the latest `inspect_screen` for the same window (marks expire after 5 minutes).
@@ -429,8 +429,11 @@ The equivalent fields in `%APPDATA%\murmur\config.json` (or the file named by `D
 | `writer_command` | CLI command for `cli` (for example `claude` or a full quoted path). |
 | `writer_vision` | `auto`, `on` or `off`. Auto guesses support from the provider and model; On sends screenshots; Off uses Windows OCR. |
 | `writer_context_window` | `0` picks 4096 tokens for local models or 8192 for external providers. A value from 4096 to 1,000,000 overrides it. |
+| `writer_instructions` | Short rules added to every writer and Murmur request, up to 2000 characters. Empty adds nothing. |
+| `guide_mode` | Points at the control with a highlight without clicking, typing, opening or running anything. |
+| `skydive_mode` | Frontier mode: uses the chosen non-local provider for planning and screen questions. Needs a cloud provider; local mode is the default. |
 | `show_tips` | Shows short proactive help notes on screen (default `true`). Off keeps the screen quiet. |
-| `cursor_speed` | `normal` glides the pointer to each click in about 190 ms with ease-out; `fast` moves it in about 80 ms. The glide stops at once if you move the pointer yourself. |
+| `cursor_speed` | `deliberate` glides the pointer to each click in about 350 ms; `normal` glides in about 190 ms with ease-out; `fast` moves it in about 80 ms. The glide stops at once if you move the pointer yourself. |
 
 Each provider name in `PROVIDERS` is valid: `local`, `openai`, `openrouter`, `groq`, `together`, `deepseek`, `mistral`, `xai`, `moonshot`, `cerebras`, `fireworks`, `anthropic`, `gemini`, `ollama`, `lmstudio`, `localai`, `custom` and `cli`.
 
