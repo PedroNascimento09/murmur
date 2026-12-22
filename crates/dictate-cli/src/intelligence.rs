@@ -132,6 +132,32 @@ pub fn status() -> Value {
         .unwrap_or_else(|error| serde_json::json!({ "error": error }))
 }
 
+/// The status starts a Python process. The Cleanup page asks for it when it
+/// opens, so keep the answer for a moment.
+const STATUS_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+static STATUS: std::sync::Mutex<Option<(std::time::Instant, Value)>> = std::sync::Mutex::new(None);
+
+pub fn status_cached() -> Value {
+    if let Ok(cache) = STATUS.lock() {
+        if let Some((at, value)) = cache.as_ref() {
+            if at.elapsed() < STATUS_TTL {
+                return value.clone();
+            }
+        }
+    }
+    let value = status();
+    if let Ok(mut cache) = STATUS.lock() {
+        *cache = Some((std::time::Instant::now(), value.clone()));
+    }
+    value
+}
+
+pub fn forget_status() {
+    if let Ok(mut cache) = STATUS.lock() {
+        *cache = None;
+    }
+}
+
 /// The AI servers and agent tools on this computer that cleanup can use.
 pub fn discover() -> Value {
     crate::writer::provider::discover()

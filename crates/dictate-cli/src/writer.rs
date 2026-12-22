@@ -248,6 +248,21 @@ fn request_verb(words: &[&str]) -> Option<(usize, bool)> {
         "ja",
         "vai",
         "va",
+        "ah",
+        "eh",
+        "oh",
+        "oi",
+        "ola",
+        "ei",
+        "hey",
+        "hi",
+        "hello",
+        "ok",
+        "okay",
+        "bem",
+        "tipo",
+        "so",
+        "entao",
     ];
     for (index, word) in words.iter().enumerate().take(5) {
         if is_open_verb(word) {
@@ -293,7 +308,7 @@ fn fast_intent(request: &str) -> Option<Call> {
     ];
     const ARTICLES: &[&str] = &[
         "o", "a", "os", "as", "um", "uma", "the", "my", "meu", "minha", "no", "na", "em", "in",
-        "do", "da",
+        "do", "da", "me", "te", "lhe", "nos", "vos",
     ];
     const GENERIC: &[&str] = &[
         "isto", "esta", "este", "it", "janela", "window", "current", "atual", "tudo", "isso",
@@ -471,37 +486,71 @@ fn fast_web_intent(request: &str) -> Option<Call> {
     const CONNECTORS: &[&str] = &[
         "e", "and", "then", "depois", "apos", "mas", "but", "ou", "or",
     ];
-    let google = plain.iter().position(|word| word == "google")?;
-    let verb = plain
-        .iter()
-        .position(|word| VERBS.contains(&word.as_str()))?;
-    if plain[verb + 1..]
-        .iter()
-        .any(|word| CONNECTORS.contains(&word.as_str()))
-    {
-        return None;
-    }
     const PICTURES: &[&str] = &[
         "imagem", "imagens", "image", "images", "foto", "fotos", "photo", "photos",
     ];
     if plain.iter().any(|word| PICTURES.contains(&word.as_str())) {
         return None;
     }
+    let google = plain.iter().position(|word| word == "google");
+    let verb = plain.iter().position(|word| VERBS.contains(&word.as_str()));
     let mut query: Vec<&str> = Vec::new();
-    for (index, word) in words.iter().enumerate() {
-        if index <= verb || index == google {
-            continue;
-        }
-        if (index + 1 == google || index == google + 1)
-            && ["no", "na", "em", "on"].contains(&plain[index].as_str())
+    if let Some(verb) = verb {
+        if plain[verb + 1..]
+            .iter()
+            .any(|word| CONNECTORS.contains(&word.as_str()))
         {
-            continue;
+            return None;
         }
-        query.push(*word);
+        for (index, word) in words.iter().enumerate() {
+            if index <= verb || Some(index) == google {
+                continue;
+            }
+            if (Some(index + 1) == google || Some(index) == google.map(|at| at + 1))
+                && ["no", "na", "em", "on"].contains(&plain[index].as_str())
+            {
+                continue;
+            }
+            query.push(*word);
+        }
+    } else {
+        let page = plain
+            .iter()
+            .position(|word| ["pagina", "page"].contains(&word.as_str()))?;
+        if google.is_none()
+            && !plain[..page].iter().any(|word| {
+                [
+                    "abre", "abrir", "abra", "open", "mostra", "mostrar", "vai", "va", "go",
+                ]
+                .contains(&word.as_str())
+            })
+        {
+            return None;
+        }
+        if plain[page + 1..]
+            .iter()
+            .any(|word| CONNECTORS.contains(&word.as_str()))
+        {
+            return None;
+        }
+        const DROP: &[&str] = &[
+            "de", "do", "da", "dos", "das", "no", "na", "nos", "nas", "em", "on", "sobre", "about",
+            "the", "a", "o", "os", "as", "um", "uma", "com", "with", "por", "para", "for", "to",
+        ];
+        for (offset, word) in words[page + 1..].iter().enumerate() {
+            let index = page + 1 + offset;
+            if Some(index) == google || DROP.contains(&plain[index].as_str()) {
+                continue;
+            }
+            query.push(*word);
+        }
     }
+    const LEADING: &[&str] = &[
+        "por", "for", "de", "do", "da", "o", "a", "os", "as", "um", "uma", "the",
+    ];
     while let Some(first) = query.first() {
         let plain_first = crate::desktop::normalize(first);
-        if plain_first == "por" || plain_first == "for" {
+        if LEADING.contains(&plain_first.as_str()) {
             query.remove(0);
         } else {
             break;
@@ -513,6 +562,11 @@ fn fast_web_intent(request: &str) -> Option<Call> {
     let text = query.join(" ");
     if text.chars().count() > 120 {
         return None;
+    }
+    if let Ok(prepared) = crate::desktop::prepare_open(Some(&text), None, None) {
+        if !matches!(prepared.launch, crate::desktop::Launch::Search(_)) {
+            return None;
+        }
     }
     Some(Call {
         tool: Tool::Open,
@@ -537,13 +591,26 @@ fn simple_action_request(request: &str) -> bool {
 /// True when the request asks for text to be written at the cursor. Questions
 fn finish(output: String, acted: bool, worked: bool, failed: Option<String>) -> Turn {
     if !acted {
+        if let Some(error) = failed {
+            return Turn::Error(error);
+        }
         return Turn::Answer(output);
     }
     if !worked {
         if let Some(error) = failed {
             return Turn::Error(error);
         }
+        if claims_completion(&output) {
+            return Turn::Error(
+                "I could not complete that request with the available tools.".to_string(),
+            );
+        }
         return Turn::Answer(output);
+    }
+    if let Some(error) = &failed {
+        if claims_completion(&output) {
+            return Turn::Error(error.clone());
+        }
     }
     let text = if output.trim().is_empty() {
         "Done.".to_string()
@@ -809,7 +876,10 @@ fn run(
             _ => {}
         }
     }
-    let mode = route_intent(request, context, chat)?;
+    let mode = match fast_write(request) {
+        Some(mode) => mode,
+        None => route_intent(request, context, chat)?,
+    };
     if mode == Mode::Write {
         let task = detect(request);
         let system = system_prompt(task, context, false);
@@ -855,6 +925,84 @@ fn parse_mode(output: &str) -> Option<Mode> {
         (false, true) => Some(Mode::Write),
         _ => None,
     }
+}
+
+/// Clear writing requests go straight to the writer. A request that names a
+/// field, file, window or app can be an action, so it still goes to the router.
+fn fast_write(request: &str) -> Option<Mode> {
+    let text = crate::desktop::normalize(request);
+    let words: Vec<&str> = text.split(' ').filter(|word| !word.is_empty()).collect();
+    if words.len() < 2 {
+        return None;
+    }
+    const VERBS: &[&str] = &[
+        "escreve",
+        "escrever",
+        "redige",
+        "redigir",
+        "traduz",
+        "traduzir",
+        "corrige",
+        "corrigir",
+        "responde",
+        "responder",
+        "reescreve",
+        "reescrever",
+        "dita",
+        "ditar",
+        "write",
+        "draft",
+        "compose",
+        "rewrite",
+        "translate",
+        "summarize",
+        "reply",
+        "paraphrase",
+        "proofread",
+        "rephrase",
+    ];
+    const TARGETS: &[&str] = &[
+        "campo",
+        "caixa",
+        "janela",
+        "ficheiro",
+        "arquivo",
+        "pasta",
+        "app",
+        "apps",
+        "aplicacao",
+        "ecra",
+        "tela",
+        "chat",
+        "field",
+        "box",
+        "window",
+        "file",
+        "folder",
+        "screen",
+        "browser",
+        "pagina",
+        "documento",
+        "document",
+        "celula",
+        "cell",
+        "formulario",
+        "form",
+        "site",
+        "tab",
+        "aba",
+        "botao",
+        "button",
+        "menu",
+        "desktop",
+    ];
+    if !VERBS.contains(&words[0]) {
+        return None;
+    }
+    if words.iter().any(|word| TARGETS.contains(word)) {
+        return None;
+    }
+    Some(Mode::Write)
 }
 
 fn route_intent(request: &str, context: &Context, chat: &mut ChatFn<'_>) -> Result<Mode, String> {
@@ -928,8 +1076,20 @@ fn run_actions(
     if !app_key.trim().is_empty() {
         live.skill_hint = crate::skills::hint(&app_key, request).unwrap_or_default();
     }
-    let mut system = system_prompt(task, &live, true);
+    let mut fixed = live.clone();
+    fixed.screen.clear();
+    let system = system_prompt(task, &fixed, true);
+    const SCREEN_CHARS: usize = 2300;
     let mut turns: Vec<(String, String)> = vec![("user".to_string(), request.to_string())];
+    if !live.screen.trim().is_empty() {
+        turns.push((
+            "user".to_string(),
+            format!(
+                "Current screen:\n{}",
+                clip(live.screen.trim(), SCREEN_CHARS)
+            ),
+        ));
+    }
     if let Some(error) = fast_failure {
         turns.push((
             "user".to_string(),
@@ -939,6 +1099,8 @@ fn run_actions(
         ));
     }
     let mut state = RunState::new(context.window, request);
+    let mut plan_state = crate::task::TaskState::new(request);
+    let mut plan_warned = false;
     let mut actions = 0usize;
     let mut navigation = 0usize;
     let mut waited = 0.0f64;
@@ -951,6 +1113,7 @@ fn run_actions(
     let mut retried = false;
     let mut used_tool = false;
     let mut finish_retried = false;
+    let mut failures = 0usize;
     for _ in 0..MAX_STEPS {
         if !keep_going() {
             return Err("The writer stopped.".to_string());
@@ -1054,6 +1217,29 @@ fn run_actions(
             }
             return Ok(Turn::Answer(text));
         }
+        if !plan_warned
+            && plan_state.pending_steps() > 0
+            && calls.iter().any(|call| call.tool == Tool::Finish)
+        {
+            plan_warned = true;
+            let pending = plan_state.pending_steps();
+            let left: Vec<String> = plan_state
+                .steps
+                .iter()
+                .filter(|step| step.status == crate::task::StepStatus::Pending)
+                .map(|step| step.text.clone())
+                .collect();
+            turns.push(("assistant".to_string(), output.clone()));
+            turns.push((
+                "user".to_string(),
+                format!(
+                    "Tool result:
+Plan still has {pending} pending steps: {}. Do the next pending step now, or say what blocks it; finish only when every step is done or blocked.",
+                    left.join("; ")
+                ),
+            ));
+            continue;
+        }
         let signature = output.trim().to_string();
         if last_call.as_deref() == Some(signature.as_str()) {
             repeats += 1;
@@ -1100,10 +1286,15 @@ fn run_actions(
             && simple_action_request(request)
             && matches!(calls[0].tool, Tool::Open | Tool::CloseWindow);
         let mut results: Vec<String> = Vec::new();
+        let mut progress: Vec<String> = Vec::new();
+        let mut dragged = false;
+        let mut pressed = false;
+        let mut cleared = false;
         let mut screen_moved = false;
         let mut opened_page = false;
         let mut pending_done: Option<(String, &'static str)> = None;
         let mut final_text: Option<String> = None;
+        let mut give_up = false;
         for call in calls {
             if !keep_going() {
                 return Err("The writer stopped.".to_string());
@@ -1121,6 +1312,14 @@ fn run_actions(
                 break;
             }
             used_tool = true;
+            dragged |= call
+                .inner_calls()
+                .iter()
+                .any(|inner| inner.tool == Tool::Drag);
+            pressed |= call
+                .inner_calls()
+                .iter()
+                .any(|inner| inner.tool == Tool::PressKey);
             let wait = call.wait_seconds();
             if wait > 0.0 && waited + wait > MAX_WAIT {
                 results.push(format!(
@@ -1141,8 +1340,27 @@ fn run_actions(
                 opened_page = true;
             }
             hooks.step(&call.label());
-            match execute(&call, &mut state, keep_going) {
+            let outcome = execute(&call, &mut state, keep_going);
+            let entry = match &outcome {
+                Outcome::Reply(text) if call.is_acting() => {
+                    format!("{} -> {}", call.label(), clip(text, 60))
+                }
+                Outcome::Reply(_) => call.label(),
+                Outcome::Done { text, .. } => {
+                    format!("{} -> {}", call.label(), clip(text, 60))
+                }
+                Outcome::Failed(_) => format!("{} -> failed", call.label()),
+                Outcome::Plan(steps) => {
+                    format!("{} -> {} steps", call.label(), steps.len())
+                }
+                Outcome::Annotate(_) => format!("{} -> shown", call.label()),
+                Outcome::Cleared => format!("{} -> cleared", call.label()),
+                Outcome::Confirm(_) => call.label(),
+            };
+            progress.push(entry);
+            match outcome {
                 Outcome::Done { text, action } => {
+                    failures = 0;
                     if call.is_action() && failed.is_none() {
                         for inner in call.inner_calls() {
                             if let Some(item) =
@@ -1156,6 +1374,7 @@ fn run_actions(
                 }
                 Outcome::Confirm(text) => return Ok(Turn::Confirm(text)),
                 Outcome::Plan(steps) => {
+                    plan_state.plan(&steps);
                     hooks.plan(&steps);
                     results.push(format!(
                         "Plan recorded ({} steps): {}",
@@ -1164,8 +1383,13 @@ fn run_actions(
                     ));
                 }
                 Outcome::Reply(result) => {
+                    failures = 0;
+                    if result.starts_with("Cleared the ") {
+                        cleared = true;
+                    }
                     if call.is_action() {
                         hooks.action(&call.target(), call.action_name(), &result, true);
+                        plan_state.log_action(&call.target(), call.action_name(), &result, true);
                         worked = true;
                     }
                     if let Some(name) = state.fallback.take() {
@@ -1201,6 +1425,7 @@ fn run_actions(
                     results.push(result);
                 }
                 Outcome::Annotate(scene) => {
+                    failures = 0;
                     worked = true;
                     hooks.annotation(scene);
                     if let Some(name) = state.fallback.take() {
@@ -1214,6 +1439,7 @@ fn run_actions(
                     results.push("Shown on the screen. Nothing was pressed.".to_string());
                 }
                 Outcome::Cleared => {
+                    failures = 0;
                     worked = true;
                     hooks.clear_annotations();
                     results.push("Highlights and notes cleared.".to_string());
@@ -1221,6 +1447,7 @@ fn run_actions(
                 Outcome::Failed(result) => {
                     if call.is_action() {
                         hooks.action(&call.target(), call.action_name(), &result, false);
+                        plan_state.log_action(&call.target(), call.action_name(), &result, false);
                         worked = false;
                         if failed.is_none() {
                             failed = Some(result.clone());
@@ -1229,11 +1456,24 @@ fn run_actions(
                     state.fallback = None;
                     learned.clear();
                     results.push(result);
+                    failures += 1;
+                    if failures >= 3 {
+                        give_up = true;
+                        break;
+                    }
                 }
             }
             if !keep_going() {
                 return Err("The writer stopped.".to_string());
             }
+        }
+        if give_up {
+            turns.push(("assistant".to_string(), output));
+            turns.push((
+                "user".to_string(),
+                "Tool result:\nThe last three tools failed. Stop using tools and answer the person honestly with what is still missing.".to_string(),
+            ));
+            break;
         }
         if let Some(text) = final_text {
             let turn = finish(text, acted, worked, failed.clone());
@@ -1259,6 +1499,8 @@ fn run_actions(
             );
             return Ok(turn);
         }
+        let result = clip(&results.join("\n"), budget.result_limit);
+        let mut screen_update = String::new();
         if screen_moved {
             live.window = state.window;
             if live.window.is_some() {
@@ -1271,15 +1513,34 @@ fn run_actions(
                 .unwrap_or_default();
             if fresh != live.screen {
                 live.screen = fresh;
-                system = system_prompt(task, &live, true);
             }
         }
-        let result = clip(&results.join("\n"), budget.result_limit);
+        if state.window.is_some() && !live.screen.trim().is_empty() && result.chars().count() < 1600
+        {
+            screen_update = format!(
+                "\n\nCurrent screen:\n{}",
+                clip(live.screen.trim(), SCREEN_CHARS)
+            );
+        }
+        let mut hint = String::new();
+        let clearing = crate::screen::clear_requested(request);
+        if crate::screen::drag_requested(request) && !dragged && !clearing {
+            hint.push_str(" Now call drag(x1,y1,x2,y2) to draw or select near the centre of the Window area; x1 and x2 must differ and y1 and y2 must differ.");
+        }
+        if clearing && !pressed && !cleared {
+            hint.push_str(" To clear the field, call press_key(keys=\"ctrl+a\") then press_key(keys=\"backspace\"); do not call type_text with blank text.");
+        }
+        let done_steps = if progress.is_empty() {
+            String::new()
+        } else {
+            let start = progress.len().saturating_sub(8);
+            format!("\n\nSteps already done:\n{}", progress[start..].join("\n"))
+        };
         turns.push(("assistant".to_string(), output));
         turns.push((
             "user".to_string(),
             format!(
-                "Tool result:\n{result}\n\nIf the task still needs steps, call the next tool now; do not stop after one step. When every step is complete, call finish(text) with one short sentence about what actually happened. Never claim success before the needed tool ran."
+                "Tool result:\n{result}{screen_update}{done_steps}\n\nIf the task still needs steps, call the next tool now; do not stop after one step. When every step is complete, call finish(text) with one short sentence about what actually happened. Never claim success before the needed tool ran.{hint}"
             ),
         ));
     }
@@ -1375,640 +1636,4 @@ fn refs(turns: &[(String, String)], turn_budget: usize, keep_turns: usize) -> Ve
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        fast_click_intent, fast_intent, fast_web_intent, parse_mode, route_intent, write_with,
-        Gate, Mode, Tool, Turn, MAX_ACTIONS, MAX_STEPS, ROUTE_INTENT,
-    };
-    use crate::writer::Context;
-
-    fn feed(gate: &mut Gate, emissions: &mut Vec<String>, token: &str) {
-        let mut emit = |text: &str| emissions.push(text.to_string());
-        gate.push(token, &mut emit);
-    }
-
-    #[test]
-    fn plain_words_stream_as_soon_as_they_are_not_a_tool() {
-        let mut gate = Gate::new();
-        let mut emitted: Vec<String> = Vec::new();
-        feed(&mut gate, &mut emitted, "Ol");
-        assert_eq!(emitted.concat(), "Ol");
-        feed(&mut gate, &mut emitted, "a");
-        assert_eq!(emitted.concat(), "Ola");
-        feed(&mut gate, &mut emitted, " mundo");
-        assert_eq!(emitted.concat(), "Ola mundo");
-        assert!(!gate.looks_like_tool());
-    }
-
-    #[test]
-    fn a_leading_brace_is_held_until_the_call_is_known() {
-        let mut gate = Gate::new();
-        let mut emitted: Vec<String> = Vec::new();
-        feed(&mut gate, &mut emitted, "  ");
-        feed(&mut gate, &mut emitted, "{\"tool\":\"copy\",");
-        feed(&mut gate, &mut emitted, "\"args\":{\"text\":\"hi\"}}");
-        assert!(emitted.is_empty());
-        assert!(gate.looks_like_tool());
-        assert_eq!(gate.held.trim(), r#"{"tool":"copy","args":{"text":"hi"}}"#);
-    }
-
-    #[test]
-    fn a_tool_result_goes_back_to_the_model_and_the_final_text_streams() {
-        let mut calls = 0;
-        let mut emitted = String::new();
-        let turn = write_with(
-            "what is on the screen?",
-            &Context::default(),
-            &|| true,
-            |text| emitted.push_str(text),
-            |_| {},
-            |_system, turns, emit| {
-                calls += 1;
-                if calls == 1 {
-                    emit(r#"{"tool":"read_screen","args":{}}"#);
-                    Ok(r#"{"tool":"read_screen","args":{}}"#.to_string())
-                } else {
-                    assert!(turns
-                        .iter()
-                        .any(|(role, text)| *role == "user" && text.contains("Tool result")));
-                    emit("The window is empty.");
-                    Ok("The window is empty.".to_string())
-                }
-            },
-        )
-        .unwrap();
-        assert!(matches!(turn, Turn::Answer(text) if text == "The window is empty."));
-        assert!(emitted.is_empty());
-        assert_eq!(calls, 2);
-    }
-
-    #[test]
-    fn the_tool_loop_stops_after_the_step_limit_and_asks_for_a_plain_answer() {
-        let mut calls = 0;
-        let turn = write_with(
-            "look at the screen",
-            &Context::default(),
-            &|| true,
-            |_| {},
-            |_| {},
-            |_system, _turns, emit| {
-                calls += 1;
-                if calls <= MAX_STEPS {
-                    let call =
-                        serde_json::json!({"tool": "recent_dictations", "args": {"limit": calls}})
-                            .to_string();
-                    emit(&call);
-                    Ok(call)
-                } else {
-                    emit("I could not read the screen.");
-                    Ok("I could not read the screen.".to_string())
-                }
-            },
-        )
-        .unwrap();
-        assert_eq!(calls, MAX_STEPS + 1);
-        assert!(matches!(turn, Turn::Answer(text) if text.contains("could not")));
-    }
-
-    #[test]
-    fn two_calls_in_one_answer_run_in_order_and_report_together() {
-        let mut calls = 0;
-        let mut seen = String::new();
-        let turn = write_with(
-            "look twice",
-            &Context::default(),
-            &|| true,
-            |_| {},
-            |_| {},
-            |_system, turns, emit| {
-                calls += 1;
-                if calls == 1 {
-                    emit(r#"{"tool":"read_screen","args":{}},{"tool":"read_screen","args":{}}"#);
-                    Ok(
-                        r#"{"tool":"read_screen","args":{}},{"tool":"read_screen","args":{}}"#
-                            .to_string(),
-                    )
-                } else {
-                    seen = turns
-                        .iter()
-                        .filter(|(role, _)| *role == "user")
-                        .map(|(_, text)| *text)
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    emit("Done.");
-                    Ok("Done.".to_string())
-                }
-            },
-        )
-        .unwrap();
-        assert_eq!(calls, 2);
-        assert_eq!(seen.matches("no window").count(), 2);
-        assert!(matches!(turn, Turn::Answer(text) if text == "Done."));
-    }
-
-    #[test]
-    fn the_action_budget_stops_a_third_action_and_asks_for_the_answer() {
-        let mut calls = 0;
-        let mut seen: Vec<String> = Vec::new();
-        let turn = write_with(
-            "press things",
-            &Context::default(),
-            &|| true,
-            |_| {},
-            |_| {},
-            |_system, turns, emit| {
-                calls += 1;
-                if calls <= MAX_ACTIONS + 1 {
-                    let call =
-                        format!(r#"{{"tool":"click_control","args":{{"name":"Reply {calls}"}}}}"#);
-                    emit(&call);
-                    Ok(call)
-                } else {
-                    seen = turns.iter().map(|(_, text)| text.to_string()).collect();
-                    emit("Stopped.");
-                    Ok("Stopped.".to_string())
-                }
-            },
-        )
-        .unwrap();
-        assert_eq!(calls, MAX_ACTIONS + 2);
-        assert!(seen.iter().any(|text| text.contains("limit")));
-        assert!(matches!(turn, Turn::Error(text) if !text.is_empty()));
-    }
-
-    #[test]
-    fn a_repeated_tool_call_is_not_run_forever() {
-        let mut calls = 0;
-        let mut seen: Vec<String> = Vec::new();
-        let turn = write_with(
-            "look at the screen",
-            &Context::default(),
-            &|| true,
-            |_| {},
-            |_| {},
-            |_system, turns, emit| {
-                calls += 1;
-                if calls <= 3 {
-                    emit(r#"{"tool":"read_screen","args":{}}"#);
-                    Ok(r#"{"tool":"read_screen","args":{}}"#.to_string())
-                } else {
-                    seen = turns.iter().map(|(_, text)| text.to_string()).collect();
-                    emit("The window is empty.");
-                    Ok("The window is empty.".to_string())
-                }
-            },
-        )
-        .unwrap();
-        assert_eq!(calls, 4);
-        assert!(seen.iter().any(|text| text.contains("same tool call")));
-        assert!(matches!(turn, Turn::Answer(text) if text == "The window is empty."));
-    }
-
-    #[test]
-    fn a_failed_action_is_reported_as_an_error_instead_of_done() {
-        let mut calls = 0;
-        let mut emitted = String::new();
-        let turn = write_with(
-            "press reply",
-            &Context::default(),
-            &|| true,
-            |text| emitted.push_str(text),
-            |_| {},
-            |_system, _turns, emit| {
-                calls += 1;
-                if calls == 1 {
-                    let call = r#"{"tool":"click_control","args":{"name":"Reply"}}"#;
-                    emit(call);
-                    Ok(call.to_string())
-                } else {
-                    Ok("I could not press Reply.".to_string())
-                }
-            },
-        )
-        .unwrap();
-        assert_eq!(calls, 2);
-        assert!(emitted.is_empty());
-        assert!(matches!(turn, Turn::Error(text) if !text.is_empty()));
-    }
-
-    #[test]
-    fn invalid_json_that_starts_with_a_brace_is_retried_once() {
-        let mut calls = 0;
-        let mut emitted = String::new();
-        let mut saw_retry = false;
-        let turn = write_with(
-            "what is on the screen?",
-            &Context::default(),
-            &|| true,
-            |text| emitted.push_str(text),
-            |_| {},
-            |_system, turns, emit| {
-                calls += 1;
-                if calls == 1 {
-                    let bad = r#"{"tool":"read_screen","args":"#;
-                    emit(bad);
-                    Ok(bad.to_string())
-                } else {
-                    saw_retry = turns
-                        .iter()
-                        .any(|(role, text)| *role == "user" && text.contains("not valid JSON"));
-                    emit("I could not read the screen.");
-                    Ok("I could not read the screen.".to_string())
-                }
-            },
-        )
-        .unwrap();
-        assert_eq!(calls, 2);
-        assert!(saw_retry);
-        assert!(emitted.is_empty());
-        assert!(matches!(turn, Turn::Answer(text) if text == "I could not read the screen."));
-    }
-
-    #[test]
-    fn simple_open_close_requests_skip_the_model() {
-        let open = fast_intent("Abre o bloco de notas").expect("open intent");
-        assert_eq!(open.tool, Tool::Open);
-        assert_eq!(open.args["app"], "bloco de notas");
-        let close = fast_intent("Fecha o bloco de notas").expect("close intent");
-        assert_eq!(close.tool, Tool::CloseWindow);
-        assert_eq!(close.args["name"], "bloco de notas");
-        let generic = fast_intent("fecha isto").expect("close front intent");
-        assert_eq!(generic.tool, Tool::CloseWindow);
-        assert!(generic.args.get("name").is_none());
-        assert!(fast_intent("Abre o bloco de notas e escreve olá").is_none());
-        assert!(fast_intent("fecha a porta").is_none());
-        assert!(fast_intent("fecha a aba do browser").is_some());
-        assert!(fast_intent("Abre um poema sobre o mar").is_none());
-        assert!(fast_intent("open a poem about the sea").is_none());
-        assert!(fast_intent("what is on the screen?").is_none());
-        let click = fast_click_intent("Clica no ponto 200, 200").expect("click intent");
-        assert_eq!(click.tool, Tool::ClickAt);
-        assert_eq!(click.args["x"], 200);
-        assert_eq!(click.args["y"], 200);
-        assert!(click.args.get("count").is_none());
-        let double = fast_click_intent("Duplo clique em 300 400").expect("double click");
-        assert_eq!(double.args["x"], 300);
-        assert_eq!(double.args["count"], 2);
-        let right = fast_click_intent("Clica com o botão direito em 100 200").expect("right click");
-        assert_eq!(right.args["button"], "right");
-        assert!(fast_click_intent("Abre o bloco de notas").is_none());
-        assert!(fast_intent("Não abre o bloco de notas").is_none());
-        assert!(fast_intent("do not open notepad").is_none());
-        assert!(fast_intent("Abriste o bloco de notas?").is_none());
-        assert!(fast_intent("Fechaste o bloco de notas?").is_none());
-        assert!(fast_intent("Executa ipconfig").is_none());
-        assert!(fast_intent("run ipconfig").is_none());
-        assert!(fast_intent("Abre o website").is_none());
-        assert!(fast_click_intent("Não clica em 200, 200").is_none());
-        assert!(fast_web_intent("Não pesquisa gatos no google").is_none());
-    }
-
-    #[test]
-    fn polite_requests_and_google_searches_skip_the_model() {
-        let polite = fast_intent("Quero que abras o bloco de notas.").expect("polite open");
-        assert_eq!(polite.tool, Tool::Open);
-        assert_eq!(polite.args["app"], "bloco de notas");
-        let fix = fast_intent("Não abriste o bloco de notas.").expect("open after complaint");
-        assert_eq!(fix.tool, Tool::Open);
-        assert_eq!(fix.args["app"], "bloco de notas");
-        let please = fast_intent("Podes abrir a calculadora, por favor?").expect("please open");
-        assert_eq!(please.args["app"], "calculadora");
-        let search =
-            fast_web_intent("Vai ao Google e pesquisa paisagens portuguesas.").expect("web open");
-        assert_eq!(search.tool, Tool::Open);
-        assert_eq!(
-            search.args["url"],
-            "https://www.google.com/search?q=paisagens+portuguesas"
-        );
-        let with_google = fast_web_intent("Pesquisa notícias de hoje no Google").expect("search");
-        assert_eq!(
-            with_google.args["url"],
-            "https://www.google.com/search?q=not%C3%ADcias+de+hoje"
-        );
-        let leading = fast_web_intent("Procura no google gatos fofos").expect("search first");
-        assert_eq!(
-            leading.args["url"],
-            "https://www.google.com/search?q=gatos+fofos"
-        );
-        assert!(fast_web_intent("Abre o bloco de notas e escreve olá").is_none());
-        assert!(fast_web_intent("pesquisa gatos no google e abre o bloco de notas").is_none());
-        assert!(fast_web_intent("Pesquisa imagens de gatos no Google").is_none());
-        let click = fast_click_intent("Por favor clica em 200, 200").expect("polite click");
-        assert_eq!(click.tool, Tool::ClickAt);
-    }
-
-    #[test]
-    fn a_failed_fast_action_falls_back_to_the_model() {
-        struct Quiet;
-        impl super::Hooks for Quiet {}
-        let mut hooks = Quiet;
-        let mut calls = 0usize;
-        let mut chat = |system: &str, _turns: &[(&str, &str)], _emit: &mut dyn FnMut(&str)| {
-            if system == ROUTE_INTENT {
-                return Ok("{\"mode\":\"act\"}".to_string());
-            }
-            calls += 1;
-            Ok("I could not open the calculator.".to_string())
-        };
-        let mut execute =
-            |_call: &super::Call, _state: &mut super::RunState, _keep: &dyn Fn() -> bool| {
-                super::Outcome::Failed("no shortcut".to_string())
-            };
-        let turn = super::write_run(
-            "Abre o bloco de notas",
-            &Context::default(),
-            &|| true,
-            &mut hooks,
-            &mut chat,
-            &mut execute,
-        )
-        .unwrap();
-        assert!(calls >= 1);
-        assert!(matches!(turn, Turn::Answer(text) if text.contains("could not open")));
-    }
-
-    #[test]
-    fn the_wait_budget_refuses_extra_waits_and_tells_the_model() {
-        struct Quiet;
-        impl super::Hooks for Quiet {}
-        let mut hooks = Quiet;
-        let mut calls = 0usize;
-        let mut saw_limit = false;
-        let mut chat = |system: &str, turns: &[(&str, &str)], emit: &mut dyn FnMut(&str)| {
-            if system == ROUTE_INTENT {
-                return Ok("{\"mode\":\"act\"}".to_string());
-            }
-            calls += 1;
-            if calls <= 2 {
-                let count = if calls == 1 { 8 } else { 7 };
-                let call = serde_json::json!({
-                    "tool": "batch",
-                    "actions": (0..count)
-                        .map(|_| serde_json::json!({"tool": "wait", "seconds": 5}))
-                        .collect::<Vec<_>>()
-                })
-                .to_string();
-                emit(&call);
-                Ok(call)
-            } else {
-                saw_limit = turns
-                    .iter()
-                    .any(|(_, text)| text.contains("60-second wait limit"));
-                Ok("I did not wait.".to_string())
-            }
-        };
-        let mut executed = 0usize;
-        let mut execute =
-            |_call: &super::Call, _state: &mut super::RunState, _keep: &dyn Fn() -> bool| {
-                executed += 1;
-                super::Outcome::Reply("Waited.".to_string())
-            };
-        let turn = super::write_run(
-            "wait a long time",
-            &Context::default(),
-            &|| true,
-            &mut hooks,
-            &mut chat,
-            &mut execute,
-        )
-        .unwrap();
-        assert_eq!(executed, 1);
-        assert!(saw_limit);
-        assert_eq!(calls, 3);
-        assert!(matches!(turn, Turn::Answer(text) if text == "I did not wait."));
-    }
-
-    #[test]
-    fn a_done_result_mid_batch_still_runs_the_remaining_calls() {
-        struct Quiet;
-        impl super::Hooks for Quiet {}
-        let mut hooks = Quiet;
-        let mut calls = 0usize;
-        let mut chat = |system: &str, _turns: &[(&str, &str)], emit: &mut dyn FnMut(&str)| {
-            if system == ROUTE_INTENT {
-                return Ok("{\"mode\":\"act\"}".to_string());
-            }
-            calls += 1;
-            let call = r#"{"tool":"read_screen","args":{}},{"tool":"read_screen","args":{}}"#;
-            emit(call);
-            Ok(call.to_string())
-        };
-        let mut executed = 0usize;
-        let mut execute =
-            |_call: &super::Call, _state: &mut super::RunState, _keep: &dyn Fn() -> bool| {
-                executed += 1;
-                if executed == 1 {
-                    super::Outcome::Done {
-                        text: "Saved to notes.".to_string(),
-                        action: "note",
-                    }
-                } else {
-                    super::Outcome::Reply("second ran".to_string())
-                }
-            };
-        let turn = super::write_run(
-            "save this",
-            &Context::default(),
-            &|| true,
-            &mut hooks,
-            &mut chat,
-            &mut execute,
-        )
-        .unwrap();
-        assert_eq!(calls, 1);
-        assert_eq!(executed, 2);
-        assert!(matches!(turn, Turn::Done { text, .. } if text == "Saved to notes."));
-    }
-
-    #[test]
-    fn a_plain_answer_to_an_action_request_is_retried_once() {
-        let mut calls = 0;
-        let mut emitted = String::new();
-        let mut guided = false;
-        let turn = write_with(
-            "Quero que abras o bloco de notas e escrevas olá",
-            &Context::default(),
-            &|| true,
-            |text| emitted.push_str(text),
-            |_| {},
-            |_system, turns, _emit| {
-                calls += 1;
-                if calls == 1 {
-                    Ok("Done.".to_string())
-                } else {
-                    guided = turns
-                        .iter()
-                        .any(|(role, text)| *role == "user" && text.contains("one tool call"));
-                    Ok("I could not open it.".to_string())
-                }
-            },
-        )
-        .unwrap();
-        assert_eq!(calls, 2);
-        assert!(guided);
-        assert!(emitted.is_empty());
-        assert!(matches!(turn, Turn::Answer(text) if text == "I could not open it."));
-    }
-
-    #[test]
-    fn short_unknown_app_names_open_without_the_model() {
-        let figma = fast_intent("Abre o figma").expect("unknown short app");
-        assert_eq!(figma.tool, Tool::Open);
-        assert_eq!(figma.args["app"], "figma");
-        let code = fast_intent("abre o visual studio code").expect("three word app");
-        assert_eq!(code.tool, Tool::Open);
-        assert!(fast_intent("Abre o poema").is_none());
-        assert!(fast_intent("abre uma historia").is_none());
-        assert!(fast_intent("Abre um poema sobre o mar").is_none());
-    }
-
-    #[test]
-    fn the_screen_block_is_refreshed_in_the_prompt_after_an_action() {
-        struct Quiet;
-        impl super::Hooks for Quiet {}
-        let context = Context {
-            window: None,
-            screen: "Window: Old\nControls:\n#1 btn \"Gone\"".to_string(),
-            ..Context::default()
-        };
-        let mut systems: Vec<String> = Vec::new();
-        let mut calls = 0usize;
-        let mut hooks = Quiet;
-        let mut chat = |system: &str, _turns: &[(&str, &str)], emit: &mut dyn FnMut(&str)| {
-            if system == ROUTE_INTENT {
-                return Ok("{\"mode\":\"act\"}".to_string());
-            }
-            calls += 1;
-            systems.push(system.to_string());
-            if calls == 1 {
-                let call = r#"{"tool":"open","app":"notepad"}"#;
-                emit(call);
-                Ok(call.to_string())
-            } else {
-                Ok("Finished.".to_string())
-            }
-        };
-        let mut execute =
-            |_call: &super::Call, state: &mut super::RunState, _keep: &dyn Fn() -> bool| {
-                state.window = None;
-                super::Outcome::Reply("Opened Notepad.".to_string())
-            };
-        let turn = super::write_run(
-            "Open notepad and type hello",
-            &context,
-            &|| true,
-            &mut hooks,
-            &mut chat,
-            &mut execute,
-        )
-        .unwrap();
-        assert_eq!(systems.len(), 2);
-        assert!(systems[0].contains("Gone"));
-        assert!(
-            !systems[1].contains("Gone"),
-            "stale screen stayed in prompt"
-        );
-        assert!(matches!(turn, Turn::Done { text, .. } if text == "Finished."));
-    }
-
-    #[test]
-    fn the_mode_router_reads_json_and_a_plain_mode_answer() {
-        assert_eq!(parse_mode("{\"mode\":\"act\"}"), Some(Mode::Act));
-        assert_eq!(parse_mode("{\"mode\":\"write\"}"), Some(Mode::Write));
-        assert_eq!(parse_mode(" mode: \"write\" "), Some(Mode::Write));
-        assert_eq!(parse_mode("I am not sure"), None);
-    }
-
-    #[test]
-    fn the_model_router_sends_clearing_notepad_to_actions_and_poems_to_writing() {
-        struct Quiet;
-        impl super::Hooks for Quiet {}
-        let mut hooks = Quiet;
-        let mut route_calls = 0usize;
-        let mut router = |system: &str, turns: &[(&str, &str)], _emit: &mut dyn FnMut(&str)| {
-            if system == ROUTE_INTENT {
-                route_calls += 1;
-                assert!(turns[0].1.contains("limpa-me o bloco de notas"));
-                return Ok("{\"mode\":\"act\"}".to_string());
-            }
-            let call = r#"{"tool":"finish","text":"Done."}"#;
-            Ok(call.to_string())
-        };
-        let mut execute =
-            |_call: &super::Call, _state: &mut super::RunState, _keep: &dyn Fn() -> bool| {
-                super::Outcome::Reply("unexpected".to_string())
-            };
-        let turn = super::write_run(
-            "limpa-me o bloco de notas",
-            &Context::default(),
-            &|| true,
-            &mut hooks,
-            &mut router,
-            &mut execute,
-        )
-        .unwrap();
-        assert_eq!(route_calls, 1);
-        assert!(!matches!(turn, Turn::Written(_)));
-        assert!(matches!(turn, Turn::Error(_)));
-
-        let mut route_calls = 0usize;
-        let context = Context::default();
-        let mut writer = |system: &str, _turns: &[(&str, &str)], emit: &mut dyn FnMut(&str)| {
-            if system == ROUTE_INTENT {
-                route_calls += 1;
-                return Ok("{\"mode\":\"write\"}".to_string());
-            }
-            emit("Poema ");
-            emit("novo");
-            Ok("Poema novo".to_string())
-        };
-        let mut execute =
-            |_call: &super::Call, _state: &mut super::RunState, _keep: &dyn Fn() -> bool| {
-                super::Outcome::Reply("unexpected".to_string())
-            };
-        let turn = super::write_run(
-            "Escreve um poema sobre o mar",
-            &context,
-            &|| true,
-            &mut hooks,
-            &mut writer,
-            &mut execute,
-        )
-        .unwrap();
-        assert_eq!(route_calls, 1);
-        assert!(matches!(turn, Turn::Written(text) if text == "Poema novo"));
-    }
-
-    #[test]
-    fn finish_without_any_tool_never_returns_done() {
-        let mut calls = 0usize;
-        let turn = write_with(
-            "limpa-me o bloco de notas",
-            &Context::default(),
-            &|| true,
-            |_| {},
-            |_| {},
-            |_system, _turns, _emit| {
-                calls += 1;
-                Ok("{\"tool\":\"finish\",\"text\":\"Done.\"}".to_string())
-            },
-        )
-        .unwrap();
-        assert_eq!(calls, 2);
-        assert!(matches!(turn, Turn::Error(_)));
-    }
-
-    #[test]
-    fn route_intent_uses_an_act_fallback_when_the_router_replies_with_nonsense() {
-        let mut calls = 0usize;
-        let mut chat = |system: &str, _turns: &[(&str, &str)], _emit: &mut dyn FnMut(&str)| {
-            assert_eq!(system, ROUTE_INTENT);
-            calls += 1;
-            Ok("hmm".to_string())
-        };
-        let mode =
-            route_intent("limpa-me o bloco de notas", &Context::default(), &mut chat).unwrap();
-        assert_eq!(mode, Mode::Act);
-        assert_eq!(calls, 2);
-    }
-}
+mod tests;

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#![allow(dead_code)]
 const NOTE_LIMIT: usize = 4000;
 const COPY_LIMIT: usize = 20_000;
 const QUERY_LIMIT: usize = 200;
@@ -7,7 +6,7 @@ const ENTRY_CHARS: usize = 240;
 const LIST_DEFAULT: usize = 5;
 const LIST_MAX: usize = 10;
 const CALLS_PER_STEP: usize = 4;
-const BATCH_MAX: usize = 8;
+const BATCH_MAX: usize = 16;
 const NOTE_TITLE_CHARS: usize = 80;
 const NOTE_LINE_CHARS: usize = 220;
 const NOTE_LINES_MAX: usize = 12;
@@ -57,6 +56,10 @@ pub struct RunState {
     /// Set by a tool that reached its target through the OCR fallback, so
     /// the loop can log the action as `ocr_fallback`.
     pub fallback: Option<&'static str>,
+    /// True inside a batch: clicks skip the screen settle between actions
+    /// (only the batch foreground check runs), so a batch does not pay one
+    /// visual wait per action like a chain of single calls does.
+    pub batching: bool,
 }
 
 impl RunState {
@@ -65,6 +68,7 @@ impl RunState {
             window,
             request: request.to_string(),
             fallback: None,
+            batching: false,
         }
     }
 }
@@ -76,12 +80,14 @@ fn background_mode(request: &str) -> bool {
 fn verify_click(
     state: &mut RunState,
     window: usize,
-    reference: &str,
     name: &str,
     done: String,
     mark: &crate::eyes::Mark,
     region: Option<crate::screen::Rect>,
 ) -> Outcome {
+    if state.batching {
+        return Outcome::Reply(done);
+    }
     let settling = crate::screen::navigation_target(window, name);
     let visual = if settling {
         crate::eyes::settled_quiet(mark, region, 250, 2_500)
@@ -107,7 +113,7 @@ fn verify_click(
             "{done} The click showed no change, so Enter was pressed and the screen changed."
         ));
     }
-    if let Some(outcome) = ocr_click(state, window, reference) {
+    if let Some(outcome) = ocr_click(state, window, name) {
         return match outcome {
             Outcome::Reply(text) => {
                 Outcome::Reply(format!("{done} The click showed no change; {text}"))
@@ -128,6 +134,12 @@ fn ocr_click(state: &mut RunState, window: usize, reference: &str) -> Option<Out
     let mark = crate::eyes::mark(window);
     match crate::screen::click_now(window, x, y, false, 1) {
         Ok(done) => {
+            if state.batching {
+                state.fallback = Some("ocr_fallback");
+                return Some(Outcome::Reply(format!(
+                    "{done} (found by its text on screen after the control tree missed it)"
+                )));
+            }
             let visual = crate::eyes::settled(&mark, Some(rect), 160);
             if visual.opened {
                 let modal = crate::insert::foreground()
@@ -164,6 +176,7 @@ pub enum Outcome {
 }
 
 impl Call {
+    #[cfg(test)]
     pub(crate) fn parse(output: &str) -> Option<Call> {
         let body = plain_json(output);
         if !body.starts_with('{') {
@@ -227,15 +240,16 @@ impl Call {
         call_from(value)
     }
 
-    pub fn is_batch(&self) -> bool {
-        self.tool == Tool::Batch
-    }
-
     pub fn inner_calls(&self) -> Vec<Call> {
         if self.tool != Tool::Batch {
             return vec![self.clone()];
         }
         batch_actions(&self.args).unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub fn is_batch(&self) -> bool {
+        self.tool == Tool::Batch
     }
 
     pub fn action_count(&self) -> usize {
@@ -551,6 +565,29 @@ impl Call {
     }
 
     pub fn execute(&self, state: &mut RunState, keep_going: &dyn Fn() -> bool) -> Outcome {
+        if crate::config::load().guide_mode && self.is_action() {
+            match self.tool {
+                Tool::ClickControl | Tool::ClickAt | Tool::ClickMark => {
+                    if let Some(reference) = control_reference(&self.args) {
+                        if let Some(window) = state.window {
+                            if crate::screen::allowed() {
+                                if let Ok((rect, control)) =
+                                    crate::screen::locate(window, &reference)
+                                {
+                                    let label = annotation_label(&control);
+                                    return Outcome::Annotate(serde_json::json!({
+                                        "x": rect.x, "y": rect.y, "width": rect.width,
+                                        "height": rect.height, "label": label, "shape": "circle",
+                                    }));
+                                }
+                            }
+                        }
+                    }
+                    return Outcome::Reply(guide_blocked(&self.label()));
+                }
+                _ => return Outcome::Reply(guide_blocked(&self.label())),
+            }
+        }
         match self.tool {
             Tool::SaveNote => match text_arg(&self.args, "text") {
                 Some(text) if text.chars().count() <= NOTE_LIMIT => match crate::notes::add(text) {
@@ -604,36 +641,50 @@ impl Call {
             Tool::ClickControl => match control_reference(&self.args) {
                 Some(reference) => match state.window {
                     Some(window) if crate::screen::allowed() => {
-                        if crate::screen::sparse(window) {
+                        let by_id = reference.trim().starts_with('#');
+                        if !by_id && crate::screen::sparse(window) {
                             if let Some(outcome) = ocr_click(state, window, &reference) {
                                 return outcome;
                             }
                         }
-                        let name = match crate::screen::resolved_name(window, &reference) {
-                            Ok(name) => name,
+                        let control = match crate::screen::control_of(window, &reference) {
+                            Ok(control) => control,
                             Err(error) => {
+                                if by_id || error.starts_with("More than one") {
+                                    return Outcome::Failed(error);
+                                }
                                 return ocr_click(state, window, &reference)
                                     .unwrap_or(Outcome::Failed(error));
                             }
                         };
+                        let name = control.name.clone();
+                        if let Some(app) = crate::insert::app_of_window(window) {
+                            if crate::desktop::browser_app(&app) {
+                                if let Some(reason) =
+                                    browser_chrome_refusal(&state.request, &control.kind, &name)
+                                {
+                                    return Outcome::Failed(reason);
+                                }
+                            }
+                        }
                         if crate::screen::is_destructive(&name) {
-                            return match crate::screen::ask(window, &name) {
+                            return match crate::screen::ask(window, &reference) {
                                 Ok(text) => Outcome::Confirm(text),
                                 Err(error) => Outcome::Failed(error),
                             };
                         }
-                        let region = crate::screen::rect(window, &name).ok();
+                        let region = crate::screen::rect(window, &reference).ok();
                         let mark = crate::eyes::mark(window);
                         let silent = background_mode(&state.request);
                         let clicked = if silent {
-                            crate::screen::click_with(window, &name, true)
+                            crate::screen::click_with(window, &reference, true)
                         } else {
-                            crate::screen::click(window, &name)
+                            crate::screen::click(window, &reference)
                         };
                         match clicked {
                             Ok(done) => {
                                 let region =
-                                    region.or_else(|| crate::screen::rect(window, &name).ok());
+                                    region.or_else(|| crate::screen::rect(window, &reference).ok());
                                 if !silent {
                                     if let Some(rect) = region {
                                         let x = rect.x + rect.width / 2;
@@ -651,10 +702,25 @@ impl Call {
                                         }
                                     }
                                 }
-                                verify_click(state, window, &reference, &name, done, &mark, region)
+                                if !crate::screen::window_open(window) {
+                                    state.window = crate::insert::foreground()
+                                        .ok()
+                                        .map(|(handle, _)| handle)
+                                        .filter(|handle| {
+                                            *handle != 0 && !crate::screen::own_window(*handle)
+                                        });
+                                    return Outcome::Reply(done);
+                                }
+                                verify_click(state, window, &name, done, &mark, region)
                             }
-                            Err(error) => ocr_click(state, window, &reference)
-                                .unwrap_or(Outcome::Failed(error)),
+                            Err(error) => {
+                                if by_id {
+                                    Outcome::Failed(error)
+                                } else {
+                                    ocr_click(state, window, &reference)
+                                        .unwrap_or(Outcome::Failed(error))
+                                }
+                            }
                         }
                     }
                     Some(_) => Outcome::Failed(crate::screen::OFF.to_string()),
@@ -667,7 +733,35 @@ impl Call {
             Tool::TypeText => match text_arg(&self.args, "text") {
                 Some(text) => match state.window {
                     Some(window) if crate::screen::allowed() => {
-                        let silent = background_mode(&state.request);
+                        let request = state.request.clone();
+                        if crate::screen::delete_requested(&request)
+                            && !crate::screen::write_requested(&request)
+                        {
+                            return match crate::screen::clear_text(window) {
+                                Ok(done) => Outcome::Reply(done),
+                                Err(error) => Outcome::Failed(format!(
+                                    "The person asked to delete the text, not to type new text. {error} To clear it, call click_control on the text area, then press_key(keys=\"ctrl+a\") then press_key(keys=\"backspace\")."
+                                )),
+                            };
+                        }
+                        let silent = background_mode(&request);
+                        let focus = if silent || crate::screen::editable_focused(window) {
+                            None
+                        } else {
+                            match crate::screen::focus_editable(window) {
+                                Ok(note) => note,
+                                Err(error) => return Outcome::Failed(error),
+                            }
+                        };
+                        let navigate = !silent
+                            && crate::screen::focused_control(window)
+                                .as_ref()
+                                .is_some_and(crate::screen::is_navigation_field)
+                            && crate::screen::navigate_requested(&request);
+                        let mark = navigate.then(|| crate::eyes::mark(window));
+                        if navigate {
+                            let _ = crate::screen::press_key(window, "ctrl+a");
+                        }
                         let typed = if silent {
                             crate::screen::type_text_with(window, text, true)
                         } else {
@@ -676,7 +770,28 @@ impl Call {
                         match typed {
                             Ok(done) => {
                                 crate::task_undo::record(crate::task_undo::Step::Text { window });
-                                Outcome::Reply(done)
+                                let done = match focus {
+                                    Some(note) => format!("{done} {note}"),
+                                    None => done,
+                                };
+                                if navigate {
+                                    match crate::screen::press_key(window, "enter") {
+                                        Ok(_) => {
+                                            if let Some(mark) = mark.as_ref() {
+                                                let _ =
+                                                    crate::eyes::settled_quiet(mark, None, 180, 1500);
+                                            }
+                                            Outcome::Reply(format!(
+                                                "{done} Pressed Enter to search or open it."
+                                            ))
+                                        }
+                                        Err(error) => Outcome::Failed(format!(
+                                            "{done} The text was typed, but Enter could not be pressed: {error}"
+                                        )),
+                                    }
+                                } else {
+                                    Outcome::Reply(done)
+                                }
                             }
                             Err(error) => Outcome::Failed(error),
                         }
@@ -684,11 +799,50 @@ impl Call {
                     Some(_) => Outcome::Failed(crate::screen::OFF.to_string()),
                     None => Outcome::Failed(crate::screen::NO_WINDOW.to_string()),
                 },
-                None => Outcome::Failed("type_text needs the text to type.".to_string()),
+                None => {
+                    let blank = self
+                        .args
+                        .get("text")
+                        .and_then(|value| value.as_str())
+                        .is_some();
+                    if blank && crate::screen::clear_requested(&state.request) {
+                        match state.window {
+                            Some(window) if crate::screen::allowed() => {
+                                match crate::screen::clear_text(window) {
+                                    Ok(done) => Outcome::Reply(done),
+                                    Err(error) => Outcome::Failed(error),
+                                }
+                            }
+                            Some(_) => Outcome::Failed(crate::screen::OFF.to_string()),
+                            None => Outcome::Failed(crate::screen::NO_WINDOW.to_string()),
+                        }
+                    } else {
+                        Outcome::Failed(
+                            "type_text needs non-empty text. To clear a field, click it, press_key ctrl+a, then press_key backspace."
+                                .to_string(),
+                        )
+                    }
+                }
             },
             Tool::PressKey => match text_arg(&self.args, "keys") {
                 Some(keys) => match state.window {
                     Some(window) if crate::screen::allowed() => {
+                        let request = state.request.clone();
+                        if crate::screen::delete_requested(&request)
+                            && !crate::screen::write_requested(&request)
+                            && keys.trim().eq_ignore_ascii_case("ctrl+a")
+                            && !crate::screen::editable_focused(window)
+                        {
+                            if let Err(error) = crate::screen::focus_editable(window) {
+                                return Outcome::Failed(error);
+                            }
+                            if !crate::screen::editable_focused(window) {
+                                return Outcome::Failed(
+                                    "The focus is not in a text field. Click the text field you want to clear first."
+                                        .to_string(),
+                                );
+                            }
+                        }
                         match crate::screen::press_key(window, keys) {
                             Ok(done) => Outcome::Reply(done),
                             Err(error) => Outcome::Failed(error),
@@ -778,10 +932,19 @@ impl Call {
                 if !crate::screen::allowed() {
                     return Outcome::Reply(crate::screen::OFF.to_string());
                 }
-                let app = text_arg(&self.args, "app");
-                let url = text_arg(&self.args, "url");
+                let mut app = text_arg(&self.args, "app");
+                let mut url = text_arg(&self.args, "url");
                 let folder = text_arg(&self.args, "folder");
-                let search = text_arg(&self.args, "query").map(crate::desktop::search_url);
+                let query = text_arg(&self.args, "query");
+                if let Some(name) = app {
+                    let lower = name.trim().to_ascii_lowercase();
+                    if lower.starts_with("http://") || lower.starts_with("https://") {
+                        if url.is_none() {
+                            url = Some(name);
+                        }
+                        app = None;
+                    }
+                }
                 let browser = match app {
                     None => true,
                     Some(name) => {
@@ -791,6 +954,9 @@ impl Call {
                             "chrome",
                             "edge",
                             "firefox",
+                            "brave",
+                            "opera",
+                            "vivaldi",
                             "browser",
                             "navegador",
                         ]
@@ -798,6 +964,7 @@ impl Call {
                         .any(|word| name.contains(word))
                     }
                 };
+                let search = query.map(crate::desktop::search_url);
                 let (app, url, folder) = if url.is_some() {
                     (None, url, None)
                 } else if let Some(search) = search.as_deref() {
@@ -826,7 +993,7 @@ impl Call {
                                     if outcome.window.is_some() {
                                         state.window = outcome.window;
                                     }
-                                    crate::eyes::settled_quiet(&mark, None, 250, 2_500);
+                                    crate::eyes::settled_quiet(&mark, None, 180, 1_500);
                                     crate::insert::pointer_on_front();
                                     crate::screen::invalidate();
                                     Outcome::Reply(outcome.message)
@@ -877,6 +1044,23 @@ impl Call {
                 match crate::desktop::close(target.handle, &label) {
                     Ok(done) => {
                         crate::screen::invalidate();
+                        let still_open = crate::screen::window_open(target.handle);
+                        if state.window == Some(target.handle) || !still_open {
+                            let front = crate::insert::foreground()
+                                .ok()
+                                .map(|(handle, _)| handle)
+                                .filter(|handle| *handle != 0 && *handle != target.handle);
+                            if !still_open {
+                                if state.window == Some(target.handle) {
+                                    state.window =
+                                        front.filter(|handle| !crate::screen::own_window(*handle));
+                                }
+                            } else if let Some(front) = front {
+                                if crate::insert::same_process(front, target.handle) {
+                                    state.window = Some(front);
+                                }
+                            }
+                        }
                         Outcome::Reply(done)
                     }
                     Err(error) => Outcome::Failed(error),
@@ -1470,7 +1654,11 @@ fn execute_batch(call: &Call, state: &mut RunState, keep_going: &dyn Fn() -> boo
             .filter(|handle| *handle != 0)
     };
     let mut run = |item: &Call, state: &mut RunState| item.execute(state, keep_going);
-    run_batch(&actions, state, keep_going, &foreground, &mut run)
+    let was_batching = state.batching;
+    state.batching = true;
+    let outcome = run_batch(&actions, state, keep_going, &foreground, &mut run);
+    state.batching = was_batching;
+    outcome
 }
 
 /// Runs speculative micro-actions in order. Between actions it checks the stop
@@ -1702,6 +1890,64 @@ fn click_verb(args: &serde_json::Value) -> &'static str {
     }
 }
 
+fn browser_chrome_refusal(request: &str, kind: &str, name: &str) -> Option<String> {
+    let asked = crate::desktop::normalize(request);
+    if kind.eq_ignore_ascii_case("tab") {
+        let wanted = ["aba", "abas", "separador", "separadores", "tab", "tabs"]
+            .iter()
+            .any(|word| crate::desktop::has_phrase(&asked, word));
+        if wanted {
+            return None;
+        }
+        return Some(
+            "Murmur does not click browser tabs on its own. Use open with url or query to open the page, or name the tab in the request.".to_string(),
+        );
+    }
+    let folded = crate::desktop::normalize(name);
+    const CHROME: &[(&[&str], &[&str])] = &[
+        (&["minimizar", "minimize"], &["minimiz"]),
+        (&["maximizar", "maximize"], &["maximiz"]),
+        (&["restaurar", "restore"], &["restaur"]),
+        (
+            &["anterior", "voltar", "back"],
+            &["anterior", "voltar", "volta", "atras", "back"],
+        ),
+        (
+            &["seguinte", "avancar", "forward"],
+            &["seguinte", "avanc", "forward", "proxim"],
+        ),
+        (
+            &["recarregar", "reload", "refresh", "atualizar pagina"],
+            &["recarreg", "reload", "refresh", "atualiza"],
+        ),
+        (
+            &["nova aba", "nova guia", "new tab"],
+            &["nova aba", "nova guia", "new tab", "novo separador"],
+        ),
+    ];
+    for (names, cues) in CHROME {
+        if names
+            .iter()
+            .any(|candidate| crate::desktop::has_phrase(&folded, candidate))
+        {
+            if cues.iter().any(|cue| cue_present(&asked, cue)) {
+                return None;
+            }
+            return Some(format!(
+                "Murmur does not click \"{name}\" to move around the browser. Use open with url or query instead."
+            ));
+        }
+    }
+    None
+}
+
+fn cue_present(asked: &str, cue: &str) -> bool {
+    if cue.contains(' ') {
+        return crate::desktop::has_phrase(asked, cue);
+    }
+    asked.split(' ').any(|word| word.starts_with(cue))
+}
+
 fn text_arg<'a>(args: &'a serde_json::Value, name: &str) -> Option<&'a str> {
     args.get(name)
         .and_then(|value| value.as_str())
@@ -1751,6 +1997,10 @@ fn note_lines(args: &serde_json::Value) -> Vec<String> {
         }
     }
     lines
+}
+
+fn guide_blocked(label: &str) -> String {
+    format!("Guide mode is on, so I did not do that ({label}). Turn off Guide mode to let me click, type, open or run things.")
 }
 
 fn annotation_label(raw: &str) -> String {
@@ -1815,30 +2065,6 @@ fn limit_arg(args: &serde_json::Value) -> usize {
         .unwrap_or(LIST_DEFAULT)
 }
 
-pub fn notes() -> Vec<String> {
-    crate::notes::list()
-        .into_iter()
-        .map(|note| note.text)
-        .collect()
-}
-
-pub fn delete_note(text: &str) -> Result<bool, String> {
-    let wanted = text.trim();
-    if wanted.is_empty() {
-        return Ok(false);
-    }
-    match crate::notes::list()
-        .into_iter()
-        .find(|note| note.text.trim() == wanted)
-    {
-        Some(note) => {
-            crate::notes::remove(&note.id)?;
-            Ok(true)
-        }
-        None => Ok(false),
-    }
-}
-
 fn entries_text(entries: &[crate::history::Entry]) -> String {
     if entries.is_empty() {
         return "No dictations found.".to_string();
@@ -1856,13 +2082,21 @@ fn entries_text(entries: &[crate::history::Entry]) -> String {
     out.trim_end().to_string()
 }
 
-fn clock(at_ms: u64) -> String {
-    format!("{}:{:02}", at_ms / 60_000, (at_ms / 1_000) % 60)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Call, RunState, Tool};
+    use super::{guide_blocked, Call, RunState, Tool};
+
+    #[test]
+    fn empty_type_text_tells_how_to_clear_a_field() {
+        let call = Call::parse(r#"{"tool":"type_text","text":"   "}"#).unwrap();
+        let mut state = RunState::new(Some(1), "escreve uma carta");
+        let outcome = call.execute(&mut state, &|| true);
+        assert!(matches!(
+            outcome,
+            super::Outcome::Failed(error)
+                if error.contains("non-empty") && error.contains("ctrl+a")
+        ));
+    }
 
     #[test]
     fn click_mark_parses_a_numeric_or_string_id() {
@@ -1872,6 +2106,14 @@ mod tests {
         assert_eq!(text.tool, Tool::ClickMark);
         assert_eq!(numeric.action_name(), "click_mark");
         assert!(numeric.is_mutation());
+    }
+
+    #[test]
+    fn guide_blocked_message_names_the_action_and_the_setting() {
+        let message = guide_blocked("Pressing \"Save\"");
+        assert!(message.contains("Guide mode is on"));
+        assert!(message.contains("Pressing \"Save\""));
+        assert!(message.contains("Turn off Guide mode"));
     }
 
     #[test]
@@ -2157,14 +2399,14 @@ mod tests {
             empty.execute(&mut RunState::new(None, "x"), &|| true),
             super::Outcome::Failed(message) if message.contains("at least one")
         ));
-        let steps: Vec<serde_json::Value> = (0..9)
+        let steps: Vec<serde_json::Value> = (0..17)
             .map(|_| serde_json::json!({"tool":"wait","seconds":1}))
             .collect();
         let too_many =
             Call::parse(&serde_json::json!({"tool":"batch","actions":steps}).to_string()).unwrap();
         assert!(matches!(
             too_many.execute(&mut RunState::new(None, "x"), &|| true),
-            super::Outcome::Failed(message) if message.contains("at most 8")
+            super::Outcome::Failed(message) if message.contains("at most 16")
         ));
     }
 
@@ -2224,6 +2466,53 @@ mod tests {
             super::Outcome::Failed(message) if message.contains("Stopped the batch after 1 of 2 actions")
         ));
         assert_eq!(step.get(), 1);
+    }
+
+    #[test]
+    fn browser_tabs_and_window_buttons_are_refused_without_a_request() {
+        assert!(super::browser_chrome_refusal(
+            "Abre uma página do Ronaldo",
+            "tab",
+            "Ronaldo - Google Chrome"
+        )
+        .is_some());
+        assert!(
+            super::browser_chrome_refusal("Abre uma página do Ronaldo", "button", "Maximizar")
+                .is_some()
+        );
+        assert!(
+            super::browser_chrome_refusal("Abre uma página do Ronaldo", "button", "Anterior")
+                .is_some()
+        );
+        assert!(super::browser_chrome_refusal(
+            "Abre uma página do Ronaldo",
+            "button",
+            "Recarregar página"
+        )
+        .is_some());
+        assert!(super::browser_chrome_refusal(
+            "Fecha este separador",
+            "tab",
+            "Ronaldo - Google Chrome"
+        )
+        .is_none());
+        assert!(
+            super::browser_chrome_refusal("Maximiza a janela", "button", "Maximizar").is_none()
+        );
+        assert!(
+            super::browser_chrome_refusal("Abre uma nova aba no Google", "button", "Nova aba")
+                .is_none()
+        );
+        assert!(
+            super::browser_chrome_refusal("Abre uma página do Ronaldo", "button", "Nova guia")
+                .is_some()
+        );
+        assert!(super::browser_chrome_refusal("Clica em Enviar", "button", "Enviar").is_none());
+        assert!(
+            super::browser_chrome_refusal("Abre uma página do Facebook", "button", "Anterior")
+                .is_some()
+        );
+        assert!(super::browser_chrome_refusal("Clica em Anterior", "button", "Anterior").is_none());
     }
 
     #[test]

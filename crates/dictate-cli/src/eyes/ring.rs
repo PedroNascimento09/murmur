@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use crate::screen::Rect;
 
-pub(super) const CAPACITY: usize = 4;
+pub(super) const CAPACITY: usize = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Source {
@@ -117,16 +117,16 @@ mod tests {
     fn the_ring_keeps_only_the_newest_frames() {
         let start = Instant::now();
         let mut ring = Ring::new();
-        for seq in 1..=6 {
+        for seq in 1..=(CAPACITY as u64 + 2) {
             ring.push(shot(
                 seq,
                 start + std::time::Duration::from_millis(seq * 10),
             ));
         }
         let latest = ring.latest().expect("a latest frame");
-        assert_eq!(latest.seq, 6);
+        assert_eq!(latest.seq, CAPACITY as u64 + 2);
         let all: Vec<u64> = ring.since(start).iter().map(|entry| entry.seq).collect();
-        assert_eq!(all, vec![3, 4, 5, 6]);
+        assert_eq!(all, (3..=(CAPACITY as u64 + 2)).collect::<Vec<_>>());
         assert_eq!(ring.bytes(), CAPACITY * 5);
     }
 

@@ -522,6 +522,9 @@ pub fn prepare() -> Result<(), String> {
     if normalize(&config.writer_provider) == "local" {
         return crate::generate::ensure();
     }
+    if config.skydive_mode {
+        crate::generate::vision::warm();
+    }
     missing().map_or(Ok(()), Err)
 }
 
@@ -700,6 +703,7 @@ pub fn state() -> serde_json::Value {
     });
     if name == "local" {
         let mut state = crate::generate::state();
+        state["skydive_mode"] = serde_json::json!(false);
         state["provider"] = serde_json::json!("local");
         state["provider_label"] = serde_json::json!(label("local"));
         state["context_window"] = serde_json::json!(window);
@@ -726,6 +730,7 @@ pub fn state() -> serde_json::Value {
     let error = config_missing(&config);
     serde_json::json!({
         "ready": error.is_none(),
+        "skydive_mode": config.skydive_mode,
         "provider": name,
         "driver": active_provider(&config)
             .map(|provider| provider.id())

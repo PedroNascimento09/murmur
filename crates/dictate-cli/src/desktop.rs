@@ -8,7 +8,7 @@ const PENDING_FOR: Duration = Duration::from_secs(60);
 const URL_LIMIT: usize = 500;
 const WINDOW_LIMIT: usize = 14;
 const SHORTCUTS_LIMIT: usize = 400;
-const LAUNCH_WAIT: Duration = Duration::from_millis(1800);
+const LAUNCH_WAIT: Duration = Duration::from_millis(4000);
 const FOLDER_WAIT: Duration = Duration::from_millis(900);
 const CLOSE_WAIT: Duration = Duration::from_millis(300);
 const SHORTCUTS_TTL: Duration = Duration::from_secs(60);
@@ -177,9 +177,29 @@ pub(crate) fn has_phrase(text: &str, phrase: &str) -> bool {
 }
 
 pub(crate) fn negated(request: &str) -> bool {
-    normalize(request)
-        .split(' ')
-        .any(|word| ["nao", "nunca", "jamais", "never", "not", "dont", "doesnt"].contains(&word))
+    const NEGATIONS: &[&str] = &["nao", "nunca", "jamais", "never", "not", "dont", "doesnt"];
+    const DISCOURSE: &[&str] = &[
+        "sei", "sabes", "sabe", "estas", "esta", "estao", "estamos", "vi", "vejo", "percebi",
+        "entendi", "sure", "know",
+    ];
+    let lower = request
+        .to_lowercase()
+        .replace(" mas ", ", ")
+        .replace(" but ", ", ");
+    lower
+        .split(['.', '!', '?', ';', ',', '\n'])
+        .map(normalize)
+        .any(|clause| {
+            let words: Vec<&str> = clause.split(' ').filter(|word| !word.is_empty()).collect();
+            if words.len() < 2 {
+                return false;
+            }
+            let Some(position) = words.iter().position(|word| NEGATIONS.contains(word)) else {
+                return false;
+            };
+            let next = words.get(position + 1).copied().unwrap_or("");
+            !DISCOURSE.contains(&next)
+        })
 }
 
 fn mentions(prepared: &PreparedOpen, request: &str) -> bool {
@@ -684,6 +704,7 @@ pub fn prepare_open(
                 names.push(label.to_string());
             }
         }
+        names.extend(search_terms(&url));
         return Ok(PreparedOpen {
             label: url.clone(),
             launch: Launch::Url(url),
@@ -704,6 +725,45 @@ pub fn prepare_open(
         launch: Launch::Folder(path),
         mentions: vec![name, given, aliases],
     })
+}
+
+fn search_terms(url: &str) -> Vec<String> {
+    let Some((_, rest)) = url.split_once("?q=") else {
+        return Vec::new();
+    };
+    let query = rest.split('&').next().unwrap_or("");
+    let bytes = query.as_bytes();
+    let mut decoded: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'+' {
+            decoded.push(b' ');
+            index += 1;
+        } else if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let pair = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("");
+            match u8::from_str_radix(pair, 16) {
+                Ok(byte) => {
+                    decoded.push(byte);
+                    index += 3;
+                }
+                Err(_) => {
+                    decoded.push(bytes[index]);
+                    index += 1;
+                }
+            }
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8_lossy(&decoded)
+        .split_whitespace()
+        .map(|word| {
+            word.trim_matches(|ch: char| !ch.is_alphanumeric())
+                .to_string()
+        })
+        .filter(|word| word.chars().count() >= 3)
+        .collect()
 }
 
 struct PendingOpen {
@@ -1043,7 +1103,7 @@ pub fn focus(handle: usize) -> Result<String, String> {
     })
 }
 
-fn browser_app(app: &str) -> bool {
+pub(crate) fn browser_app(app: &str) -> bool {
     let named = app.to_ascii_lowercase();
     [
         "chrome", "msedge", "edge", "firefox", "brave", "opera", "vivaldi", "arc", "browser",
@@ -1140,12 +1200,29 @@ pub fn perform(prepared: &PreparedOpen) -> Result<OpenOutcome, String> {
             });
         }
     }
-    Ok(OpenOutcome {
-        message: format!(
-            "{} The window did not show up yet; use list_windows to check.",
-            opened_message(prepared)
+    if matches!(
+        prepared.launch,
+        Launch::Program(_) | Launch::Shortcut(_) | Launch::Search(_)
+    ) {
+        now = list().unwrap_or_default();
+        let front = front_handle();
+        if let Some(window) = now
+            .iter()
+            .find(|window| window.handle == front && same_app_window(prepared, window))
+        {
+            return Ok(OpenOutcome {
+                message: opened_message(prepared),
+                window: Some(window.handle),
+            });
+        }
+    }
+    Err(match prepared.launch {
+        Launch::Url(_) => format!("The browser did not open {}.", prepared.label),
+        Launch::Search(_) => format!("Windows Search did not open {}.", prepared.label),
+        _ => format!(
+            "{} did not open. Check that it is installed and try again.",
+            prepared.label
         ),
-        window: None,
     })
 }
 
@@ -1155,6 +1232,19 @@ fn opened_message(prepared: &PreparedOpen) -> String {
         Launch::Search(_) => format!("Opened {} from Windows Search.", prepared.label),
         _ => format!("Opened {}.", prepared.label),
     }
+}
+
+fn same_app_window(prepared: &PreparedOpen, window: &WindowInfo) -> bool {
+    if matches!(prepared.launch, Launch::Url(_) | Launch::Folder(_)) {
+        return false;
+    }
+    let label = normalize(&prepared.label);
+    if label.is_empty() {
+        return false;
+    }
+    let app = normalize(&window.app);
+    let title = normalize(&window.title);
+    app == label || title == label || has_phrase(&title, &label)
 }
 
 #[cfg(not(windows))]
@@ -1325,212 +1415,4 @@ pub fn list() -> Result<Vec<WindowInfo>, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn window(handle: usize, app: &str, title: &str) -> WindowInfo {
-        WindowInfo {
-            handle,
-            app: app.to_string(),
-            title: title.to_string(),
-        }
-    }
-
-    #[test]
-    fn web_addresses_need_http_and_a_real_host() {
-        assert_eq!(
-            checked_url(" https://example.com/a?b=1 ").unwrap(),
-            "https://example.com/a?b=1"
-        );
-        assert!(checked_url("http://localhost:3000").is_err());
-        assert!(checked_url("example.com").is_err());
-        assert!(checked_url("file:///C:/Windows").is_err());
-        assert!(checked_url("javascript:alert(1)").is_err());
-        assert!(checked_url("https://user@example.com").is_err());
-        assert!(checked_url("https://exa mple.com").is_err());
-        assert!(checked_url("https://example.com\nmore").is_err());
-    }
-
-    #[test]
-    fn known_apps_are_recognized_by_their_names_and_aliases() {
-        let exes = vec![
-            (
-                "crashpad_handler".to_string(),
-                PathBuf::from("crashpad_handler.exe"),
-            ),
-            ("ROB RUN".to_string(), PathBuf::from("ROB RUN.exe")),
-        ];
-        assert_eq!(
-            game_exe("Rob Run", &exes),
-            Some(PathBuf::from("ROB RUN.exe"))
-        );
-        assert_eq!(
-            game_exe("Rob Run", &exes[..1]),
-            Some(PathBuf::from("crashpad_handler.exe"))
-        );
-        assert_eq!(game_exe("Rob Run", &[]), None);
-        let notepad = prepare_open(Some("notepad"), None, None).unwrap();
-        assert_eq!(notepad.label, "Notepad");
-        assert_eq!(notepad.launch, Launch::Program("notepad.exe".to_string()));
-        assert!(approved(&notepad, "open notepad and write hello"));
-        assert!(approved(&notepad, "abre o bloco de notas"));
-        assert!(!approved(&notepad, "open the calculator"));
-
-        let calc = prepare_open(Some("calculadora"), None, None).unwrap();
-        assert_eq!(calc.label, "Calculator");
-        assert!(approved(&calc, "abre a calculadora"));
-        assert!(!approved(&calc, "open notepad"));
-        assert!(prepare_open(Some("C:/Windows/System32/notepad.exe"), None, None).is_err());
-        let unknown = prepare_open(Some("Figma"), None, None).unwrap();
-        assert_eq!(unknown.launch, Launch::Search("Figma".to_string()));
-        assert!(approved(&unknown, "abre o figma"));
-        assert!(!approved(&unknown, "abre o notepad"));
-        assert!(!approved(&notepad, "nao abre o notepad"));
-        assert!(!approved(&notepad, "do not open notepad"));
-        assert!(!approved_close("nao fecha o notepad", Some("Notepad")));
-        assert!(!approved_close("do not close notepad", Some("Notepad")));
-    }
-
-    #[test]
-    fn phrase_boundaries_respect_unicode_letters() {
-        assert!(has_phrase("abre o bloco de notas", "bloco"));
-        assert!(!has_phrase("abre o bloco ação", "bloco aç"));
-        assert!(has_phrase("configuração avançada", "configuração"));
-        assert!(!has_phrase("reconfiguração", "configuração"));
-        assert!(!has_phrase("ação", "çã"));
-    }
-
-    #[test]
-    fn a_bare_browser_close_needs_one_browser_and_tabs_are_rejected() {
-        let two = vec![
-            window(1, "chrome", "Docs - Google Chrome"),
-            window(2, "msedge", "Mail"),
-        ];
-        assert!(pick_close_window(&two, "browser").is_err());
-        assert!(pick_close_window(&two, "navegador").is_err());
-        let one = vec![
-            window(1, "firefox", "Docs"),
-            window(2, "notepad", "notes.txt"),
-        ];
-        assert_eq!(pick_close_window(&one, "browser").unwrap().handle, 1);
-        assert_eq!(pick_close_window(&one, "navegador").unwrap().handle, 1);
-        assert!(pick_close_window(&one, "aba do browser")
-            .unwrap_err()
-            .contains("cannot close a single tab"));
-        let none = vec![window(2, "notepad", "notes.txt")];
-        assert!(pick_close_window(&none, "browser").is_err());
-    }
-
-    #[test]
-    fn urls_are_approved_only_when_the_request_mentions_the_host() {
-        let site = prepare_open(None, Some("https://www.example.com/docs"), None).unwrap();
-        assert_eq!(site.label, "https://www.example.com/docs");
-        assert!(approved(&site, "open example.com"));
-        assert!(approved(&site, "open example"));
-        assert!(approved(&site, "abre https://www.example.com/docs"));
-        assert!(!approved(&site, "open notepad"));
-        let search = prepare_open(
-            None,
-            Some("https://www.google.com/search?q=paisagens+portuguesas"),
-            None,
-        )
-        .unwrap();
-        assert!(approved(
-            &search,
-            "Vai ao Google e pesquisa paisagens portuguesas."
-        ));
-        assert!(!approved(&search, "open notepad"));
-    }
-
-    #[test]
-    fn search_urls_encode_words_and_accents() {
-        assert_eq!(
-            search_url("paisagens portuguesas"),
-            "https://www.google.com/search?q=paisagens+portuguesas"
-        );
-        assert_eq!(
-            search_url("notícias de hoje"),
-            "https://www.google.com/search?q=not%C3%ADcias+de+hoje"
-        );
-    }
-
-    #[test]
-    fn folders_resolve_inside_the_profile_and_need_to_exist() {
-        let home = std::env::temp_dir().join(format!("murmur-desktop-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(home.join("Downloads")).unwrap();
-        let (name, label, path) = folder_target("transferências", &home).unwrap();
-        assert_eq!(name, "Downloads");
-        assert_eq!(label, "the Downloads folder");
-        assert_eq!(path, home.join("Downloads"));
-        assert!(folder_target("documents", &home).is_err());
-        assert!(folder_target("somewhere else", &home).is_err());
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn a_single_open_request_is_required() {
-        assert!(prepare_open(None, None, None).is_err());
-        assert!(prepare_open(Some("notepad"), None, Some("downloads")).is_err());
-    }
-
-    #[test]
-    fn shortcuts_match_by_exact_name_then_unique_word() {
-        let entries = vec![
-            ("Visual Studio Code".to_string(), PathBuf::from("code.lnk")),
-            (
-                "Visual Studio Installer".to_string(),
-                PathBuf::from("vs.lnk"),
-            ),
-            ("Spotify".to_string(), PathBuf::from("spotify.lnk")),
-        ];
-        assert_eq!(
-            pick_shortcut(&entries, "spotify").unwrap().unwrap().0,
-            "Spotify"
-        );
-        assert_eq!(
-            pick_shortcut(&entries, "code").unwrap().unwrap().0,
-            "Visual Studio Code"
-        );
-        assert!(pick_shortcut(&entries, "visual studio").is_err());
-        assert!(pick_shortcut(&entries, "nothing").unwrap().is_none());
-    }
-
-    #[test]
-    fn opening_without_a_mention_waits_for_confirmation() {
-        let prepared = prepare_open(Some("notepad"), None, None).unwrap();
-        assert!(!approved(&prepared, "open the text editor"));
-        assert_eq!(ask_open(&prepared), "Open Notepad?");
-        assert!(pending());
-        assert_eq!(decline_open().as_deref(), Some("Nothing was opened."));
-        assert!(!pending());
-    }
-
-    #[test]
-    fn windows_are_picked_by_app_or_title_and_ambiguity_is_reported() {
-        let list = vec![
-            window(1, "notepad", "notes.txt - Notepad"),
-            window(2, "chrome", "Docs - Google Chrome"),
-            window(3, "chrome", "Mail - Google Chrome"),
-        ];
-        assert_eq!(pick_window(&list, "notepad").unwrap().handle, 1);
-        assert_eq!(pick_window(&list, "Docs").unwrap().handle, 2);
-        assert!(pick_window(&list, "chrome").is_err());
-        assert!(pick_window(&list, "nothing").is_err());
-        let text = windows_text(&list, 2);
-        assert!(text.contains("- notepad: notes.txt - Notepad"));
-        assert!(text.contains("(1 more)"));
-    }
-
-    #[test]
-    fn browser_and_explorer_processes_are_recognized() {
-        assert!(super::browser_app("chrome"));
-        assert!(super::browser_app("msedge"));
-        assert!(super::browser_app("firefox"));
-        assert!(super::browser_app("arc"));
-        assert!(!super::browser_app("search"));
-        assert!(!super::browser_app("notepad"));
-        assert!(super::explorer_app("explorer"));
-        assert!(!super::explorer_app("explorerx"));
-    }
-}
+mod tests;

@@ -110,7 +110,8 @@ pub(crate) fn mark_center(window: usize, id: usize) -> Result<(i32, i32), String
 }
 
 /// Starts the slow parts of a screen question while the person is still
-/// speaking: the cached UIA read and one OCR pass on the newest frame.
+/// speaking: the cached UIA read, one OCR pass on the newest frame and the
+/// local vision server, which loads its model on the first question.
 pub(crate) fn prewarm(window: usize) {
     let _ = crate::screen::summary(window);
     let frames =
@@ -118,6 +119,13 @@ pub(crate) fn prewarm(window: usize) {
     if let Some((frame, changed)) = frames {
         let target = changed.as_ref().unwrap_or(&frame);
         let _ = vision::ocr(target);
+    }
+    let state = crate::generate::vision::state();
+    if crate::generate::vision::available()
+        && state["ready"].as_bool() != Some(true)
+        && state["loading"].as_bool() != Some(true)
+    {
+        let _ = crate::generate::vision::ensure();
     }
 }
 
@@ -358,10 +366,59 @@ fn prefers_text(question: &str) -> bool {
 
 fn looks_visual(question: &str) -> bool {
     const CUES: &[&str] = &[
-        "colour", "color", "cor", "cores", "image", "imagem", "picture", "foto", "icon", "ícone",
-        "icone", "look", "looks", "draw", "desenho", "video", "vídeo", "red", "blue", "green",
-        "vermelho", "azul", "verde", "dark", "light", "bright", "shape", "forma", "chart",
-        "gráfico", "grafico", "photo",
+        "colour",
+        "color",
+        "cor",
+        "cores",
+        "image",
+        "imagem",
+        "picture",
+        "foto",
+        "icon",
+        "ícone",
+        "icone",
+        "look",
+        "looks",
+        "draw",
+        "drawing",
+        "desenho",
+        "desenhar",
+        "desenha",
+        "video",
+        "vídeo",
+        "red",
+        "blue",
+        "green",
+        "vermelho",
+        "azul",
+        "verde",
+        "dark",
+        "light",
+        "bright",
+        "shape",
+        "forma",
+        "chart",
+        "gráfico",
+        "grafico",
+        "photo",
+        "canvas",
+        "tela",
+        "layout",
+        "position",
+        "positions",
+        "posição",
+        "posicao",
+        "coordinates",
+        "coordenadas",
+        "circle",
+        "círculo",
+        "circulo",
+        "quadrado",
+        "square",
+        "line",
+        "linha",
+        "selected",
+        "selecionado",
     ];
     tokens(question)
         .iter()

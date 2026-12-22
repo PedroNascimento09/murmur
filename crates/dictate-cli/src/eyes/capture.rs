@@ -4,7 +4,7 @@ use std::time::Duration;
 use super::ring::Source;
 use super::shot::RawFrame;
 
-pub(super) const MIN_INTERVAL: Duration = Duration::from_millis(500);
+pub(super) const MIN_INTERVAL: Duration = Duration::from_millis(200);
 
 #[cfg(windows)]
 pub(super) fn monitor_rect(window: usize) -> Option<(i32, i32, i32, i32)> {

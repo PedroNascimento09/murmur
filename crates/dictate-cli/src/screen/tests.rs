@@ -181,9 +181,37 @@ fn a_missing_or_ambiguous_control_is_refused_with_the_visible_names() {
     let controls = vec![control("Reply", "button"), control("Reply", "link")];
     let ambiguous = pick(&controls, "Reply").unwrap_err();
     assert!(ambiguous.contains("More than one"));
+    assert!(ambiguous.contains("#1 btn"), "{ambiguous}");
+    assert!(ambiguous.contains("#2 lnk"), "{ambiguous}");
+    assert!(ambiguous.contains("Use the id"), "{ambiguous}");
     let missing = pick(&controls, "Archive").unwrap_err();
     assert!(missing.contains("No control named"));
     assert!(missing.contains("Reply"));
+}
+
+#[test]
+fn ids_pick_the_exact_control_and_a_single_interactive_one_wins_by_name() {
+    let controls = vec![
+        control("Oval", "button"),
+        control("Oval", "text"),
+        control("Line", "button"),
+        control("Line", "menu item"),
+    ];
+    let first = pick(&controls, "#1").unwrap();
+    assert_eq!(
+        (first.name.as_str(), first.kind.as_str()),
+        ("Oval", "button")
+    );
+    let second = pick(&controls, "#2").unwrap();
+    assert_eq!(
+        (second.name.as_str(), second.kind.as_str()),
+        ("Oval", "text")
+    );
+    let named = pick(&controls, "Oval").unwrap();
+    assert_eq!(named.kind, "button");
+    let ambiguous = pick(&controls, "Line").unwrap_err();
+    assert!(ambiguous.contains("#3 btn"), "{ambiguous}");
+    assert!(ambiguous.contains("#4 mi"), "{ambiguous}");
 }
 
 #[test]
@@ -277,6 +305,77 @@ Second line"
 }
 
 #[test]
+fn the_brief_screen_keeps_text_tabs_and_controls_inside_the_turn_budget() {
+    let mut focused = control("Editor de texto", "document");
+    focused.focused = true;
+    focused.value = "hello".to_string();
+    let mut field = control("Barra de pesquisa e endereço", "field");
+    field.value = "example.com".to_string();
+    let mut controls = vec![
+        control("Minimizar", "button"),
+        control("Restaurar", "button"),
+        focused,
+        field,
+        control("Nova guia", "tab"),
+    ];
+    for index in 0..40 {
+        controls.push(control(
+            &format!("A very long bookmark name with many words number {index}"),
+            "button",
+        ));
+    }
+    controls.push(control("ChatGPT", "link"));
+    let mut long = "word ".repeat(200);
+    long.push_str("final line");
+    let screen = Screen {
+        title: "Google Chrome".to_string(),
+        controls,
+        scroll: None,
+        text: long,
+    };
+    let text = brief(&screen);
+    assert!(text.starts_with("Window: Google Chrome"), "{text}");
+    assert!(
+        text.contains("inp \"Barra de pesquisa e endereço\""),
+        "{text}"
+    );
+    assert!(text.contains("Tabs: "), "{text}");
+    assert!(text.contains("\"Nova guia\""), "{text}");
+    assert!(text.contains("lnk \"ChatGPT\""), "{text}");
+    assert!(text.contains("final line"), "{text}");
+    assert!(!text.contains("Minimizar"), "{text}");
+    assert!(!text.contains("Restaurar"), "{text}");
+    assert!(text.chars().count() <= 2300, "{}", text.chars().count());
+}
+
+#[test]
+fn browser_page_documents_are_not_text_fields() {
+    let mut page = control("ChatGPT", "document");
+    page.value = "https://chatgpt.com/".to_string();
+    assert!(page_document(&page, "ChatGPT - Google Chrome", true));
+    let composer = control("Pergunte ao ChatGPT", "document");
+    assert!(!page_document(&composer, "ChatGPT - Google Chrome", true));
+    let editor = control("Editor de texto", "document");
+    assert!(!page_document(&editor, "notes.txt - Bloco de notas", false));
+}
+
+#[test]
+fn clearing_typing_and_navigation_are_told_apart() {
+    assert!(delete_requested("apaga isso tudo"));
+    assert!(!write_requested("apaga isso tudo"));
+    assert!(write_requested("apaga e escreve olá"));
+    assert!(navigate_requested("pesquisa chatgpt"));
+    assert!(!navigate_requested("escreve uma carta"));
+    let mut bar = control("Barra de pesquisa e endereço", "field");
+    assert!(is_navigation_field(&bar));
+    bar.name = "Mensagem".to_string();
+    bar.value = "Olá".to_string();
+    assert!(!is_navigation_field(&bar));
+    bar.value = "example.com".to_string();
+    assert!(is_navigation_field(&bar));
+}
+
+#[test]
 fn a_screen_without_a_title_or_controls_still_reads() {
     let text = describe(&Screen {
         title: String::new(),
@@ -316,8 +415,17 @@ fn negated_requests_do_not_count_as_clicks_or_drags() {
     assert!(click_requested("clica no botão Save"));
     assert!(!click_requested("nao cliques no botão Save"));
     assert!(drag_requested("arrasta isto para baixo"));
+    assert!(drag_requested("desenha um círculo no Paint"));
+    assert!(drag_requested("draw a line on the canvas"));
+    assert!(drag_requested("seleciona esta área"));
     assert!(!drag_requested("nao arrastes isto"));
+    assert!(!drag_requested("nao desenhes nada"));
     assert!(!drag_requested("desliza a página"));
+    assert!(clear_requested("Apaga-me todas as frases."));
+    assert!(clear_requested("esvazia o campo"));
+    assert!(clear_requested("clear the document"));
+    assert!(!clear_requested("não apagues nada"));
+    assert!(!clear_requested("escreve uma frase"));
     assert!(!window_open(0));
 }
 

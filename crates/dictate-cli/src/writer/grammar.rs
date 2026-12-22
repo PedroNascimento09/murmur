@@ -176,8 +176,6 @@ const TOOLS: &[Tool] = &[
         fields: &[
             f("x", Kind::Int),
             f("y", Kind::Int),
-            f("rx", Kind::Num),
-            f("ry", Kind::Num),
             f("button", Kind::Choice(LEFT_RIGHT)),
             f("count", Kind::NumberChoice(COUNT)),
         ],
@@ -209,10 +207,6 @@ const TOOLS: &[Tool] = &[
             f("y1", Kind::Int),
             f("x2", Kind::Int),
             f("y2", Kind::Int),
-            f("rx1", Kind::Num),
-            f("ry1", Kind::Num),
-            f("rx2", Kind::Num),
-            f("ry2", Kind::Num),
         ],
     },
     Tool {
@@ -261,13 +255,53 @@ const QUICK: &[&str] = &[
     "focus_window",
 ];
 
+enum Requirement {
+    Optional,
+    Any,
+    All(&'static [&'static str]),
+}
+
+fn requirement(name: &str) -> Requirement {
+    match name {
+        "save_note" | "copy" => Requirement::All(&["text"]),
+        "search_dictations" | "web_search" | "find_image" | "search_files" => {
+            Requirement::All(&["query"])
+        }
+        "click_control" | "open" | "screen_note" | "scroll" | "batch" | "run_batch" => {
+            Requirement::Any
+        }
+        "type_text" => Requirement::All(&["text"]),
+        "press_key" => Requirement::All(&["keys"]),
+        "focus_window" => Requirement::All(&["name"]),
+        "click_mark" => Requirement::All(&["id"]),
+        "read_url" => Requirement::All(&["url"]),
+        "plan" => Requirement::All(&["steps"]),
+        "click_at" => Requirement::All(&["x", "y"]),
+        "run_command" => Requirement::All(&["command"]),
+        "read_file" => Requirement::All(&["path"]),
+        "write_file" => Requirement::All(&["path", "text"]),
+        "drag" => Requirement::All(&["x1", "y1", "x2", "y2"]),
+        "remind" => Requirement::All(&["text"]),
+        "finish" => Requirement::All(&["text"]),
+        _ => Requirement::Optional,
+    }
+}
+
+fn field_pair(field: &Field) -> String {
+    format!(
+        "\"\\\"{}\\\"\" ws \":\" ws {}",
+        escape(field.name),
+        value_rule(field.kind)
+    )
+}
+
 fn value_rule(kind: Kind) -> String {
     match kind {
-        Kind::Str => "string".to_string(),
+        Kind::Str => "nonemptystr".to_string(),
         Kind::Int => "integer".to_string(),
         Kind::Num => "number".to_string(),
         Kind::Bool => "boolean".to_string(),
-        Kind::Id => "(integer | string)".to_string(),
+        Kind::Id => "(integer | nonemptystr)".to_string(),
         Kind::StrOrList => "(string | strarray)".to_string(),
         Kind::Choice(values) => {
             let options: Vec<String> = values
@@ -312,31 +346,52 @@ pub fn tool_grammar() -> String {
             ));
             continue;
         }
-        let pairs: Vec<String> = tool
-            .fields
-            .iter()
-            .map(|field| {
-                format!(
-                    "\"\\\"{}\\\"\" ws \":\" ws {}",
-                    escape(field.name),
-                    value_rule(field.kind)
-                )
-            })
-            .collect();
+        let pairs: Vec<String> = tool.fields.iter().map(field_pair).collect();
         if pairs.len() == 1 {
             rules.push(format!("p{index} ::= {}", pairs[0]));
         } else {
             rules.push(format!("p{index} ::= {}", pairs.join(" | ")));
         }
-        rules.push(format!(
-            "a{index} ::= \"{{\" ws (p{index} (ws \",\" ws p{index})*)? ws \"}}\""
-        ));
-        rules.push(format!(
-            "f{index} ::= p{index} | \"\\\"args\\\"\" ws \":\" ws a{index}"
-        ));
-        rules.push(format!(
-            "o{index} ::= \"{{\" ws \"\\\"tool\\\"\" ws \":\" ws \"\\\"{name}\\\"\" ws (\",\" ws f{index} (ws \",\" ws f{index})*)? ws \"}}\""
-        ));
+        let required = requirement(tool.name);
+        let required_pairs: Vec<String> = match required {
+            Requirement::All(names) => names
+                .iter()
+                .filter_map(|wanted| {
+                    tool.fields
+                        .iter()
+                        .find(|field| field.name == *wanted)
+                        .map(field_pair)
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        match required {
+            Requirement::Optional => {
+                rules.push(format!(
+                    "a{index} ::= \"{{\" ws (p{index} (ws \",\" ws p{index})*)? ws \"}}\""
+                ));
+                rules.push(format!(
+                    "o{index} ::= \"{{\" ws \"\\\"tool\\\"\" ws \":\" ws \"\\\"{name}\\\"\" ws (\",\" ws p{index} (ws \",\" ws p{index})* | ws \",\" ws \"\\\"args\\\"\" ws \":\" ws a{index})? ws \"}}\""
+                ));
+            }
+            Requirement::Any => {
+                rules.push(format!(
+                    "a{index} ::= \"{{\" ws p{index} (ws \",\" ws p{index})* ws \"}}\""
+                ));
+                rules.push(format!(
+                    "o{index} ::= \"{{\" ws \"\\\"tool\\\"\" ws \":\" ws \"\\\"{name}\\\"\" ws \",\" ws (p{index} (ws \",\" ws p{index})* | \"\\\"args\\\"\" ws \":\" ws a{index}) ws \"}}\""
+                ));
+            }
+            Requirement::All(_) => {
+                let required = required_pairs.join(" ws \",\" ws ");
+                rules.push(format!(
+                    "a{index} ::= \"{{\" ws {required} (ws \",\" ws p{index})* ws \"}}\""
+                ));
+                rules.push(format!(
+                    "o{index} ::= \"{{\" ws \"\\\"tool\\\"\" ws \":\" ws \"\\\"{name}\\\"\" ws \",\" ws ({required} (ws \",\" ws p{index})* | \"\\\"args\\\"\" ws \":\" ws a{index}) ws \"}}\""
+                ));
+            }
+        }
     }
     let quick: Vec<String> = QUICK
         .iter()
@@ -350,8 +405,8 @@ pub fn tool_grammar() -> String {
     ));
     rules.push("strarray ::= \"[\" ws (string (ws \",\" ws string)*)? ws \"]\"".to_string());
     rules.push("string ::= \"\\\"\" char* \"\\\"\"".to_string());
-    rules
-        .push("char ::= [^\"\\\\] | \"\\\\\" ([\"\\\\/bfnrt] | \"u\" hex hex hex hex)".to_string());
+    rules.push("nonemptystr ::= \"\\\"\" char+ \"\\\"\"".to_string());
+    rules.push("char ::= [^\"\\\\] | \"\\\\\" ([\"\\\\/nt] | \"u\" hex hex hex hex)".to_string());
     rules.push("hex ::= [0-9a-fA-F]".to_string());
     rules.push("integer ::= \"-\"? (\"0\" | [1-9] [0-9]*)".to_string());
     rules.push("number ::= \"-\"? (\"0\" | [1-9] [0-9]*) (\".\" [0-9]+)?".to_string());
@@ -412,6 +467,41 @@ mod tests {
         assert!(grammar.contains("write"));
         assert!(grammar.contains("mode"));
         assert!(grammar.contains("root ::="));
+    }
+
+    #[test]
+    fn required_fields_and_non_empty_text_are_locked_in_the_grammar() {
+        let grammar = tool_grammar();
+        let index = |name: &str| {
+            TOOLS
+                .iter()
+                .position(|tool| tool.name == name)
+                .expect("tool")
+        };
+        let type_text = index("type_text");
+        assert!(grammar.contains(&format!(
+            r#"p{type_text} ::= "\"text\"" ws ":" ws nonemptystr"#
+        )));
+        let drag = index("drag");
+        let a_line = grammar
+            .lines()
+            .find(|line| line.starts_with(&format!("a{drag} ::=")))
+            .expect("drag args");
+        for field in ["x1", "y1", "x2", "y2"] {
+            assert!(a_line.contains(&format!(r#""\"{field}\"""#)), "{a_line}");
+        }
+        let click = index("click_control");
+        let o_line = grammar
+            .lines()
+            .find(|line| line.starts_with(&format!("o{click} ::=")))
+            .expect("click call");
+        assert!(o_line.contains(r#"ws "," ws (p"#), "{o_line}");
+        let close = index("close_window");
+        let close_line = grammar
+            .lines()
+            .find(|line| line.starts_with(&format!("o{close} ::=")))
+            .expect("close call");
+        assert!(close_line.contains(r#")? ws "}""#), "{close_line}");
     }
 
     #[test]

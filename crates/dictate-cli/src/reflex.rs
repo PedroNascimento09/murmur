@@ -37,6 +37,7 @@ pub enum Reflex {
     Stop,
     Resume,
     Clear,
+    ResetMemory,
     UndoTask,
     Key(Key),
 }
@@ -86,6 +87,8 @@ pub fn classify(text: &str) -> Option<Reflex> {
         | "clear annotations" | "clear overlay" | "hide" | "hide annotations" => {
             Some(Reflex::Clear)
         }
+        "reset memory" | "reset your memory" | "forget everything" | "limpa a memoria"
+        | "limpa memoria" | "esquece tudo" | "apaga a memoria" => Some(Reflex::ResetMemory),
         "undo last task"
         | "undo the last task"
         | "undo last actions"

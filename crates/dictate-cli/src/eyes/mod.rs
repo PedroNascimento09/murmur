@@ -203,6 +203,11 @@ pub(crate) fn settled(mark: &Mark, region: Option<Rect>, wait_ms: u64) -> Visual
             opened: false,
         };
     }
+    let wait_ms = match crate::config::load().cursor_speed.as_str() {
+        "deliberate" => wait_ms.saturating_mul(5) / 4,
+        "fast" => wait_ms / 2,
+        _ => wait_ms,
+    };
     let deadline = mark.at + Duration::from_millis(wait_ms);
     loop {
         let mut visual = Visual {

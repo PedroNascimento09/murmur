@@ -466,6 +466,14 @@ pub fn replace(state: TaskState) {
     }
 }
 
+pub fn forget() {
+    if let Ok(mut slot) = CURRENT.lock() {
+        *slot = None;
+    }
+    LOADED.store(true, Ordering::Relaxed);
+    let _ = std::fs::remove_file(path());
+}
+
 pub fn begin(goal: &str) -> TaskState {
     let state = TaskState::new(goal);
     let _ = state.save();

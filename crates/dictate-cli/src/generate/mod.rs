@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#![allow(dead_code)]
 pub(crate) mod vision;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -237,10 +236,6 @@ pub fn active() -> &'static WriterModel {
         .iter()
         .find(|entry| installed(entry.id).0)
         .unwrap_or(&MODELS[0])
-}
-
-pub fn is_active(id: &str) -> bool {
-    active().id == id
 }
 
 pub fn set_active(id: &str) -> Result<(), String> {
@@ -815,17 +810,6 @@ fn ensure_inner(id: &str) -> Result<(), String> {
     start(target)
 }
 
-pub fn download_model(id: &str) -> Result<(), String> {
-    let target = model(id).ok_or_else(|| format!("there is no writer model called {id}"))?;
-    if installed(target.id).0 {
-        return Ok(());
-    }
-    if !reserve_download(target.id)? {
-        return Ok(());
-    }
-    download_reserved(target.id)
-}
-
 /// Runs the writer model download after `reserve_download` claimed the slot.
 pub fn download_reserved(id: &'static str) -> Result<(), String> {
     let Some(target) = model(id) else {
@@ -917,12 +901,16 @@ fn request_body_json(system: &str, turns: &[(&str, &str)]) -> String {
     let mut body: serde_json::Value =
         serde_json::from_str(&request_body(system, turns)).unwrap_or(serde_json::Value::Null);
     if let Some(map) = body.as_object_mut() {
-        let grammar = if crate::writer::route_mode_active() {
+        let route = crate::writer::route_mode_active();
+        let grammar = if route {
             crate::writer::grammar::route_grammar()
         } else {
             crate::writer::grammar::tool_grammar()
         };
         map.insert("grammar".to_string(), serde_json::Value::String(grammar));
+        if route {
+            map.insert("max_tokens".to_string(), serde_json::json!(48));
+        }
     }
     body.to_string()
 }

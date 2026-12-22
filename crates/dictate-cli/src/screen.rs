@@ -116,7 +116,6 @@ pub(crate) fn foreground() -> Option<usize> {
 pub(crate) fn own_window(window: usize) -> bool {
     extern "system" {
         fn GetWindowThreadProcessId(window: *mut core::ffi::c_void, process: *mut u32) -> u32;
-        fn GetCurrentProcessId() -> u32;
     }
     if window == 0 {
         return false;
@@ -125,7 +124,7 @@ pub(crate) fn own_window(window: usize) -> bool {
     unsafe {
         GetWindowThreadProcessId(window as *mut core::ffi::c_void, &raw mut process);
     }
-    process != 0 && process == unsafe { GetCurrentProcessId() }
+    crate::insert::own_process(process)
 }
 
 #[cfg(not(windows))]
@@ -254,9 +253,26 @@ pub fn resolved_name(window: usize, reference: &str) -> Result<String, String> {
     if parse_id(&wanted).is_none() {
         return Ok(wanted);
     }
+    Ok(control_of(window, &wanted)?.name.clone())
+}
+
+/// Returns the control behind a `#2` reference or a name.
+pub fn control_of(window: usize, reference: &str) -> Result<Control, String> {
+    let wanted = checked_name(reference)?;
     let screen = read(window)?;
-    let control = pick(&screen.controls, &wanted)?;
-    Ok(control.name.clone())
+    match pick(&screen.controls, &wanted) {
+        Ok(control) => Ok(control.clone()),
+        Err(error) if parse_id(&wanted).is_some() => Err(error),
+        Err(error) if error.starts_with("More than one") => Err(error),
+        Err(_) => Ok(Control {
+            name: wanted,
+            kind: String::new(),
+            enabled: true,
+            offscreen: false,
+            focused: false,
+            value: String::new(),
+        }),
+    }
 }
 
 pub fn obstacles(window: usize) -> Vec<Rect> {
@@ -299,29 +315,6 @@ fn guard_control(control: &Control) -> Result<(), String> {
     Ok(())
 }
 
-fn check_actionable(window: usize, reference: &str) -> Result<(), String> {
-    let wanted = checked_name(reference)?;
-    if parse_id(&wanted).is_some() {
-        return Ok(());
-    }
-    let Ok(screen) = read(window) else {
-        return Ok(());
-    };
-    let folded = fold(&wanted);
-    let matches: Vec<&Control> = screen
-        .controls
-        .iter()
-        .filter(|control| fold(&control.name) == folded)
-        .collect();
-    if matches.len() == 1 && !matches[0].enabled {
-        return Err(format!(
-            "{} is currently disabled.",
-            control_label(matches[0])
-        ));
-    }
-    Ok(())
-}
-
 fn check_focused_field(window: usize) -> Result<(), String> {
     let Ok(screen) = read(window) else {
         return Ok(());
@@ -332,16 +325,33 @@ fn check_focused_field(window: usize) -> Result<(), String> {
     Ok(())
 }
 
-pub fn click_with(window: usize, name: &str, silent: bool) -> Result<String, String> {
-    let wanted = resolved_name(window, name)?;
-    check_actionable(window, &wanted)?;
-    if is_destructive(&wanted) {
+pub fn click_with(window: usize, reference: &str, silent: bool) -> Result<String, String> {
+    let wanted = checked_name(reference)?;
+    if parse_id(&wanted).is_none() {
+        if is_destructive(&wanted) {
+            return Err(format!(
+                "Dictate will not press \"{wanted}\" on its own. Ask the person to confirm it."
+            ));
+        }
+        if !silent && (window == 0 || !platform::front(window)) {
+            return Err(NOT_FRONT.to_string());
+        }
+    }
+    let control = control_of(window, &wanted)?;
+    if !control.enabled {
         return Err(format!(
-            "Dictate will not press \"{wanted}\" on its own. Ask the person to confirm it."
+            "{} is currently disabled.",
+            control_label(&control)
+        ));
+    }
+    if is_destructive(&control.name) {
+        return Err(format!(
+            "Dictate will not press \"{}\" on its own. Ask the person to confirm it.",
+            control.name
         ));
     }
     if silent {
-        let background = wanted.clone();
+        let background = control.clone();
         if let Ok(done) = answer(move || platform::click_pattern(window, &background)) {
             invalidate();
             return Ok(done);
@@ -350,14 +360,14 @@ pub fn click_with(window: usize, name: &str, silent: bool) -> Result<String, Str
     if !platform::front(window) {
         return Err(NOT_FRONT.to_string());
     }
-    let result = answer(move || platform::click(window, &wanted));
+    let result = answer(move || platform::click(window, &control));
     invalidate();
     result
 }
 
-pub fn rect(window: usize, name: &str) -> Result<Rect, String> {
-    let wanted = resolved_name(window, name)?;
-    answer(move || platform::rect(window, &wanted))
+pub fn rect(window: usize, reference: &str) -> Result<Rect, String> {
+    let control = control_of(window, reference)?;
+    answer(move || platform::rect(window, &control))
 }
 
 pub fn navigation_target(window: usize, name: &str) -> bool {
@@ -432,7 +442,7 @@ fn checked_name(name: &str) -> Result<String, String> {
 }
 
 enum PendingAction {
-    Control(String),
+    Control(Control),
     Point {
         x: i32,
         y: i32,
@@ -449,7 +459,7 @@ enum PendingAction {
 
 fn pending_info(action: &PendingAction) -> (&'static str, String) {
     match action {
-        PendingAction::Control(control) => ("click_control", control.clone()),
+        PendingAction::Control(control) => ("click_control", control.name.clone()),
         PendingAction::Point { x, y, .. } => ("click_at", format!("{x}, {y}")),
         PendingAction::Drag { x1, y1, x2, y2 } => ("drag", format!("{x1}, {y1} to {x2}, {y2}")),
     }
@@ -481,14 +491,13 @@ pub fn forget() {
     }
 }
 
-pub fn ask(window: usize, name: &str) -> Result<String, String> {
-    let wanted = checked_name(name)?;
+pub fn ask(window: usize, reference: &str) -> Result<String, String> {
+    let wanted = checked_name(reference)?;
     if !platform::front(window) {
         return Err(NOT_FRONT.to_string());
     }
     let screen = answer(move || platform::read(window))?;
-    let control = pick(&screen.controls, &wanted)?;
-    let control = control.name.clone();
+    let control = pick(&screen.controls, &wanted)?.clone();
     forget();
     crate::desktop::forget();
     crate::pc::forget();
@@ -499,7 +508,7 @@ pub fn ask(window: usize, name: &str) -> Result<String, String> {
             at: std::time::Instant::now(),
         });
     }
-    Ok(format!("Press \"{control}\"?"))
+    Ok(format!("Press \"{}\"?", control.name))
 }
 
 pub fn ask_point(window: usize, x: i32, y: i32, right: bool, count: u8) -> Result<String, String> {
@@ -593,7 +602,322 @@ pub fn click_requested(request: &str) -> bool {
 }
 
 pub fn drag_requested(request: &str) -> bool {
-    mentions_action(request, &["drag", "arrasta", "arrastar", "puxa", "puxar"])
+    mentions_action(
+        request,
+        &[
+            "drag",
+            "dragging",
+            "arrasta",
+            "arrastar",
+            "puxa",
+            "puxar",
+            "draw",
+            "draws",
+            "drawing",
+            "desenha",
+            "desenhar",
+            "desenho",
+            "trace",
+            "traca",
+            "tracar",
+            "traco",
+            "risca",
+            "riscar",
+            "pinta",
+            "pintar",
+            "circulo",
+            "circle",
+            "quadrado",
+            "square",
+            "retangulo",
+            "rectangle",
+            "forma",
+            "shape",
+            "linha",
+            "line",
+            "seleciona",
+            "selecionar",
+            "select",
+            "move",
+            "mover",
+            "redimensiona",
+            "redimensionar",
+            "resize",
+        ],
+    )
+}
+
+pub fn clear_requested(request: &str) -> bool {
+    mentions_action(
+        request,
+        &[
+            "clear",
+            "erase",
+            "delete",
+            "replace",
+            "overwrite",
+            "apaga",
+            "apagar",
+            "apague",
+            "limpa",
+            "limpar",
+            "limpe",
+            "esvazia",
+            "esvaziar",
+            "esvazie",
+            "substitui",
+            "substituir",
+            "reescreve",
+            "reescrever",
+        ],
+    )
+}
+
+pub fn delete_requested(request: &str) -> bool {
+    mentions_action(
+        request,
+        &[
+            "clear", "erase", "delete", "apaga", "apagar", "apague", "limpa", "limpar", "limpe",
+            "esvazia", "esvaziar", "esvazie",
+        ],
+    )
+}
+
+pub fn write_requested(request: &str) -> bool {
+    mentions_action(
+        request,
+        &[
+            "escreve",
+            "escrever",
+            "escreva",
+            "digita",
+            "digitar",
+            "digite",
+            "type",
+            "write",
+            "acrescenta",
+            "acrescentar",
+            "adiciona",
+            "adicionar",
+            "insere",
+            "inserir",
+            "poe",
+            "mete",
+            "substitui",
+            "substituir",
+            "reescreve",
+            "reescrever",
+            "replace",
+            "overwrite",
+            "manda",
+            "mandar",
+            "envia",
+            "enviar",
+        ],
+    )
+}
+
+pub fn navigate_requested(request: &str) -> bool {
+    mentions_action(
+        request,
+        &[
+            "pesquisa",
+            "pesquisar",
+            "pesquise",
+            "procura",
+            "procurar",
+            "procure",
+            "busca",
+            "buscar",
+            "busque",
+            "search",
+            "abre",
+            "abrir",
+            "abra",
+            "open",
+            "vai",
+            "ir",
+            "va",
+            "go",
+            "entra",
+            "entrar",
+            "entre",
+            "enter",
+            "visita",
+            "visitar",
+            "navega",
+            "navegar",
+            "acede",
+            "aceder",
+        ],
+    )
+}
+
+fn editable_control(control: &Control) -> bool {
+    matches!(control.kind.as_str(), "document" | "field" | "combo box")
+}
+
+pub fn clear_text(window: usize) -> Result<String, String> {
+    if window == 0 {
+        return Err(NO_WINDOW.to_string());
+    }
+    if !platform::front(window) {
+        return Err(NOT_FRONT.to_string());
+    }
+    let screen = read(window)?;
+    let entries = describe::indexed(&screen.controls);
+    let browser =
+        crate::insert::app_of_window(window).is_some_and(|app| crate::desktop::browser_app(&app));
+    let focused = entries
+        .iter()
+        .find(|(_, control)| {
+            control.focused
+                && control.enabled
+                && !control.offscreen
+                && editable_control(control)
+                && !page_document(control, &screen.title, browser)
+        })
+        .map(|(id, control)| {
+            (
+                *id,
+                control.focused,
+                control.kind.clone(),
+                control.name.clone(),
+            )
+        });
+    let target = focused.or_else(|| {
+        if browser {
+            return None;
+        }
+        entries
+            .iter()
+            .find(|(_, control)| {
+                control.enabled
+                    && !control.offscreen
+                    && editable_control(control)
+                    && !page_document(control, &screen.title, browser)
+            })
+            .map(|(id, control)| {
+                (
+                    *id,
+                    control.focused,
+                    control.kind.clone(),
+                    control.name.clone(),
+                )
+            })
+    });
+    let label = match target {
+        Some((id, focused, kind, name)) => {
+            if !focused {
+                click(window, &format!("#{id}"))?;
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+            format!(" in {kind} \"{}\"", clip(&name, 32))
+        }
+        None if browser => return Err("Click the text field you want to clear first.".to_string()),
+        None => String::new(),
+    };
+    press_key(window, "ctrl+a")?;
+    press_key(window, "backspace")?;
+    Ok(format!("Cleared the text{label}."))
+}
+
+fn page_document(control: &Control, title: &str, browser: bool) -> bool {
+    if control.kind != "document" {
+        return false;
+    }
+    let value = control.value.trim();
+    if looks_like_url(value) || value.contains("://") {
+        return true;
+    }
+    browser && control.name.chars().count() >= 3 && fold(title).contains(&fold(&control.name))
+}
+
+pub fn focus_editable(window: usize) -> Result<Option<String>, String> {
+    if window == 0 {
+        return Err(NO_WINDOW.to_string());
+    }
+    if !platform::front(window) {
+        return Err(NOT_FRONT.to_string());
+    }
+    let screen = read(window)?;
+    let entries = describe::indexed(&screen.controls);
+    let browser =
+        crate::insert::app_of_window(window).is_some_and(|app| crate::desktop::browser_app(&app));
+    if entries.iter().any(|(_, control)| {
+        control.focused
+            && control.enabled
+            && !control.offscreen
+            && editable_control(control)
+            && !page_document(control, &screen.title, browser)
+    }) {
+        return Ok(None);
+    }
+    let mut best: Option<(u8, usize, String, String)> = None;
+    for (id, control) in &entries {
+        if !control.enabled || control.offscreen || !editable_control(control) {
+            continue;
+        }
+        if page_document(control, &screen.title, browser) {
+            continue;
+        }
+        let priority = u8::from(is_navigation_field(control));
+        let better = match &best {
+            None => true,
+            Some((rank, known, ..)) => priority < *rank || (priority == *rank && *id < *known),
+        };
+        if better {
+            best = Some((priority, *id, control.kind.clone(), control.name.clone()));
+        }
+    }
+    let Some((_, id, kind, name)) = best else {
+        return Ok(None);
+    };
+    click(window, &format!("#{id}"))?;
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    Ok(Some(format!("Focused {kind} \"{}\".", clip(&name, 32))))
+}
+
+pub fn editable_focused(window: usize) -> bool {
+    if window == 0 || !platform::front(window) {
+        return false;
+    }
+    platform::editable(window).unwrap_or(false)
+}
+
+pub fn focused_control(window: usize) -> Option<Control> {
+    if window == 0 || !allowed() {
+        return None;
+    }
+    read(window)
+        .ok()?
+        .controls
+        .into_iter()
+        .find(|control| control.focused && control.enabled && !control.offscreen)
+}
+
+fn looks_like_url(value: &str) -> bool {
+    let value = value.trim();
+    value.contains("://")
+        || (!value.contains(char::is_whitespace)
+            && value.contains('.')
+            && value
+                .split('.')
+                .next()
+                .is_some_and(|label| label.len() >= 2))
+}
+
+pub fn is_navigation_field(control: &Control) -> bool {
+    if !matches!(control.kind.as_str(), "field" | "combo box") {
+        return false;
+    }
+    let name = crate::desktop::normalize(&control.name);
+    [
+        "endereco", "address", "pesquisa", "search", "barra de", "url",
+    ]
+    .iter()
+    .any(|cue| name.contains(cue))
+        || looks_like_url(&control.value)
 }
 
 pub fn click_now(window: usize, x: i32, y: i32, right: bool, count: u8) -> Result<String, String> {
@@ -708,7 +1032,35 @@ pub fn summary(window: usize) -> Option<String> {
     if window == 0 || !allowed() {
         return None;
     }
-    read(window).ok().map(|screen| describe(&screen))
+    read(window).ok().map(|screen| {
+        let mut text = brief(&screen);
+        if let Some(bounds) = window_bounds(window) {
+            text.push_str(&format!(
+                "\nWindow area: x={} y={} width={} height={}",
+                bounds.x, bounds.y, bounds.width, bounds.height
+            ));
+        }
+        text
+    })
+}
+
+/// Reads the window once for both the accessibility brief and the semantic line.
+pub fn snapshot(window: usize) -> (String, String) {
+    if window == 0 || !allowed() {
+        return (String::new(), String::new());
+    }
+    let process = window_process(window).unwrap_or_default();
+    let Ok(screen) = read(window) else {
+        return (String::new(), String::new());
+    };
+    let mut text = brief(&screen);
+    if let Some(bounds) = window_bounds(window) {
+        text.push_str(&format!(
+            "\nWindow area: x={} y={} width={} height={}",
+            bounds.x, bounds.y, bounds.width, bounds.height
+        ));
+    }
+    (text, semantic_from_process(&screen, &process))
 }
 
 /// The outer rectangle of the window on screen, used to keep OCR clicks and
@@ -780,18 +1132,6 @@ fn window_process(window: usize) -> Option<String> {
 #[cfg(not(windows))]
 fn window_process(_window: usize) -> Option<String> {
     None
-}
-
-/// A short plain-language line about what is open in the window, read from
-/// the cached accessibility tree: browser page, editor file or folder.
-pub fn semantic(window: usize) -> String {
-    if window == 0 || !allowed() {
-        return String::new();
-    }
-    let process = window_process(window).unwrap_or_default();
-    read(window)
-        .map(|screen| semantic_from_process(&screen, &process))
-        .unwrap_or_default()
 }
 
 fn title_parts(title: &str) -> Vec<String> {
@@ -987,10 +1327,10 @@ pub fn locate(window: usize, name: &str) -> Result<(Rect, String), String> {
         return Err(NOT_FRONT.to_string());
     }
     let screen = answer(move || platform::read(window))?;
-    let control = pick(&screen.controls, &wanted)?.name.clone();
-    let target = control.clone();
-    let rect = answer(move || platform::rect(window, &target))?;
-    Ok((rect, control))
+    let control = pick(&screen.controls, &wanted)?.clone();
+    let name = control.name.clone();
+    let rect = answer(move || platform::rect(window, &control))?;
+    Ok((rect, name))
 }
 
 pub fn decline() -> String {
@@ -1363,7 +1703,7 @@ pub fn type_text_with(window: usize, text: &str, silent: bool) -> Result<String,
 
 mod describe;
 use describe::{answer, clean, clip, fold, parse_id, pick, typed};
-pub use describe::{describe, is_destructive};
+pub use describe::{brief, describe, is_destructive};
 #[cfg(windows)]
 mod platform {
     use super::*;
@@ -1392,10 +1732,46 @@ mod platform {
     extern "system" {
         fn GetForegroundWindow() -> *mut core::ffi::c_void;
         fn GetWindowThreadProcessId(window: *mut core::ffi::c_void, process: *mut u32) -> u32;
+        fn GetWindow(window: *mut core::ffi::c_void, command: u32) -> *mut core::ffi::c_void;
+        fn GetWindowLongW(window: *mut core::ffi::c_void, index: i32) -> i32;
     }
 
     pub(super) fn front(window: usize) -> bool {
-        unsafe { GetForegroundWindow() == window as *mut core::ffi::c_void }
+        unsafe {
+            let target = window as *mut core::ffi::c_void;
+            let foreground = GetForegroundWindow();
+            if foreground == target {
+                return true;
+            }
+            if foreground.is_null() {
+                return false;
+            }
+            let mut front_process = 0u32;
+            let mut target_process = 0u32;
+            GetWindowThreadProcessId(foreground, &mut front_process);
+            GetWindowThreadProcessId(target, &mut target_process);
+            if front_process == 0 || front_process != target_process {
+                return false;
+            }
+            const GWL_STYLE: i32 = -16;
+            const WS_CAPTION: u32 = 0x00C0_0000;
+            const GW_OWNER: u32 = 4;
+            if (GetWindowLongW(foreground, GWL_STYLE) as u32) & WS_CAPTION != 0 {
+                return false;
+            }
+            let mut current = foreground;
+            for _ in 0..8 {
+                let owner = GetWindow(current, GW_OWNER);
+                if owner.is_null() || owner == current {
+                    return false;
+                }
+                if owner == target {
+                    return true;
+                }
+                current = owner;
+            }
+            false
+        }
     }
 
     pub(super) fn editable(window: usize) -> Result<bool, String> {
@@ -1537,38 +1913,15 @@ mod platform {
         })
     }
 
-    pub(super) fn click(window: usize, wanted: &str) -> Result<String, String> {
+    pub(super) fn click(window: usize, control: &Control) -> Result<String, String> {
         if !front(window) {
             return Err(NOT_FRONT.to_string());
         }
-        let screen = read(window)?;
-        let control = match pick(&screen.controls, wanted) {
-            Ok(control) => control.clone(),
-            Err(error) => {
-                if parse_id(wanted).is_some() {
-                    return Err(error);
-                }
-                let folded = fold(wanted);
-                let hidden: Vec<&Control> = screen
-                    .controls
-                    .iter()
-                    .filter(|control| control.enabled && fold(&control.name) == folded)
-                    .collect();
-                match hidden.len() {
-                    1 => hidden[0].clone(),
-                    0 => return Err(error),
-                    _ => return Err(format!("More than one control is named \"{wanted}\".")),
-                }
-            }
-        };
         let control_label = control.name.clone();
         let automation = automation()?;
         let root = root(&automation, window)?;
         let walker = walker(&automation)?;
-        let element = match find(&walker, &root, &control_label) {
-            Ok(element) => element,
-            Err(error) => find_any(&walker, &root, &control_label).map_err(|_| error)?,
-        };
+        let element = find_control(&walker, &root, control)?;
         if !flag(&element, IUIAutomationElement::CurrentIsOffscreen) {
             if let Some((x, y)) = clickable_center(&element) {
                 if crate::insert::click_point(window, x, y, false, 1).is_ok() {
@@ -1632,11 +1985,11 @@ mod platform {
             .map_err(|error| format!("The window did not scroll: {error}"))
     }
 
-    pub(super) fn rect(window: usize, wanted: &str) -> Result<Rect, String> {
+    pub(super) fn rect(window: usize, control: &Control) -> Result<Rect, String> {
         let automation = automation()?;
         let root = root(&automation, window)?;
         let walker = walker(&automation)?;
-        let element = find(&walker, &root, wanted)?;
+        let element = find_control(&walker, &root, control)?;
         let bounds = unsafe { element.CurrentBoundingRectangle() }
             .map_err(|error| format!("The control has no place on screen: {error}"))?;
         let width = bounds.right - bounds.left;
@@ -1850,55 +2203,59 @@ mod platform {
         }
     }
 
-    fn find(
+    fn find_control(
         walker: &IUIAutomationTreeWalker,
         parent: &IUIAutomationElement,
-        wanted: &str,
+        control: &Control,
     ) -> Result<IUIAutomationElement, String> {
-        let mut found: Option<IUIAutomationElement> = None;
+        let mut best: Option<(i32, IUIAutomationElement)> = None;
         let mut nodes = 0;
-        search(walker, parent, wanted, 0, &mut nodes, &mut found)?;
-        found.ok_or_else(|| format!("No control named \"{wanted}\" is available."))
+        search_control(walker, parent, control, 0, &mut nodes, &mut best);
+        best.map(|(_, element)| element)
+            .ok_or_else(|| format!("No control named \"{}\" is available.", control.name))
     }
 
-    fn search(
+    fn search_control(
         walker: &IUIAutomationTreeWalker,
         parent: &IUIAutomationElement,
-        wanted: &str,
+        control: &Control,
         depth: usize,
         nodes: &mut usize,
-        found: &mut Option<IUIAutomationElement>,
-    ) -> Result<(), String> {
+        best: &mut Option<(i32, IUIAutomationElement)>,
+    ) {
         if depth > MAX_DEPTH || *nodes >= MAX_NODES {
-            return Ok(());
+            return;
         }
         let mut child = unsafe { walker.GetFirstChildElement(parent) };
         while let Ok(element) = child {
             *nodes += 1;
             if *nodes >= MAX_NODES {
-                return Ok(());
+                return;
             }
-            if matches(&element, wanted) {
-                if found.is_some() {
-                    return Err(format!("More than one control is named \"{wanted}\"."));
+            if fold(&name(&element)) == fold(&control.name)
+                && !flag(&element, IUIAutomationElement::CurrentIsPassword)
+                && flag(&element, IUIAutomationElement::CurrentIsEnabled)
+            {
+                let kind = unsafe { element.CurrentControlType() }.unwrap_or(UIA_CONTROLTYPE_ID(0));
+                let mut score = 0;
+                if !control.kind.trim().is_empty()
+                    && kind_name(kind).eq_ignore_ascii_case(control.kind.trim())
+                {
+                    score += 8;
                 }
-                *found = Some(element.clone());
+                if !control.value.is_empty() && value(&element) == control.value {
+                    score += 4;
+                }
+                if !flag(&element, IUIAutomationElement::CurrentIsOffscreen) {
+                    score += 2;
+                }
+                if best.as_ref().is_none_or(|(known, _)| score > *known) {
+                    *best = Some((score, element.clone()));
+                }
             }
-            search(walker, &element, wanted, depth + 1, nodes, found)?;
+            search_control(walker, &element, control, depth + 1, nodes, best);
             child = unsafe { walker.GetNextSiblingElement(&element) };
         }
-        Ok(())
-    }
-
-    fn matches(element: &IUIAutomationElement, wanted: &str) -> bool {
-        if fold(&name(element)) != fold(wanted) {
-            return false;
-        }
-        if flag(element, IUIAutomationElement::CurrentIsPassword) {
-            return false;
-        }
-        flag(element, IUIAutomationElement::CurrentIsEnabled)
-            && !flag(element, IUIAutomationElement::CurrentIsOffscreen)
     }
 
     fn press(element: &IUIAutomationElement) -> Result<(), String> {
@@ -1946,57 +2303,11 @@ mod platform {
         Err("This control cannot be pressed from here.".to_string())
     }
 
-    fn find_any(
-        walker: &IUIAutomationTreeWalker,
-        parent: &IUIAutomationElement,
-        wanted: &str,
-    ) -> Result<IUIAutomationElement, String> {
-        let mut found: Option<IUIAutomationElement> = None;
-        let mut nodes = 0;
-        search_any(walker, parent, wanted, 0, &mut nodes, &mut found)?;
-        found.ok_or_else(|| format!("No control named \"{wanted}\" is available."))
-    }
-
-    fn search_any(
-        walker: &IUIAutomationTreeWalker,
-        parent: &IUIAutomationElement,
-        wanted: &str,
-        depth: usize,
-        nodes: &mut usize,
-        found: &mut Option<IUIAutomationElement>,
-    ) -> Result<(), String> {
-        if depth > MAX_DEPTH || *nodes >= MAX_NODES {
-            return Ok(());
-        }
-        let mut child = unsafe { walker.GetFirstChildElement(parent) };
-        while let Ok(element) = child {
-            *nodes += 1;
-            if *nodes >= MAX_NODES {
-                return Ok(());
-            }
-            if matches_any(&element, wanted) {
-                if found.is_some() {
-                    return Err(format!("More than one control is named \"{wanted}\"."));
-                }
-                *found = Some(element.clone());
-            }
-            search_any(walker, &element, wanted, depth + 1, nodes, found)?;
-            child = unsafe { walker.GetNextSiblingElement(&element) };
-        }
-        Ok(())
-    }
-
-    fn matches_any(element: &IUIAutomationElement, wanted: &str) -> bool {
-        fold(&name(element)) == fold(wanted)
-            && !flag(element, IUIAutomationElement::CurrentIsPassword)
-            && flag(element, IUIAutomationElement::CurrentIsEnabled)
-    }
-
-    pub(super) fn click_pattern(window: usize, wanted: &str) -> Result<String, String> {
+    pub(super) fn click_pattern(window: usize, control: &Control) -> Result<String, String> {
         let automation = automation()?;
         let root = root(&automation, window)?;
         let walker = walker(&automation)?;
-        let element = find(&walker, &root, wanted)?;
+        let element = find_control(&walker, &root, control)?;
         if flag(&element, IUIAutomationElement::CurrentIsPassword)
             || !flag(&element, IUIAutomationElement::CurrentIsEnabled)
             || flag(&element, IUIAutomationElement::CurrentIsOffscreen)
@@ -2004,7 +2315,7 @@ mod platform {
             return Err("This control cannot be used in the background.".to_string());
         }
         if press(&element).is_ok() {
-            return Ok(format!("Pressed \"{wanted}\" in the background."));
+            return Ok(format!("Pressed \"{}\" in the background.", control.name));
         }
         Err("This control cannot be pressed in the background.".to_string())
     }
@@ -2233,11 +2544,11 @@ mod platform {
         Err("Reading the screen is Windows only for now.".to_string())
     }
 
-    pub(super) fn click(_window: usize, _wanted: &str) -> Result<String, String> {
+    pub(super) fn click(_window: usize, _control: &Control) -> Result<String, String> {
         Err("Pressing a control is Windows only for now.".to_string())
     }
 
-    pub(super) fn click_pattern(_window: usize, _wanted: &str) -> Result<String, String> {
+    pub(super) fn click_pattern(_window: usize, _control: &Control) -> Result<String, String> {
         Err("Pressing a control in the background is Windows only for now.".to_string())
     }
 
@@ -2249,7 +2560,7 @@ mod platform {
         Err("Scrolling a window is Windows only for now.".to_string())
     }
 
-    pub(super) fn rect(_window: usize, _wanted: &str) -> Result<Rect, String> {
+    pub(super) fn rect(_window: usize, _control: &Control) -> Result<Rect, String> {
         Err("Showing a control on screen is Windows only for now.".to_string())
     }
 

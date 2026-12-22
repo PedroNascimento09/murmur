@@ -389,6 +389,24 @@ fn spawn(target: &'static VisionProfile) -> Result<(), String> {
     Err("the screen vision model took too long to start".to_string())
 }
 
+/// Starts the vision server in the background when it is installed and not
+/// already running, so the first screen question does not pay the load time.
+/// Does nothing when no vision model is installed.
+pub fn warm() {
+    if !available() {
+        return;
+    }
+    let state = state();
+    if state["ready"].as_bool() == Some(true) || state["loading"].as_bool() == Some(true) {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("murmur-vision-warm".to_string())
+        .spawn(|| {
+            let _ = ensure();
+        });
+}
+
 pub fn ensure() -> Result<&'static str, String> {
     let Some(target) = selected() else {
         return Err(

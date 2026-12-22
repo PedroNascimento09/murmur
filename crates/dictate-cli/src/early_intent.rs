@@ -42,7 +42,9 @@ pub enum Intent {
 }
 
 static LAST: Mutex<Option<(Instant, Intent, String)>> = Mutex::new(None);
+static LAST_REFLEX: Mutex<Option<(Instant, crate::reflex::Reflex)>> = Mutex::new(None);
 static LAST_WARM: Mutex<Option<Instant>> = Mutex::new(None);
+static LAST_VISION_WARM: Mutex<Option<Instant>> = Mutex::new(None);
 static WARMING: AtomicBool = AtomicBool::new(false);
 
 pub fn classify(text: &str) -> Option<Intent> {
@@ -176,10 +178,65 @@ fn warm_writer() {
     }
 }
 
+/// In frontier mode the screen vision model loads while the person is still
+/// speaking, so the first screen question does not wait for the load.
+fn warm_frontier_vision() {
+    let config = crate::config::load();
+    if !config.skydive_mode || !config.writer_actions {
+        return;
+    }
+    let now = Instant::now();
+    let Ok(slot) = LAST_VISION_WARM.lock() else {
+        return;
+    };
+    if slot.is_some_and(|at| now.saturating_duration_since(at) < WARM_GAP) {
+        return;
+    }
+    drop(slot);
+    if let Ok(mut slot) = LAST_VISION_WARM.lock() {
+        *slot = Some(now);
+    }
+    crate::generate::vision::warm();
+}
+
+/// Full-duplex barge-in: a live partial that is exactly a stop/pause word
+/// stops the running task at once, instead of waiting for endpointing.
+fn barge_in(text: &str) {
+    let Some(reflex) = crate::reflex::classify(text) else {
+        return;
+    };
+    if !matches!(
+        reflex,
+        crate::reflex::Reflex::Pause | crate::reflex::Reflex::Stop
+    ) {
+        return;
+    }
+    let active = crate::task::current().is_some_and(|state| state.is_active());
+    if !active {
+        return;
+    }
+    let now = Instant::now();
+    let Ok(mut slot) = LAST_REFLEX.lock() else {
+        return;
+    };
+    if slot.is_some_and(|(at, last)| last == reflex && now.saturating_duration_since(at) < GAP) {
+        return;
+    }
+    *slot = Some((now, reflex));
+    drop(slot);
+    crate::voice::stop();
+    match reflex {
+        crate::reflex::Reflex::Pause => crate::coordinator::pause(),
+        _ => crate::coordinator::stop(),
+    }
+}
+
 /// Called for every live caption piece. Cheap when there is no intent.
 pub fn observe(text: &str) {
     if !text.trim().is_empty() {
         warm_writer();
+        warm_frontier_vision();
+        barge_in(text);
     }
     let Some(intent) = classify(text) else {
         return;
