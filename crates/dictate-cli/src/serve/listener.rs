@@ -18,7 +18,7 @@ pub struct Server {
 
 impl Server {
     pub fn app_url(&self) -> String {
-        format!("{}/?t={}", self.address, self.token)
+        format!("{}/#t={}", self.address, self.token)
     }
 }
 
@@ -51,7 +51,28 @@ fn write_address(port: u16, token: &str) {
     #[cfg(not(unix))]
     {
         let _ = fs::write(&path, text);
+        restrict_owner_only(&path);
     }
+}
+
+#[cfg(windows)]
+fn restrict_owner_only(path: &std::path::Path) {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    let Ok(user) = std::env::var("USERNAME") else {
+        return;
+    };
+    if user.is_empty() || user.contains(['&', '|', '>', '<', '^', '%']) {
+        return;
+    }
+    let _ = Command::new("icacls")
+        .arg(path)
+        .arg("/inheritance:r")
+        .arg("/grant:r")
+        .arg(format!("{user}:F"))
+        .creation_flags(0x0800_0000)
+        .status();
 }
 
 fn warm(session: &Arc<Session>) {

@@ -63,9 +63,9 @@ fn full_settings() -> serde_json::Value {
     let config = crate::config::load();
     let mut value = serde_json::to_value(&config).unwrap_or_else(|_| serde_json::json!({}));
     value["version"] = serde_json::json!(VERSION);
-    value["autostart"] = serde_json::json!(dictate_core::autostart::entry().is_some());
-    value["autostart_entry"] =
-        serde_json::json!(dictate_core::autostart::entry().unwrap_or_default());
+    let login = dictate_core::autostart::entry();
+    value["autostart"] = serde_json::json!(login.is_some());
+    value["autostart_entry"] = serde_json::json!(login.unwrap_or_default());
     value["models_ready"] = serde_json::json!(crate::models::ready());
     value["writer_api_key"] = serde_json::json!("");
     value["writer_api_key_set"] = serde_json::json!(!config.writer_api_key.trim().is_empty());
@@ -230,14 +230,19 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
                     config.writer_vision = text.trim().to_ascii_lowercase();
                 }
             }
+            "writer_instructions" => {
+                if let Some(text) = value.as_str() {
+                    config.writer_instructions = text.trim().chars().take(2000).collect();
+                }
+            }
             "cursor_speed" => {
                 if let Some(text) = value.as_str() {
                     let text = text.trim().to_ascii_lowercase();
-                    if !["normal", "fast"].contains(&text.as_str()) {
+                    if !["deliberate", "normal", "fast"].contains(&text.as_str()) {
                         return fail(
                             stream,
                             "400 Bad Request",
-                            "cursor_speed needs normal or fast",
+                            "cursor_speed needs deliberate, normal or fast",
                         );
                     }
                     config.cursor_speed = text;
@@ -303,16 +308,15 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
                     }
                 }
             }
-            "auto_language" | "sounds" | "always_on" | "trailing_space" | "submit"
-            | "mute_playing" | "tap_records" | "live_type" | "start_hidden"
-            | "dictation_enabled" | "remove_fillers" | "apply_corrections"
-            | "preserve_technical" | "echo_cancel" | "compact_island" | "writer"
-            | "writer_review" | "writer_actions" | "manage_memory" | "onboarding_done"
-            | "show_tips" | "screen_memory" | "voice_replies" | "silent_actions" => {
+            "auto_language" | "always_on" | "trailing_space" | "submit" | "mute_playing"
+            | "tap_records" | "live_type" | "start_hidden" | "dictation_enabled"
+            | "remove_fillers" | "apply_corrections" | "preserve_technical" | "echo_cancel"
+            | "compact_island" | "writer" | "writer_review" | "writer_actions" | "skydive_mode"
+            | "guide_mode" | "manage_memory" | "onboarding_done" | "show_tips"
+            | "screen_memory" | "voice_replies" | "silent_actions" => {
                 if let Some(flag) = value.as_bool() {
                     match key.as_str() {
                         "auto_language" => config.auto_language = flag,
-                        "sounds" => config.sounds = flag,
                         "always_on" => config.always_on = flag,
                         "trailing_space" => config.trailing_space = flag,
                         "submit" => config.submit = flag,
@@ -329,6 +333,8 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
                         "writer" => config.writer = flag,
                         "writer_review" => config.writer_review = flag,
                         "writer_actions" => config.writer_actions = flag,
+                        "skydive_mode" => config.skydive_mode = flag,
+                        "guide_mode" => config.guide_mode = flag,
                         "show_tips" => config.show_tips = flag,
                         "screen_memory" => config.screen_memory = flag,
                         "voice_replies" => config.voice_replies = flag,
@@ -350,11 +356,6 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
                         "annotation_seconds" => config.annotation_seconds = number.clamp(2, 60),
                         _ => config.hold_threshold_ms = number.min(5_000),
                     }
-                }
-            }
-            "sound_volume" => {
-                if let Some(number) = value.as_f64() {
-                    config.sound_volume = (number as f32).clamp(0.0, 1.0);
                 }
             }
             "silence_db" => {
@@ -411,6 +412,7 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
                     return fail(stream, "400 Bad Request", "intelligence must be an object");
                 };
                 merge_intelligence(&mut config.intelligence, fields);
+                crate::intelligence::forget_status();
                 if let Err(message) = crate::intelligence::check(&config.intelligence) {
                     return fail(stream, "400 Bad Request", &message);
                 }
@@ -451,6 +453,14 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
     }
     if let Err(message) = crate::writer::provider::check(&config) {
         return fail(stream, "400 Bad Request", &message);
+    }
+    if config.skydive_mode && crate::writer::provider::normalize(&config.writer_provider) == "local"
+    {
+        return fail(
+            stream,
+            "400 Bad Request",
+            "Frontier mode needs a cloud AI provider. Pick one on the AI Writer page first.",
+        );
     }
     if let Err(message) = crate::config::save(&config) {
         return fail(stream, "500 Internal Server Error", &message);
@@ -533,7 +543,7 @@ fn autostart(stream: &mut dyn Stream, body: &[u8]) -> Result<Flow, String> {
 
 fn intelligence_state(stream: &mut dyn Stream) -> Result<Flow, String> {
     let config = crate::config::load();
-    let status = crate::intelligence::status();
+    let status = crate::intelligence::status_cached();
     let body = crate::intelligence::state_json(&config.intelligence, &status);
     respond_json(stream, "200 OK", &body).map(|()| Flow::Serve)
 }
@@ -588,6 +598,7 @@ fn save_intelligence(stream: &mut dyn Stream, body: &[u8]) -> Result<Flow, Strin
     if let Err(message) = crate::config::save(&config) {
         return fail(stream, "500 Internal Server Error", &message);
     }
+    crate::intelligence::forget_status();
     intelligence_state(stream)
 }
 
@@ -617,7 +628,10 @@ fn intelligence_key(stream: &mut dyn Stream, body: &[u8], store: bool) -> Result
     match crate::intelligence::run(&payload) {
         Ok(reply) => match reply.get("error").and_then(|value| value.as_str()) {
             Some(message) => fail(stream, "400 Bad Request", message),
-            None => intelligence_state(stream),
+            None => {
+                crate::intelligence::forget_status();
+                intelligence_state(stream)
+            }
         },
         Err(message) => fail(stream, "500 Internal Server Error", &message),
     }

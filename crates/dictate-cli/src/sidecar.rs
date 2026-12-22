@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#![allow(dead_code)]
 mod discovery;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
@@ -22,7 +21,7 @@ pub use pcm::encode_pcm16;
 const DECLARED_LATENCY_MS: u32 = 1_500;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
-const LONG_REQUEST_TIMEOUT: Duration = Duration::from_secs(3_600);
+const LONG_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Clone)]
 enum Origin {
@@ -55,16 +54,8 @@ use discovery::engine_candidates;
 pub use discovery::{bundled_engine, python_for};
 
 impl SidecarEngine {
-    pub fn spawn(script_dir: &Path) -> Result<Self, EngineError> {
-        Self::start(script_dir, true, None)
-    }
-
     pub fn spawn_for(script_dir: &Path, stt: &str) -> Result<Self, EngineError> {
         Self::start(script_dir, true, Some(stt.to_string()))
-    }
-
-    pub fn spawn_offline(script_dir: &Path) -> Result<Self, EngineError> {
-        Self::start(script_dir, false, None)
     }
 
     fn start(
@@ -177,42 +168,8 @@ impl SidecarEngine {
         Ok(())
     }
 
-    fn quick_health(&mut self) -> bool {
-        if !matches!(self.child.try_wait(), Ok(None)) {
-            return false;
-        }
-        if self
-            .stdin
-            .write_all(b"{\"op\":\"hello\"}\n")
-            .and_then(|()| self.stdin.flush())
-            .is_err()
-        {
-            return false;
-        }
-        let deadline = Instant::now() + Duration::from_millis(600);
-        loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return false;
-            }
-            match self.stdout.recv_timeout(left) {
-                Ok(line) => {
-                    if let Ok(answer) = serde_json::from_str::<Response>(&line) {
-                        if answer.op == "hello" {
-                            return true;
-                        }
-                        if answer.op == "error" {
-                            return false;
-                        }
-                    }
-                }
-                Err(_) => return false,
-            }
-        }
-    }
-
     fn watchdog(&mut self) -> Result<(), EngineError> {
-        if self.quick_health() {
+        if matches!(self.child.try_wait(), Ok(None)) {
             return Ok(());
         }
         self.restart()
@@ -401,10 +358,6 @@ impl SidecarEngine {
         Ok(edited)
     }
 
-    pub fn stream_mode(&self) -> &str {
-        &self.stream_mode
-    }
-
     pub fn loaded(&mut self) -> Result<Vec<String>, EngineError> {
         let response = self.request(&Request {
             op: "loaded",
@@ -530,6 +483,12 @@ impl SidecarEngine {
             match serde_json::from_str::<Response>(&response) {
                 Ok(parsed) => {
                     if expected.is_some() && parsed.seq != expected {
+                        skipped += 1;
+                        if skipped > 5 {
+                            return Err(EngineError::Unavailable(
+                                "the engine answered out of order".to_string(),
+                            ));
+                        }
                         continue;
                     }
                     return Ok(parsed);

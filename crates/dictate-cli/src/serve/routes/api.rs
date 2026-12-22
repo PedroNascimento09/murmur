@@ -142,8 +142,17 @@ fn diagnostics(stream: &mut dyn Stream, session: &Session, uptime: u64) -> Resul
         .filter(|unit| unit.loaded)
         .map(|unit| serde_json::json!({ "unit": unit.unit, "idle_seconds": unit.idle_seconds }))
         .collect();
+    let last_dictation = crate::history::recent(1).into_iter().next().map(|entry| {
+        serde_json::json!({
+            "text": entry.text.chars().take(160).collect::<String>(),
+            "at": entry.at,
+            "app": entry.app,
+        })
+    });
     let body = serde_json::json!({
         "version": VERSION,
+        "microphone": crate::config::load().microphone,
+        "last_dictation": last_dictation,
         "uptime_seconds": uptime,
         "data_dir": crate::config::data_root().display().to_string(),
         "models_dir": crate::models::models_root().display().to_string(),

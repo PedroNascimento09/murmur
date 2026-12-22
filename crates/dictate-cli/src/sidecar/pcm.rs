@@ -9,10 +9,3 @@ pub fn encode_pcm16(samples: &[f32]) -> String {
     }
     BASE64.encode(bytes)
 }
-
-pub fn decode_pcm16(bytes: &[u8]) -> Vec<f32> {
-    bytes
-        .chunks_exact(2)
-        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32_768.0)
-        .collect()
-}

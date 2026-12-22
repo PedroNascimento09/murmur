@@ -69,7 +69,11 @@ fn handle(
             .map(|()| Flow::Serve);
     }
     if !crate::config::load().dictation_enabled && matches!(path, "/dictate" | "/dictate/begin") {
-        return fail(stream, "409 Conflict", "dictation is off");
+        return fail(
+            stream,
+            "409 Conflict",
+            "Dictation is off. Turn it on in Murmur, then try again.",
+        );
     }
     match path {
         "/dictate/begin" => {
@@ -188,7 +192,13 @@ fn live_captions(
 ) -> Result<Flow, String> {
     let wav = match read_pcm16(body) {
         Ok(wav) => wav,
-        Err(error) => return fail(stream, "400 Bad Request", &format!("bad wav: {error}")),
+        Err(_) => {
+            return fail(
+                stream,
+                "400 Bad Request",
+                "The recording could not be read. Record again and try once more.",
+            )
+        }
     };
     let samples = downmix(&wav.format, &wav.samples);
     let segment = header(headers, "x-dictate-window")
@@ -268,17 +278,22 @@ fn dictate(
             return fail(stream, "400 Bad Request", "nothing to clean");
         }
         let (source, detection, languages, clean_language) = detect_text(&text, &stored);
-        let edited = match session.clean_text(&text, Some(&clean), Some(&clean_language)) {
-            Ok(edited) if !edited.trim().is_empty() => edited,
-            Ok(_) => text.clone(),
-            Err(message) => return fail(stream, "500 Internal Server Error", &message),
+        let edited = if clean == "original" {
+            text.clone()
+        } else {
+            match session.clean_text(&text, Some(&clean), Some(&clean_language)) {
+                Ok(edited) if !edited.trim().is_empty() => edited,
+                Ok(_) => text.clone(),
+                Err(message) => return fail(stream, "500 Internal Server Error", &message),
+            }
         };
         let cleaned = finish(
             &edited,
             &languages,
             &clean_language,
-            &stored.snippets,
+            &stored,
             &style,
+            &clean,
         );
         let text = cleaned.text;
         let mut entry = crate::history::Entry::now(&text, "", &source, &source, &app, "text");
@@ -300,10 +315,20 @@ fn dictate(
 
     let wav = match read_pcm16(body) {
         Ok(wav) => wav,
-        Err(error) => return fail(stream, "400 Bad Request", &format!("bad wav: {error}")),
+        Err(_) => {
+            return fail(
+                stream,
+                "400 Bad Request",
+                "The recording could not be read. Record again and try once more.",
+            )
+        }
     };
     if wav.format.channels() != 1 || wav.format.sample_rate() != 16_000 {
-        return fail(stream, "400 Bad Request", "input must be 16 kHz mono pcm16");
+        return fail(
+            stream,
+            "400 Bad Request",
+            "The recording uses an unsupported audio format. Record again in Murmur.",
+        );
     }
     if wav.samples.is_empty() {
         return fail(
@@ -318,7 +343,7 @@ fn dictate(
             stream,
             "400 Bad Request",
             &format!(
-                "the recording is {seconds:.0} s; Dictate writes down up to {MAX_RECORDING_SECONDS:.0} s at a time"
+                "That recording is {seconds:.0} seconds long. Murmur writes up to {MAX_RECORDING_SECONDS:.0} seconds at a time. Record again in shorter parts."
             ),
         );
     }
@@ -335,7 +360,11 @@ fn dictate(
         pcm16[kept.start * 2..kept.end * 2].to_vec()
     };
     if pcm16.is_empty() {
-        return fail(stream, "400 Bad Request", "the recording is silence");
+        return fail(
+            stream,
+            "400 Bad Request",
+            "No clear speech was found in the recording. Speak a little louder and try again.",
+        );
     }
 
     let wanted = header(headers, "x-dictate-language")
@@ -370,20 +399,25 @@ fn dictate(
         (wanted.clone(), detection, languages, wanted.clone())
     };
     let detected = detection.primary.clone();
-    let edited = match session.clean_text(&raw, Some(&clean), Some(&clean_language)) {
-        Ok(edited) if !edited.trim().is_empty() => edited,
-        Ok(_) => raw.clone(),
-        Err(message) => {
-            println!("cleanup skipped: {message}");
-            raw.clone()
+    let edited = if clean == "original" {
+        raw.clone()
+    } else {
+        match session.clean_text(&raw, Some(&clean), Some(&clean_language)) {
+            Ok(edited) if !edited.trim().is_empty() => edited,
+            Ok(_) => raw.clone(),
+            Err(message) => {
+                println!("cleanup skipped: {message}");
+                raw.clone()
+            }
         }
     };
     let cleaned = finish(
         &edited,
         &languages,
         &clean_language,
-        &stored.snippets,
+        &stored,
         &style,
+        &clean,
     );
     let text = cleaned.text;
     let mut entry =
@@ -447,29 +481,35 @@ fn transcribe(
 ) -> Result<(String, String, Vec<f32>), String> {
     let windows = crate::chunk::windows(pcm16, seconds);
     if windows.len() < 2 {
-        let (text, translation) = session.write(pcm16, Some(target), Some("original"))?;
+        let text = hear(session, pcm16, target)?;
         let length = (pcm16.len() / 2) as f32 / 16_000.0;
-        return Ok((text, translation, vec![(length * 10.0).round() / 10.0]));
+        return Ok((text.clone(), text, vec![(length * 10.0).round() / 10.0]));
     }
     let mut texts = Vec::with_capacity(windows.len());
-    let mut translations = Vec::with_capacity(windows.len());
     let mut blocks = Vec::with_capacity(windows.len());
     for window in &windows {
-        let (text, translation) = session.write(
+        texts.push(hear(
+            session,
             &pcm16[window.start * 2..window.end * 2],
-            Some(target),
-            Some("original"),
-        )?;
-        texts.push(text);
-        translations.push(translation);
+            target,
+        )?);
         let length = (window.end - window.start) as f32 / 16_000.0;
         blocks.push((length * 10.0).round() / 10.0);
     }
-    Ok((
-        crate::chunk::join(&texts),
-        crate::chunk::join(&translations),
-        blocks,
-    ))
+    let joined = crate::chunk::join(&texts);
+    Ok((joined.clone(), joined, blocks))
+}
+
+/// Automatic language detection skips the sidecar's own cleanup pass, so the
+/// words come back straight from the recogniser.
+fn hear(session: &Session, pcm16: &[u8], target: &str) -> Result<String, String> {
+    if target == "auto" {
+        session.dictate(pcm16)
+    } else {
+        session
+            .write(pcm16, Some(target), Some("original"))
+            .map(|(text, _)| text)
+    }
 }
 
 fn detect_text(
@@ -515,15 +555,22 @@ fn finish(
     text: &str,
     languages: &[String],
     clean_language: &str,
-    snippets: &std::collections::BTreeMap<String, String>,
+    stored: &dictate_core::settings::Config,
     style: &str,
+    clean: &str,
 ) -> crate::cleanup::Cleaned {
     let text = crate::commands::apply_languages(text, languages);
-    let text = crate::snippets::apply(&text, snippets);
+    let text = crate::snippets::apply(&text, &stored.snippets);
     let text = crate::style::shape(&text, style);
     let text = crate::refine::text(&text);
-    let fillers = crate::config::load().fillers;
-    let cleaned = crate::cleanup::clean_more(&text, clean_language, "auto", &fillers);
+    let cleaned = if clean == "original" {
+        crate::cleanup::Cleaned {
+            text,
+            changes: Vec::new(),
+        }
+    } else {
+        crate::cleanup::clean_more(&text, clean_language, "auto", &stored.fillers)
+    };
     let mut cleaned = crate::cleanup::with_hook(
         cleaned,
         crate::cleanup::configured().as_deref(),

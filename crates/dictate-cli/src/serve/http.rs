@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#![allow(dead_code)]
 use std::io::{Read, Write};
 use std::path::Path;
 
 pub(crate) trait Stream: Read + Write {
-    fn set_read_timeout(&self, _timeout: Option<std::time::Duration>) -> std::io::Result<()> {
-        Ok(())
-    }
-
     fn set_write_timeout(&self, _timeout: Option<std::time::Duration>) -> std::io::Result<()> {
         Ok(())
     }
@@ -155,59 +150,4 @@ pub(crate) fn respond_marked(
         .and_then(|()| stream.write_all(body))
         .and_then(|()| stream.flush())
         .map_err(|error| error.to_string())
-}
-
-/// The opening of a wave whose length is not known yet: the sizes are the
-/// largest a 32 bit field holds, which every player reads as "until the end".
-fn wav_head(rate: u32) -> Vec<u8> {
-    let mut head = Vec::with_capacity(44);
-    head.extend_from_slice(b"RIFF");
-    head.extend_from_slice(&u32::MAX.to_le_bytes());
-    head.extend_from_slice(b"WAVEfmt ");
-    head.extend_from_slice(&16u32.to_le_bytes());
-    head.extend_from_slice(&1u16.to_le_bytes());
-    head.extend_from_slice(&1u16.to_le_bytes());
-    head.extend_from_slice(&rate.to_le_bytes());
-    head.extend_from_slice(&(rate * 2).to_le_bytes());
-    head.extend_from_slice(&2u16.to_le_bytes());
-    head.extend_from_slice(&16u16.to_le_bytes());
-    head.extend_from_slice(b"data");
-    head.extend_from_slice(&u32::MAX.to_le_bytes());
-    head
-}
-
-/// Opens a chunked response and writes the wave header once the first part
-/// arrives, because the rate is the engine's and only then known.
-pub(crate) fn stream_audio_head(stream: &mut dyn Stream, content_type: &str) -> Result<(), String> {
-    let head = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nTransfer-Encoding: chunked\r\n{SECURITY_HEADERS}Connection: close\r\n\r\n"
-    );
-    stream
-        .write_all(head.as_bytes())
-        .and_then(|()| stream.flush())
-        .map_err(|error| error.to_string())
-}
-
-pub(crate) fn stream_chunk(stream: &mut dyn Stream, body: &[u8]) -> Result<(), String> {
-    if body.is_empty() {
-        return Ok(());
-    }
-    let size = format!("{:x}\r\n", body.len());
-    stream
-        .write_all(size.as_bytes())
-        .and_then(|()| stream.write_all(body))
-        .and_then(|()| stream.write_all(b"\r\n"))
-        .and_then(|()| stream.flush())
-        .map_err(|error| error.to_string())
-}
-
-pub(crate) fn stream_end(stream: &mut dyn Stream) -> Result<(), String> {
-    stream
-        .write_all(b"0\r\n\r\n")
-        .and_then(|()| stream.flush())
-        .map_err(|error| error.to_string())
-}
-
-pub(crate) fn stream_wav_head(stream: &mut dyn Stream, rate: u32) -> Result<(), String> {
-    stream_chunk(stream, &wav_head(rate))
 }

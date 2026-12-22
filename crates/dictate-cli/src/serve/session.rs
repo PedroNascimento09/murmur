@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#![allow(dead_code)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, RwLock};
 use std::time::Duration;
@@ -31,14 +30,6 @@ pub(crate) struct Session {
     busy: AtomicBool,
     known: Mutex<Option<Vec<UnitState>>>,
     ready: AtomicBool,
-}
-
-pub(crate) struct Working<'a>(&'a AtomicBool);
-
-impl Drop for Working<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Relaxed);
-    }
 }
 
 fn build(from: &str, engine: &str, stt: &str) -> Result<Pipeline, String> {
@@ -131,11 +122,6 @@ impl Session {
         self.busy.load(Ordering::Relaxed)
     }
 
-    pub fn working(&self) -> Working<'_> {
-        self.busy.store(true, Ordering::Relaxed);
-        Working(&self.busy)
-    }
-
     pub fn ready(&self) -> bool {
         self.ready.load(Ordering::Relaxed)
     }
@@ -194,18 +180,22 @@ impl Session {
 
     pub fn capture_target(&self) -> Result<bool, String> {
         let (window, app) = crate::insert::foreground()?;
-        let own = crate::screen::own_window(window);
-        if !own {
-            refuse_password_field()?;
+        if crate::screen::own_window(window) {
+            let kept = self
+                .captured_window()
+                .is_some_and(crate::screen::window_open);
+            if !kept {
+                if let Ok(mut slot) = self.target.lock() {
+                    *slot = None;
+                }
+            }
+            return Ok(kept);
         }
+        refuse_password_field()?;
         if let Ok(mut slot) = self.target.lock() {
-            *slot = if own {
-                None
-            } else {
-                Some(Target { window, app })
-            };
+            *slot = Some(Target { window, app });
         }
-        Ok(!own)
+        Ok(true)
     }
 
     pub fn undo(&self) -> Result<bool, String> {
@@ -223,6 +213,9 @@ impl Session {
             .filter(|kept| !kept.is_empty());
         match previous {
             Some(kept) if kept == text => {}
+            Some(kept) if text.starts_with(&kept) => {
+                crate::insert::extend_recorded(window, &kept, text)?;
+            }
             Some(kept) => crate::insert::replace_recorded(window, &kept, text)?,
             None => crate::insert::type_text(window, text)?,
         }
@@ -250,11 +243,15 @@ impl Session {
         }
         if !raw.is_empty() {
             let window = self.window()?;
-            if mode != "clipboard"
-                && live.as_deref() == Some(text)
-                && crate::insert::last_matches(window, text)
-            {
-                return Ok(());
+            if mode != "clipboard" {
+                if live.as_deref() == Some(text) && crate::insert::last_matches(window, text) {
+                    return Ok(());
+                }
+                if let Some(kept) = live.as_deref() {
+                    if text.starts_with(kept) {
+                        return crate::insert::extend_recorded(window, kept, text);
+                    }
+                }
             }
             return crate::insert::replace_with(window, &raw, text, &mode);
         }
@@ -272,6 +269,11 @@ impl Session {
         let window = self.window()?;
         refuse_password_field()?;
         crate::insert::press_enter(window)
+    }
+
+    pub fn dictate(&self, pcm16: &[u8]) -> Result<String, String> {
+        let mut pipeline = self.pipeline();
+        pipeline.dictate(pcm16).map_err(|e| e.to_string())
     }
 
     pub fn clean_text(
@@ -307,11 +309,6 @@ impl Session {
         pipeline
             .stream_window(samples, segment)
             .map_err(|e| e.to_string())
-    }
-
-    pub fn finish_stream(&self) -> Result<Vec<dictate_core::engine::StreamPiece>, String> {
-        let mut pipeline = self.pipeline();
-        pipeline.close_stream().map_err(|e| e.to_string())
     }
 
     pub fn lifecycle_snapshot(&self) -> Lifecycle {
@@ -359,16 +356,6 @@ impl Session {
         }
     }
 
-    pub fn load_unit(&self, unit: &str) -> Result<(), String> {
-        let mut pipeline = self.pipeline();
-        pipeline.load_unit(unit).map_err(|e| e.to_string())
-    }
-
-    pub fn unload_unit(&self, unit: &str) -> Result<(), String> {
-        let mut pipeline = self.pipeline();
-        pipeline.unload_unit(unit).map_err(|e| e.to_string())
-    }
-
     pub fn engine_id(&self) -> String {
         self.pipeline().engine_id().to_string()
     }
@@ -381,13 +368,4 @@ fn refuse_password_field() -> Result<(), String> {
         );
     }
     Ok(())
-}
-
-pub(crate) fn scale_volume(pcm: &mut [u8], decibels: f32) {
-    let gain = 10.0_f32.powf(decibels / 20.0);
-    for pair in pcm.chunks_exact_mut(2) {
-        let sample = i16::from_le_bytes([pair[0], pair[1]]);
-        let scaled = (sample as f32 * gain).clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-        pair.copy_from_slice(&scaled.to_le_bytes());
-    }
 }

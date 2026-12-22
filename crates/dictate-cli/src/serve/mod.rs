@@ -1,9 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#![allow(dead_code)]
-use std::fs;
-use std::io::BufReader;
-use std::path::Path;
-
 pub(crate) mod auth;
 mod dispatch;
 pub(crate) mod events;
@@ -15,7 +10,7 @@ mod routes;
 mod session;
 pub(crate) mod sse;
 pub use auth::new_token;
-use http::{content_type, percent_decode, respond_json, Stream, SECURITY_HEADERS};
+use http::{content_type, percent_decode, respond_json, Stream};
 pub use listener::{address_path, run};
 pub(crate) use session::Session;
 
@@ -26,47 +21,8 @@ pub(crate) enum Flow {
 }
 
 const MAX_HEAD: usize = 16 * 1024;
-const MAX_BODY: usize = 20 * 1024 * 1024;
-const MAX_AUDIO_BODY: usize = 25 * 1024 * 1024;
+const MAX_AUDIO_BODY: usize = 64 * 1024 * 1024;
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-fn answer_with(
-    stream: &mut dyn Stream,
-    outcome: Result<serde_json::Value, String>,
-    success: &str,
-) -> Result<Flow, String> {
-    match outcome {
-        Ok(reply) => match reply.get("error").and_then(serde_json::Value::as_str) {
-            Some(error) => respond_json(
-                stream,
-                "400 Bad Request",
-                &format!("{{\"error\":\"{}\"}}", json_string(error)),
-            )
-            .map(|()| Flow::Serve),
-            None => respond_json(stream, "200 OK", success).map(|()| Flow::Serve),
-        },
-        Err(error) => respond_json(
-            stream,
-            "500 Internal Server Error",
-            &format!("{{\"error\":\"{}\"}}", json_string(&error)),
-        )
-        .map(|()| Flow::Serve),
-    }
-}
-
-pub(crate) fn respond_file(stream: &mut dyn Stream, path: &Path, name: &str) -> Result<(), String> {
-    let file = fs::File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let length = file.metadata().map_err(|error| error.to_string())?.len();
-    let head = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {length}\r\nContent-Disposition: attachment; filename=\"{name}\"\r\n{SECURITY_HEADERS}Connection: close\r\n\r\n",
-        content_type(name)
-    );
-    stream
-        .write_all(head.as_bytes())
-        .map_err(|error| error.to_string())?;
-    std::io::copy(&mut BufReader::new(file), stream).map_err(|error| error.to_string())?;
-    stream.flush().map_err(|error| error.to_string())
-}
 
 pub(crate) fn respond_named(
     stream: &mut dyn Stream,
@@ -131,6 +87,9 @@ fn read_http(stream: &mut dyn Stream) -> Result<(String, Vec<u8>), String> {
         }
         buffer.extend_from_slice(&chunk[..read]);
         if let Some(position) = find(&buffer, b"\r\n\r\n") {
+            if position + 4 > MAX_HEAD {
+                return Err("headers too large".to_string());
+            }
             break position + 4;
         }
         if buffer.len() > MAX_HEAD {
@@ -139,6 +98,13 @@ fn read_http(stream: &mut dyn Stream) -> Result<(String, Vec<u8>), String> {
     };
 
     let head = String::from_utf8_lossy(&buffer[..head_end]).into_owned();
+    if head
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .any(|(name, _)| name.trim().eq_ignore_ascii_case("transfer-encoding"))
+    {
+        return Err("chunked bodies are not supported".to_string());
+    }
     let length = head
         .lines()
         .filter_map(|line| line.split_once(':'))
@@ -165,4 +131,51 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(text: &str) -> std::io::Cursor<Vec<u8>> {
+        std::io::Cursor::new(text.as_bytes().to_vec())
+    }
+
+    #[test]
+    fn reads_a_request_with_a_body() {
+        let mut stream = request("POST /dictate HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello");
+        let (head, body) = read_http(&mut stream).unwrap();
+        assert!(head.starts_with("POST /dictate"));
+        assert_eq!(body, b"hello");
+    }
+
+    #[test]
+    fn refuses_a_chunked_body() {
+        let mut stream =
+            request("POST /dictate HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n");
+        assert_eq!(
+            read_http(&mut stream).unwrap_err(),
+            "chunked bodies are not supported"
+        );
+    }
+
+    #[test]
+    fn refuses_a_body_over_the_limit() {
+        let mut stream = request(&format!(
+            "POST /dictate HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            MAX_AUDIO_BODY + 1
+        ));
+        assert_eq!(read_http(&mut stream).unwrap_err(), "body too large");
+    }
+
+    #[test]
+    fn refuses_oversized_headers() {
+        let mut stream = request(&format!("GET / {}\r\n\r\n", "a".repeat(MAX_HEAD + 1)));
+        assert_eq!(read_http(&mut stream).unwrap_err(), "headers too large");
+    }
+
+    #[test]
+    fn escapes_json_text() {
+        assert_eq!(json_string("a\"b\n\u{1}"), "a\\\"b\\n\\u0001");
+    }
 }

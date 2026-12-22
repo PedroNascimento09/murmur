@@ -189,6 +189,15 @@ fn handle(
                 serde_json::json!({ "ok": true, "state": super::write::agent_state() }),
             )
         }
+        Some(Reflex::ResetMemory) => {
+            crate::task::forget();
+            super::write::clear_annotations();
+            (
+                "200 OK",
+                "reset_memory",
+                serde_json::json!({ "ok": true, "text": "Memory cleared." }),
+            )
+        }
         Some(Reflex::UndoTask) => match crate::coordinator::undo_task() {
             Ok(done) => {
                 crate::activity::record("undo_task", "", &done, true);
