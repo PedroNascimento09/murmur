@@ -20,6 +20,11 @@ gpu-vulkan = []
 name = "dictate"
 path = "src/main.rs"
 
+[[bin]]
+name = "murmur"
+path = "src/main.rs"
+test = false
+
 [dependencies]
 dictate-core.workspace = true
 arboard = "3"
@@ -32,6 +37,7 @@ serde_json = "1"
 sha2 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 rustls = "0.23.46"
+aws-lc-rs = "1.19"
 tar = "0.4"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
@@ -41,9 +47,7 @@ windows = { version = "0.62", features = [
     "Foundation",
     "Globalization",
     "Graphics_Imaging",
-    "Media_Core",
     "Media_Ocr",
-    "Media_SpeechSynthesis",
     "Storage_Streams",
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
@@ -62,6 +66,7 @@ windows = { version = "0.62", features = [
     "Win32_System_ProcessStatus",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_Security_Cryptography",
     "Win32_System_Variant",
     "Win32_UI_Accessibility",
     "Win32_UI_Shell",
