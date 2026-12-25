@@ -172,11 +172,8 @@ impl Coordinator {
             }
             InputEvent::Speech(SpeechEvent::Rule { text, reply }) => {
                 let has_task = crate::task::current().is_some();
-                let added = if has_task {
-                    crate::task::update(|state| state.add_rule(&text)).unwrap_or(false)
-                } else {
-                    false
-                };
+                let added =
+                    has_task && crate::task::update(|state| state.add_rule(&text)).unwrap_or(false);
                 if has_task {
                     self.record_speech("rule", &text, now_ms());
                 }
