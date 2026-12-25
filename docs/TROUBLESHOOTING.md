@@ -31,7 +31,7 @@ Some apps block paste. Switch the insert method to **Type** on the Dictation pag
 - For local servers, make sure Ollama, LM Studio, or LocalAI is running and the address matches.
 - For a CLI agent, make sure the command (`claude`, `codex`, `opencode`, `kilocode`, `gemini`) is installed and on your PATH.
 
-## The companion says “Needs a look” after I stop speaking
+## The companion says “Waiting for you” after I stop speaking
 
 The card opens for attention only after a real error or a task pause. Murmur’s own companion window no longer counts as a window change, and typing alone no longer pauses the watcher. If the card is open from an earlier pause, say **Continue**, press **Confirm**, or start a new order.
 

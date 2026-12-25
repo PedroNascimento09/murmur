@@ -10,3 +10,8 @@ Defaults. Change them on the Shortcuts page.
 | Undo last insertion | `Ctrl+Alt+Z` |
 | Command palette | `Ctrl+K` |
 | Stop Murmur task | `Esc` |
+| Stop a task and hide Murmur from anywhere | `Esc` twice within 1 second |
+
+## AltGr note
+
+On keyboards such as Portuguese, `Ctrl+Alt` plus a letter or number is `AltGr` and types a symbol instead of running a shortcut. If a shortcut types a character in an app, pick another combination, for example `Ctrl+Shift+Space`. The Shortcuts page shows this warning under shortcuts that use `Ctrl+Alt` plus a letter or number.

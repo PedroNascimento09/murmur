@@ -26,7 +26,7 @@ Windows 10 and 11, x64. The global hotkeys, island, companion dot, screen annota
 
 ## How do updates work
 
-Murmur checks GitHub Releases when it starts. It shows the new version with its notes and installs only after you press **Update now** and then **Restart Murmur**. It verifies the download against `SHA256SUMS.txt`.
+Murmur checks GitHub Releases when it starts. It shows the new version with its notes and installs only after you press **Update now** and then **Restart Murmur**. It verifies the Ed25519 signature of `SHA256SUMS.txt`, then the download against the signed checksums.
 
 ## How do I report a bug or a security issue
 

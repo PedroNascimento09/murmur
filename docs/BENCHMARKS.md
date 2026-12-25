@@ -5,8 +5,12 @@ Every claim about a language is limited to the models installed on the machine u
 ## How results are measured
 
 - Recorded speech, one file per language, transcribed with the exact model build shipped in `catalog/models.json`.
-- Metric: word error rate (WER) against a human transcript. Lower is better.
-- Speed: real-time factor (RTF) on the test machine. Lower is better.
+- Command: `python engines/cascade/scripts/stt_bench.py speech.wav --backend parakeet --dir <model dir> --language <code> --reference truth.txt --out report.json`. The JSON report records the machine, model, sample count, timings, text and scores; commit it next to the table so anyone can re-render the numbers.
+- Metric: word error rate (WER) against a human transcript, computed on lower-case text with punctuation removed. The formatted WER keeps case and punctuation, and CER is scored on characters. Lower is better.
+- Zero-edit: the share of utterances that need no edit at all. A result is zero-edit when the normalized text matches the human transcript word for word (same normalization as WER). Report it as a percentage over the utterances in the set, for example `12/20 = 60% zero-edit`. A single `stt_bench.py` run reports `zero_edit: true/false` for that utterance.
+- Speed: real-time factor (RTF) on the test machine. Lower is better. The JSON report also carries `p50_seconds` and `p95_seconds` over the runs, so a slow tail is visible in the same file as the mean.
+- Stop to text in the app: the time from end of speech to text on screen is not what `stt_bench.py` measures. `stt_bench.py` times offline decoding only. The full path is measured by the app itself: Settings shows **Speed on this PC** (median and P95 of `stt_ms` since Murmur started, from `GET /health/perf`). To compare with a competitor on the same audio, record the same clip in both apps, then read this median and P95 next to the competitor's published budget. Wispr Flow publishes a budget of under 700 ms end to end; Murmur's number is the measured one on your machine, never an estimate.
+- Every row names the language, the model, the sample (clips or words) and the date. A run without a committed reference transcript and JSON report is not a benchmark result.
 
 ## Current results (local machine, recorded Portuguese speech)
 
@@ -60,7 +64,7 @@ One defect was found and fixed while measuring: Windows OCR needed `DataWriter.S
 
 Not measured: no vision GGUF profile was downloaded on this machine during this work. `GET /eyes/vision` reported `available: false`, `recommended: "qwen25vl3b"` and `ram_bytes: 17102360576`; the 8178 server load time, idle unload and answer latency still need a real run after installing a profile.
 
-### Phase 5: early intent, learned recipes, grammar and voice (measured with release build)
+### Phase 5: early intent, learned recipes and grammar (measured with release build)
 
 Same machine, 1920×1080 screen, 16 GB RAM, Chrome in front (1280×693 window, YouTube page), writer model Qwen3 4B installed locally, `qwen3-0.6b` draft model **not** installed. Each row is a real run made while implementing these features; probes were removed afterwards.
 
@@ -74,8 +78,6 @@ Same machine, 1920×1080 screen, 16 GB RAM, Chrome in front (1280×693 window, Y
 | `warm_prefix` (load Qwen3 4B + prefill shared system prefix, one-token reply) | 19,596 ms including cold model load |
 | OCR fallback lookup on live Chrome window (`ocr_find("save")`, no match on page) | 151.9 ms (one OCR pass + word matching) |
 | Semantic line on cached screen | Not measured live: **Let Murmur click and type in your apps** was off, so `screen::semantic` returned empty; unit tests cover Chrome, Edge, Firefox, Brave, VS Code, Word, Explorer, unknown titles. Reading the cached window adds no second UIA call. |
-| Voice reply, Windows SAPI through PowerShell child (volume 0, no audible output), one short sentence end to end | 3,888 ms (process start + synthesis + playback) |
-| Barge-in: kill and reap the speech child while a long reply is speaking | 22.0 ms |
 
 Limits of these numbers:
 
@@ -83,19 +85,14 @@ Limits of these numbers:
 - The grammar numbers are single runs on one machine, not a speed claim; the measured gain is valid JSON on the first reply.
 - OCR fallback hit path was not clicked live because screen actions were off; the lookup cost is the OCR pass shown above and the click reuses the existing `click_now` path.
 - Learned recipe replay was checked by unit tests and code paths, not by a live multi-step desktop task.
-- Voice replies use one PowerShell/SAPI child per reply (about 2–4 s before a short reply ends); a warmer, persistent worker is future work. Phase 6 below replaces this path with WinRT.
+- Spoken replies (TTS) were removed after this phase; the earlier SAPI and WinRT speech rows are not part of the current build.
 
-### Phase 6: WinRT voice, strict GBNF and helper costs (measured with release build)
+### Phase 6: strict GBNF and helper costs (measured with release build)
 
-Same machine, 16 GB RAM, writer model Qwen3 4B installed locally, release test build. Probes were removed afterwards. `first_sound` is the time until the first PCM bytes are handed to `waveOut`, not an acoustic measurement. The warm TTS probe ran before the warm-up format was aligned to 16 kHz; the cold and warm first-sound trend is unaffected, but that warm row was not re-run after the change.
+Same machine, 16 GB RAM, writer model Qwen3 4B installed locally, release test build. Probes were removed afterwards. The TTS rows measured before spoken replies were removed are not listed.
 
 | Scenario | Measured result |
 | -------- | --------------- |
-| WinRT TTS cold (no warm-up): engine init, first sound for sentence 1 / 2 / 3 | init 187.4 ms (second run 99.4 ms); 166.7 / 33.4 / 24.3 ms |
-| WinRT TTS warm (after `warm_audio()` / `GET /voice/state`): engine init, audio warm-up | init 99.4 ms, audio warm-up 60.8 ms |
-| WinRT TTS warm: first sound for three sentences | 32.0 / 24.5 / 23.1 ms (synthesis itself 10.7 / 6.3 / 2.6 ms) |
-| WinRT TTS stop during playback (`/voice/stop`, queue reset + worker exit) | 14.6 ms |
-| WinRT TTS output format | PCM 16000 Hz, mono, 16-bit |
 | Strict per-tool grammar size (`writer::grammar::tool_grammar`) | 8,807 bytes, 131 rules |
 | Local writer with strict grammar, round 1 (server warm): first token / total for 3 prompts | 189.0 / 238.0 / 249.9 ms first token; 928.3 / 1060.0 / 1140.4 ms total |
 | Same prompts, first call after cold model load | 11,420.5 ms first token, 11,934.2 ms total (includes model load) |
@@ -108,7 +105,7 @@ Limits of these numbers:
 - Live cursor streaming typing, companion partials during speech and VAD anti-echo were checked by unit tests and code review, not end-to-end in a real app with a microphone and speaker; the abort path and undo grouping have unit coverage only.
 - Relative recipe replay, automatic OCR fallback and the process-aware semantic hint are covered by unit tests; they were not replayed on a live multi-step desktop task.
 - The new app-tone section in the Tone dialog was not visually checked, and the CSS budget was not re-measured after its styles were added.
-- WinRT TTS first-sound numbers measure the handoff to `waveOut`, and the earlier PowerShell SAPI rows are not directly comparable.
+- Spoken replies (TTS) are no longer part of Murmur; WinRT speech and its timings were removed with the feature.
 
 ### Phase 7: multi-monitor capture, silent UIA actions, visual check and task undo
 
@@ -127,7 +124,7 @@ Not measured live yet; these rows are checked by unit tests and must be measured
 - Adaptive clipboard typing on Notion, Google Docs, Slack and WhatsApp Web with accented text, emoji and long multi-paragraph input, including clipboard restore timing.
 - Anchor replay when a sidebar opens or a responsive window changes width.
 - Modifier-only key presses and Ctrl+Alt Murmur shortcuts during an acting task.
-- Companion live status latency from speech start or command to visible `Listening` / `Thinking` / `Acting: <step>` (poll interval 25 ms; end-to-end latency not measured).
+- Companion live status latency from speech start or command to visible `Listening` / `Thinking` / `Acting: <step>` (poll interval 70 ms; end-to-end latency not measured).
 - Adaptive wait settling time on real page loads and app launches.
 - Disabled/offscreen control messages on real UIA dialogs.
 - External provider retry delays on real 429/503 responses and local fallback when the network is offline.

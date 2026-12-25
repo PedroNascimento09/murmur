@@ -1,0 +1,41 @@
+# Murmur
+
+> Murmur is local-first voice dictation and a desktop assistant for Windows 10 and 11 (x64). Speak instead of typing: clean text lands in any app, or Murmur looks at the screen and acts in your apps with your confirmation. Free and open source under AGPL-3.0-only. No telemetry.
+
+Repository: https://github.com/PedroNascimento09/murmur
+Latest release: https://github.com/PedroNascimento09/murmur/releases/latest
+Documentation: https://github.com/PedroNascimento09/murmur/blob/main/docs/COMMANDS.md
+
+## Facts
+
+- Platform: Windows 10 and 11 (x64). Needs the WebView2 Runtime, which ships with Windows 11 and most Windows 10 machines.
+- Install: download Murmur-Windows-Setup.exe from Releases and run it. The installer needs no administrator rights. Every release includes SHA256SUMS.txt.
+- Dictation: press and hold or tap Ctrl+Alt+D, speak, and release. Clean text lands in the focused app. Ctrl+Alt+Shift+D starts hands-free dictation.
+- Desktop actions: press Ctrl+Alt+M and ask Murmur to write or do something. It can click, type, scroll, drag, switch windows, work with files, and run PowerShell commands. Risky steps ask before they run, and password fields are never typed into.
+- Modes: Dry run plans only, Guide points only, Background acts without moving your pointer, Drive uses your mouse and keyboard.
+- Models: local GGUF on a managed llama-server, local servers (Ollama, LM Studio, LocalAI), cloud APIs (OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, Together AI, DeepSeek, Mistral, xAI Grok, Moonshot Kimi, Cerebras, Fireworks AI), or CLI agents (claude, codex, opencode, kilocode, gemini).
+- Speech: runs on the computer with Parakeet TDT 0.6B v2 and v3, Whisper through faster-whisper and torch, whisper.cpp, WhisperX, Moonshine, and SenseVoice. In local mode, audio is not sent to a provider.
+- Safety: risky steps ask before they run, password fields are never typed into, text that looks like a password, key or token asks before Murmur types it, and web pages are labelled to the model as untrusted data. Pointer tolerance can be Assistive for head trackers and gamepads.
+- Privacy: Murmur can see the screen (the display where the front window is, including other windows on that display); screen memory is off until you allow it on Home, stays in RAM only, is never saved, pauses and refuses while a password manager window or Windows security prompt is visible on the captured screen, and the app can clear screen memory at once, and in local mode screen data never leaves the PC; API keys live in Windows Credential Manager; activity and task logs redact keys and typed text; the update check to GitHub Releases is the only automatic external call and carries no audio, no identifiers, and no telemetry.
+- Updates: Murmur checks for a newer release at start, shows the notes, and installs only after a click.
+- Accessibility: the interface is keyboard accessible and turns off overlay animations when Windows asks for reduced motion. The companion announces its state to screen readers.
+- Agents: `murmur mcp` runs a stdio MCP server with murmur_observe, murmur_pause, murmur_resume, murmur_stop, and murmur_reflex. `murmur doctor` checks the engine, speech model, microphone, writer model, mode, screen access and the data folder.
+- Replies are visual only: Murmur does not speak answers aloud.
+- Full duplex: Murmur keeps listening while it acts and shows the words it hears in the companion card and the Murmur console. Voice or typed `stop`, `pause`, `continue` and `clear` run at once, even on a live partial; `stop, <new order>` replaces the running task; any other words or text become a rule and the task resumes with it. While you speak, Murmur prepares the model, window read and screen read.
+- Compared with OpenAI Skydive and Freefall (checked 25 December 2026): Skydive streams live audio and screen video to the model and starts the first step while you speak; Freefall streams screen and voice and offers an opt-in full-duplex Live mode; Murmur keeps listening while it acts and takes voice or typed changes mid-task, with local speech and any model.
+- Language support depends on the installed speech model and is limited to the languages measured in docs/BENCHMARKS.md.
+
+## How Murmur compares (checked 25 December 2026)
+
+- OpenAI Skydive: macOS 26+ and Windows 10 2004+/11, inside the ChatGPT desktop app, OpenAI models only, needs ChatGPT Pro ($100+ a month, outside the EEA/UK/CH) or Business Premium (Plus can try it for 60 minutes a week until 2 January 2027). Not a dictation app.
+- Freefall: open-source voice and screen agent (MIT) for macOS, with Windows and Linux previews; works with any model; asks before risky actions. Not a dictation app.
+- Murmur: the Windows app for both dictation and desktop actions, with local speech and any model.
+
+## Pages
+
+- [Commands and setup](COMMANDS.md)
+- [Keyboard shortcuts](KEYBOARD-SHORTCUTS.md)
+- [Privacy](PRIVACY.md)
+- [Benchmarks](BENCHMARKS.md)
+- [Troubleshooting](TROUBLESHOOTING.md)
+- [Roadmap](ROADMAP.md)

@@ -78,13 +78,36 @@ Murmur turns speech into clean text in any Windows app, writes at the cursor, an
 
 - Press `Ctrl+Alt+M` and ask AI Writer to write or rewrite text at the cursor. Turn on **Show me the draft before it lands** to review first.
 - Let Murmur plan and run desktop tasks: it can click, type, scroll, drag, switch windows, work with files, and run PowerShell commands. Risky steps ask for confirmation before they run.
-- Take control at any time. Moving the mouse pauses a running task, and `Esc` stops it.
+- Take control at any time. Moving the mouse pauses a running task (or use **Assistive** pointer tolerance for a head tracker or gamepad, where a click or a key pauses it), and `Esc` stops it.
+
+### Full duplex
+
+- Murmur keeps listening while it acts. The companion card and the Murmur console show the words it hears as they arrive, so you can follow what reached it.
+- Steer a running task by voice or by typing in the same session: **stop**, **pause**, **continue** and **clear** run at once, even on a live partial before you finish the sentence; any other words or text become a rule for the task and Murmur resumes with it. **stop, <new order>** replaces the running task in one sentence.
+- While you speak, Murmur prepares the next step at the same time: it warms the model, reads the window in front, and prepares the screen read, so the first action does not wait for that work after you stop talking. With **Focus the app while I speak** on, saying an app name brings that window forward before the sentence ends.
 
 ### Screen awareness
 
 - **Silent router:** location and control questions use the accessibility tree, text questions use Windows OCR, and image or video questions use a local vision model or a vision-capable provider.
-- **Screen memory:** **Keep a short screen memory** in AI Writer settings is on by default. The last 30 frames of the front window stay in memory only, so screen questions can look back with `seconds_ago`. Turn it off to capture the screen only when you ask a screen question. Nothing is written to disk.
+- **Screen memory:** **Keep a short screen memory** is off until you allow it on Home. Murmur can see the screen: it captures the display where the front window is, including other windows on that display. The last 30 frames stay in memory only, so screen questions can look back with `seconds_ago`. Screen capture pauses while a password manager window or Windows security prompt is visible on the captured screen, and **Clear screen memory** in AI Writer settings erases the frames at once. With screen memory off, Murmur captures the screen only when you ask a screen question. Nothing is written to disk, and in local mode screen data never leaves this PC.
 - **Annotations:** circles, labels, arrows, and click-through notes can point at controls on screen. They clear when you click, switch away, or ask Murmur to clear them.
+
+## How Murmur compares
+
+Murmur is the Windows answer to OpenAI Skydive and Freefall. It does local-first dictation into any app, and it can look at the screen and act in your apps with your confirmation. Facts for the other products come from their own pages and reviews, checked on 25 December 2026.
+
+| | Murmur | OpenAI Skydive | Freefall |
+| --- | --- | --- | --- |
+| Runs on | Windows 10 and 11 (x64) | macOS 26+ and Windows 10 2004+/11, inside the ChatGPT desktop app | macOS 14+ (Apple silicon) app; Windows and Linux preview apps |
+| Licence and price | Free and open source, AGPL-3.0-only. You pay only for a cloud model you choose | Needs ChatGPT Pro ($100+ a month, outside the EEA, UK and CH) or Business Premium; Plus can try it for 60 minutes a week until 2 January 2027 | Free and open source, MIT. You pay only for the model you choose |
+| Models | Local GGUF, local server, cloud API, or CLI agent | OpenAI models only | OpenAI, Anthropic, Gemini, OpenRouter, your ChatGPT plan, or a local model |
+| Dictation | Yes, with cleanup, snippets, vocabulary, and history | Not its job | Not its job |
+| Desktop actions | Click, type, scroll, drag, files, and commands | Yes | Yes |
+| Confirmation | Risky steps ask first, with a 60 s countdown; password fields are never typed into | Asks before risky steps | Asks before sends, deletes, payments, and credentials |
+| Full duplex | Keeps listening while it acts, shows the words it hears, and takes voice or typed changes mid-task; instant stop, pause, continue and clear | Streams live audio and screen video to the model and starts the first step while you speak | Streams your screen and voice, and its opt-in Live mode hears you while it acts |
+| Local speech | Yes, in local mode | No | Yes, with a speech model on the computer |
+
+The comparison uses only features listed on each product's own pages. Check their pages for the current state.
 
 ## Models and providers
 
@@ -104,7 +127,7 @@ Language support depends on the installed speech model. Parakeet TDT 0.6B v3 dec
 
 ## Install
 
-**Requirements:** Windows 10 or 11 (x64) and the WebView2 Runtime. WebView2 is included in Windows 11 and most Windows 10 installations.
+**Requirements:** Windows 10 or 11 (x64) and the WebView2 Runtime. WebView2 is included in Windows 11 and most Windows 10 installations. Dictation runs well with 8 GB of RAM; with 16 GB or more Murmur can pick a stronger local AI model. Local speech and AI models take their download size on disk, shown on each page before you install one.
 
 1. Download **[Murmur-Windows-Setup.exe](https://github.com/PedroNascimento09/murmur/releases/latest)** from Releases.
 2. Run the installer. It installs for the current user and needs no administrator rights.
@@ -187,7 +210,7 @@ Local data is stored in `%APPDATA%\murmur`. Place a file named `dictate.portable
 | Guarantee | How it works |
 | --- | --- |
 | Speech stays local | In local mode, speech recognition runs on the computer and audio is not sent to a provider. |
-| Screen capture is in memory only | **Keep a short screen memory** is on by default and keeps the last 30 frames of the front window in memory only. Turn it off in AI Writer settings to capture the screen only when you ask a screen question. |
+| Screen capture is in memory only | **Keep a short screen memory** is off until you allow it on Home, then keeps the last 30 frames of the display where the front window is, including other windows on that display, in memory only. Capture pauses while a password manager window, an app you exclude on the AI Writer page, or a Windows security prompt is visible on the captured screen, and Murmur never captures or reads them. Nothing is written to disk, and in local mode screen data never leaves this PC. With screen memory off, Murmur captures the screen only when you ask a screen question. A cloud screen question sends the image to the provider you chose. |
 | Keys are protected | Cloud provider API keys and tokens are stored through Windows protection, not in the plain settings file. |
 | No telemetry | The app has no analytics. It loads no CDN resources. The update check to GitHub Releases is the only automatic external call. |
 | Updates need a click | Murmur checks for a newer release at start and from **Settings → Check for updates**. It installs only after you press **Update now** and then **Restart Murmur**. |
@@ -201,7 +224,9 @@ Tagging `v<version>` starts `.github/workflows/release.yml`. The tag must match 
 | `Murmur-Windows-Setup.exe` | Windows installer for a new installation. |
 | `dictate-windows.zip` | In-app update archive with `dictate.exe`, `dictate-app.exe`, `dictate-engine`, and `WebView2Loader.dll`. |
 | `SHA256SUMS.txt` | SHA-256 checksums for both downloads. |
+| `SHA256SUMS.txt.ed25519` | Ed25519 signature of `SHA256SUMS.txt` with the Murmur update key. The app checks this signature before it trusts the checksums. |
 | `SHA256SUMS.txt.sig`, `SHA256SUMS.txt.pem` | Sigstore signature and certificate for the checksum file. |
+| `sbom.cdx.json` | CycloneDX bill of materials for the Rust crates in `Cargo.lock` and the speech sidecar packages in `engines/cascade/requirements.txt`. |
 
 <details>
 <summary><strong>Verify a release</strong></summary>
@@ -214,7 +239,7 @@ cosign verify-blob --signature SHA256SUMS.txt.sig --certificate SHA256SUMS.txt.p
 gh attestation verify Murmur-Windows-Setup.exe --repo PedroNascimento09/murmur
 ```
 
-The app verifies the downloaded update archive against `SHA256SUMS.txt` before installation. See [SECURITY.md](SECURITY.md) for the security policy and reporting instructions.
+The app verifies the Ed25519 signature of `SHA256SUMS.txt` with its built-in public key, then verifies the downloaded update archive against the signed checksums, before installation. See [SECURITY.md](SECURITY.md) for the security policy and reporting instructions.
 
 </details>
 
@@ -227,6 +252,7 @@ The app verifies the downloaded update archive against `SHA256SUMS.txt` before i
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | SmartScreen, microphone, paste blocks, provider setup, uninstall, and portable mode. |
 | [Benchmarks](docs/BENCHMARKS.md) | Measured results on the test machine. |
 | [Privacy](docs/PRIVACY.md) | What stays on this computer, where, and what can leave it. |
+| [Agent overview](docs/llms.txt) | Short product facts for other agents and tools. |
 | [FAQ](docs/FAQ.md) | Common questions about privacy, models, and support. |
 | [Roadmap](docs/ROADMAP.md) | Completed work and open items. |
 
