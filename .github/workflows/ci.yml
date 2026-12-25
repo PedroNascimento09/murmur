@@ -33,7 +33,6 @@ jobs:
       - run: npm test
       - name: dist is up to date
         run: git diff --exit-code crates/dictate-cli/web/dist
-        working-directory: ../..
 
   python:
     strategy:
