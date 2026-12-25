@@ -20,8 +20,8 @@ panic = "abort"
 strip = true
 
 [workspace.lints.clippy]
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
 unnested_or_patterns = "allow"
 match_same_arms = "allow"
 unnecessary_wraps = "allow"

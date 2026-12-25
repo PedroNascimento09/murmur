@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from osworld_harness import load_tasks, median, parse_sse, score, summarize
+from osworld_harness import load_tasks, median, parse_sse, percentile, score, summarize
 
 
 class ParseTest(unittest.TestCase):
@@ -84,6 +84,17 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(summary["success_rate"], 0.5)
         self.assertEqual(summary["median_first_step_ms"], 100.0)
         self.assertEqual(summary["median_total_ms"], 700.0)
+        self.assertEqual(summary["p95_total_ms"], 880.0)
+
+    def test_percentile(self):
+        self.assertEqual(percentile([], 95), 0.0)
+        self.assertEqual(percentile([10.0], 95), 10.0)
+        self.assertAlmostEqual(percentile([0.0, 100.0], 95), 95.0)
+
+    def test_folder_path_counts_as_existing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            passed, _ = score({"kind": "file_exists", "path": folder}, "")
+            self.assertTrue(passed)
 
 
 if __name__ == "__main__":

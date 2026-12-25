@@ -82,7 +82,8 @@ def score(check: dict, reply: str) -> tuple[bool, str]:
         return False, f"reply does not hold {wanted!r}"
     path = str(check.get("path", ""))
     if kind == "file_exists":
-        return (Path(path).is_file(), "file exists" if Path(path).is_file() else "file is missing")
+        ok = Path(path).exists()
+        return (ok, "path exists" if ok else "path is missing")
     if kind == "file_contains":
         wanted = str(check.get("text", ""))
         try:
@@ -103,6 +104,17 @@ def median(values: list[float]) -> float:
     if len(ordered) % 2:
         return ordered[middle]
     return (ordered[middle - 1] + ordered[middle]) / 2
+
+
+def percentile(values: list[float], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    rank = (len(ordered) - 1) * pct / 100.0
+    low = int(rank)
+    high = min(low + 1, len(ordered) - 1)
+    frac = rank - low
+    return ordered[low] + frac * (ordered[high] - ordered[low])
 
 
 def run_task(base: str, token: str, task: dict, timeout: float) -> dict:
@@ -154,7 +166,9 @@ def summarize(results: list[dict]) -> dict:
         "passed": len(passed),
         "success_rate": round(len(passed) / len(results), 3) if results else 0.0,
         "median_first_step_ms": round(median(first_steps), 1),
+        "p95_first_step_ms": round(percentile(first_steps, 95), 1),
         "median_total_ms": round(median(totals), 1),
+        "p95_total_ms": round(percentile(totals, 95), 1),
     }
 
 
@@ -165,11 +179,13 @@ def main() -> int:
     parser.add_argument("--tasks", required=True)
     parser.add_argument("--timeout", type=float, default=120.0)
     parser.add_argument("--out", default="")
+    parser.add_argument("--machine", default="")
+    parser.add_argument("--model", default="")
     args = parser.parse_args()
     tasks = load_tasks(args.tasks)
     results = [run_task(args.base, args.token, task, args.timeout) for task in tasks]
     summary = summarize(results)
-    report = {"summary": summary, "results": results}
+    report = {"machine": args.machine, "model": args.model, "summary": summary, "results": results}
     print(json.dumps(summary, indent=2))
     for item in results:
         state = "PASS" if item["ok"] else "FAIL"

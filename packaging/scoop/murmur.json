@@ -1,0 +1,30 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ScoopInstaller/Scoop/master/schema.json",
+  "version": "0.1.4",
+  "description": "Local voice dictation. Talk, your words appear where you type.",
+  "homepage": "https://github.com/PedroNascimento09/murmur",
+  "license": "AGPL-3.0-only",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/PedroNascimento09/murmur/releases/download/v0.1.4/Murmur-Windows-Setup.exe",
+      "hash": "TODO"
+    }
+  },
+  "installer": {
+    "script": "Start-Process \"$dir\\Murmur-Windows-Setup.exe\" /S -Wait"
+  },
+  "checkver": {
+    "github": "https://github.com/PedroNascimento09/murmur"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/PedroNascimento09/murmur/releases/download/v$version/Murmur-Windows-Setup.exe"
+      }
+    },
+    "hash": {
+      "url": "https://github.com/PedroNascimento09/murmur/releases/download/v$version/SHA256SUMS.txt",
+      "regex": "([0-9a-f]{64})\\s+Murmur-Windows-Setup.exe"
+    }
+  }
+}

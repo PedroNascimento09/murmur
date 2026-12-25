@@ -29,3 +29,5 @@
 1. **Code signing:** buy or use a code-signing certificate, then add two GitHub secrets: `WINDOWS_PFX_BASE64` (the `.pfx`, base64) and `WINDOWS_PFX_PASSWORD`. `release.yml` runs the `signtool sign` steps only when the secrets exist. Until then SmartScreen can show a warning.
 2. **GitHub labels:** the YAML issue forms use `good first issue` and `help wanted`. Create both labels in the repository.
 3. **Demo recording:** record a short real walkthrough of dictation landing in an app and add it to the README when available.
+4. **Live desktop benchmark:** run `scripts/osworld_harness.py` with Murmur running and commit the JSON report to `docs/BENCHMARKS.md`. No live run is recorded yet.
+5. **Live screen-vision measurement:** install a vision profile and measure load time, idle unload and answer latency on slot 8178, plus Set-of-Mark click accuracy. Unit tests cover the rules only.

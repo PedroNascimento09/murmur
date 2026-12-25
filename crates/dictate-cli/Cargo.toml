@@ -16,20 +16,19 @@ gpu-cuda = []
 gpu-directml = []
 gpu-vulkan = []
 
+[lib]
+name = "dictate_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "dictate"
 path = "src/main.rs"
-
-[[bin]]
-name = "murmur"
-path = "src/main.rs"
-test = false
 
 [dependencies]
 dictate-core.workspace = true
 arboard = "3"
 rfd = "0.15"
-base64 = "0.22"
+base64 = "0.23"
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 serde = { version = "1", features = ["derive"] }

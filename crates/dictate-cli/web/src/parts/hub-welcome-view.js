@@ -18,12 +18,22 @@
   }
 
   function welcomeChoose() {
+    var readiness = welcome.readiness;
+    var missing = readiness && Number(readiness.failed || 0) > 0 && Array.isArray(readiness.checks)
+      ? readiness.checks.filter(function (check) { return !check.ok; })
+      : [];
     return (
       '<div class="welcome-cards welcome-cards-tri" role="group" aria-label="What do you want to use?">' +
       welcomeChoiceCard("dictate", "mic", "Dictate", "Talk and your words appear where you are typing.", welcome.choice === "dictate") +
       welcomeChoiceCard("murmur", "pen", "Murmur", "Talk and Murmur does the task in your apps for you.", welcome.choice === "murmur") +
       welcomeChoiceCard("both", "waves", "Both", "Dictate anywhere, and let Murmur do tasks when you ask.", welcome.choice === "both") +
-      "</div><p class=\"welcome-note\">You can change this later in Settings. Nothing here needs an account.</p>"
+      "</div><p class=\"welcome-note\">You can change this later in Settings. Nothing here needs an account.</p>" +
+      '<div class="welcome-demo"><p class="welcome-note">Not sure yet? See it work first. No model, no key, no network. It opens Notepad and types one line.</p>' +
+      '<button type="button" class="btn" id="welcome-demo">Try the demo</button>' +
+      '<div id="welcome-demo-result" role="status"></div></div>' +
+      (missing.length
+        ? '<p class="welcome-note welcome-error">This computer needs ' + missing.length + " thing(s) first. " + missing.map(function (check) { return esc(check.label) + ": " + esc(check.detail); }).join(" ") + "</p>"
+        : "")
     );
   }
 

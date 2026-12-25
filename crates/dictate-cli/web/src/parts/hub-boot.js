@@ -1,7 +1,7 @@
   var HUB_GROUPS = [
     ["Workspace", [[ "home", "Home", "home" ], [ "history", "History", "clock" ], [ "notes", "Notes", "chat" ]]],
     ["Voice", [[ "dictate", "Dictation", "mic" ], [ "post", "Cleanup", "waves" ], [ "writer", "AI Writer", "pen" ]]],
-    ["System", [[ "companion", "Murmur", "blob" ], [ "shortcuts", "Shortcuts", "keyboard" ], [ "settings", "Settings", "sliders" ]]]
+    ["System", [[ "companion", "Murmur", "blob" ], [ "shortcuts", "Shortcuts", "keyboard" ], [ "settings", "Settings", "sliders" ], [ "privacy", "Privacy", "globe" ]]]
   ];
   var PAGES = {
     welcome: bootWelcome,
@@ -13,7 +13,8 @@
     history: bootHistory,
     notes: bootNotes,
     shortcuts: bootShortcuts,
-    settings: bootSettings
+    settings: bootSettings,
+    privacy: bootPrivacy
   };
   var railState = null;
   var railMarkerY = null;

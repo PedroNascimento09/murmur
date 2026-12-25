@@ -32,6 +32,7 @@ export const jsParts = [
   "hub-welcome-view",
   "hub-welcome-cli",
   "hub-welcome",
+  "hub-privacy",
   "hub-boot"
 ];
 

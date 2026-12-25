@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# TODO: before submitting, replace every TODO value from a real release:
+#   PackageVersion = the release version without the v (for example 0.1.4).
+#   InstallerUrl   = the Murmur-Windows-Setup.exe URL of that release.
+#   InstallerHash  = the lowercase SHA-256 of that installer, from the
+#                    release SHA256SUMS.txt line for Murmur-Windows-Setup.exe.
+# Submit to https://github.com/microsoft/winget-pkgs (see packaging/README.md).
+PackageIdentifier: PedroNascimento09.Murmur
+PackageVersion: TODO
+PackageName: Murmur
+Publisher: PedroNascimento09
+License: AGPL-3.0-only
+ShortDescription: Local voice dictation. Talk, your words appear where you type.
+Description: Murmur turns speech into clean text on your computer. In local mode audio never leaves the machine. No telemetry.
+InstallerType: nsis
+PublishersUrl: https://github.com/PedroNascimento09/murmur
+Installers:
+-  InstallerUrl: TODO
+   InstallerHash: TODO
+   Architecture: x64
+   InstallerType: nsis
+ManifestType: singleton
+ManifestVersion: 1.12.0

@@ -21,7 +21,7 @@ pub use audio::{AudioFormat, FormatError, Frame};
 pub use engine::{EchoEngine, Engine, EngineError, EngineOutput, UnitState};
 pub use latency::LatencyBudget;
 pub use pipeline::{Pipeline, PipelineConfig, PipelineError, PipelineOutput};
-pub use resample::Resampler;
+pub use resample::{ResampleError, Resampler};
 pub use ring::RingBuffer;
 pub use settings::Config;
 pub use shortcut::Shortcut;

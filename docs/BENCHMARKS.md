@@ -25,7 +25,13 @@ Do not claim results for languages that were not measured. Add a row only after 
 
 `scripts/osworld_harness.py` posts each task to a running Murmur (`POST /write`) and scores one check per task: a file exists, a file holds a text, or the reply holds a text. It records the time to the first step, the total time and the pass or fail result for each task, then prints a summary and can save a JSON report.
 
-No task run is recorded here yet. Run `python scripts/osworld_harness.py --tasks scripts/osworld_tasks.json --out report.json` with Murmur running, then add a row with the machine, the model, the task count, the success rate and both times.
+No task run is recorded here yet. The harness now reports median and P95 for first step and total time, accepts `--machine` and `--model` so the JSON report carries them, and counts a folder as existing for the `create-folder` task. Run it with Murmur running and a model ready:
+
+```sh
+python scripts/osworld_harness.py --tasks scripts/osworld_tasks.json --machine "<machine>" --model "<model>" --out report.json
+```
+
+Commit the JSON report next to the table, then add a row with the machine, the model, the task count, the success rate, the median and P95 first-step times and the median and P95 total times. Do not compare with a competitor number from a different task set; use the same tasks on both sides.
 
 ## Screen eyes and silent router (local machine)
 

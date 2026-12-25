@@ -21,7 +21,8 @@
     micState: "idle",
     heard: false,
     tried: false,
-    note: ""
+    note: "",
+    readiness: null
   };
   var welcomeMic = null;
   var welcomeKeysBound = false;
@@ -43,7 +44,8 @@
     var page = document.getElementById("page");
     welcomeStopMic();
     welcomeDiscoverBusy = false;
-    await Promise.allSettled([hubLoadSettings(true), hubLoadModels(true), hubLoadWriter(true), hubDiscover()]);
+    var loaded = await Promise.allSettled([hubLoadSettings(true), hubLoadModels(true), hubLoadWriter(true), hubDiscover(), api("/doctor")]);
+    welcome.readiness = loaded[4].status === "fulfilled" ? loaded[4].value : null;
     if (hub.settings) {
       var system = String(navigator.language || "").slice(0, 2).toLowerCase();
       welcome.language = LANGUAGES.some(function (pair) { return pair[0] === system; }) ? system : (hub.settings.from || "en");
@@ -272,6 +274,21 @@
       } catch (error) {
         reportError(error);
         next.disabled = false;
+      }
+    });
+    var demo = page.querySelector("#welcome-demo");
+    if (demo) demo.addEventListener("click", async function () {
+      var box = page.querySelector("#welcome-demo-result");
+      demo.disabled = true;
+      demo.textContent = "Running the demo…";
+      try {
+        var answer = await api("/demo", { method: "POST", body: JSON.stringify({}) });
+        if (box) box.innerHTML = '<p class="welcome-note">' + esc(String((answer && answer.text) || "")).replace(/\n/g, "<br>") + "</p>";
+      } catch (error) {
+        if (box) box.innerHTML = '<p class="welcome-note welcome-error" role="alert">' + esc(errorText(error, "The demo did not run.")) + "</p>";
+      } finally {
+        demo.disabled = false;
+        demo.textContent = "Try the demo";
       }
     });
     var tryIt = page.querySelector("#welcome-try");

@@ -34,6 +34,7 @@ impl PipelineConfig {
 pub enum PipelineError {
     UnsupportedChannels { input: u16, output: u16 },
     InvalidFrameMs(u32),
+    InvalidRate(u32, u32),
 }
 
 impl fmt::Display for PipelineError {
@@ -45,6 +46,12 @@ impl fmt::Display for PipelineError {
             ),
             Self::InvalidFrameMs(frame_ms) => {
                 write!(f, "frame size must be between 1 and 200 ms, got {frame_ms}")
+            }
+            Self::InvalidRate(from, to) => {
+                write!(
+                    f,
+                    "sample rates must be greater than zero, got {from} to {to}"
+                )
             }
         }
     }
@@ -86,7 +93,13 @@ impl Pipeline {
 
         let budget = LatencyBudget::new(config.frame_ms, engine.latency_ms(), 5);
         Ok(Self {
-            resampler: Resampler::new(config.input.sample_rate(), config.output.sample_rate()),
+            resampler: Resampler::new(config.input.sample_rate(), config.output.sample_rate())
+                .map_err(|_| {
+                    PipelineError::InvalidRate(
+                        config.input.sample_rate(),
+                        config.output.sample_rate(),
+                    )
+                })?,
             gate: VoiceGate::new(config.gate_threshold_db, config.hangover_frames),
             gain: AutoGain::new(),
             frame_samples: config.input.frame_samples(config.frame_ms),
