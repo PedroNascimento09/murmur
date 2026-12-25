@@ -27,7 +27,7 @@ path = "src/main.rs"
 [dependencies]
 dictate-core.workspace = true
 arboard = "3"
-rfd = "0.15"
+rfd = "0.18"
 base64 = "0.23"
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
