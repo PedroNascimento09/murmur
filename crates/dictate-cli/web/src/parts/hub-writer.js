@@ -35,7 +35,7 @@
 
   async function bootWriter() {
     var page = document.getElementById("page");
-    await Promise.all([hubLoadSettings(true), hubLoadModels(true), hubLoadWriter(true)]);
+    await Promise.all([hubLoadSettings(true), hubLoadModels(true), hubLoadWriter(true), api("/health/perf").then(function (perf) { hub.perf = perf || null; }).catch(function () {})]);
     await writerLoadExtras();
     paintWriter(page);
   }
@@ -52,18 +52,18 @@
     var on = Boolean(settings.writer);
     var text = needsKey ? "Add an API key"
       : state.ready && !on ? "AI Writer is off"
-      : state.ready ? (external ? "Connected" : "AI Writer is ready")
+      : state.ready ? (external ? "Connected" : "AI Writer is running")
       : state.error || external ? "AI Writer needs one thing"
       : needsModel ? "Install a local AI model"
       : state.loading ? "AI Writer is starting"
       : "AI Writer is ready to start";
-    var sub = needsKey ? providerLabel + " needs a key. Paste the key in Step 2 below and press Save and use."
+    var sub = needsKey ? providerLabel + " needs a key. Paste the key in the Writing AI card and press Save and use."
       : state.ready && !on ? "Press Start AI Writer to turn it on." + (external ? " Uses " + (state.provider_label || state.provider) + (model ? " (" + model + ")" : "") + "." : "")
       : state.ready ? (external ? "Uses " + (state.provider_label || state.provider) + (model ? " (" + model + ")" : "") + "." : "Model " + (model || hubActiveWriterName()) + " runs on this computer.")
       : state.error ? state.error
-      : needsModel ? "Pick a model in Step 2 below and press Install. It downloads once and stays on this computer."
+      : needsModel ? "Pick a model in the Writing AI card and press Install. It downloads once and stays on this computer."
       : state.loading ? "Model " + (model || hubActiveWriterName()) + " is starting."
-      : external ? "Pick a provider, model and connection details in the AI section below."
+      : external ? "Pick a provider, model and connection details in the Writing AI card below."
       : "Press Start AI Writer. The model loads on this computer.";
     return { text: text, sub: sub, bad: Boolean(state.error || needsKey), external: external, needsKey: needsKey, needsModel: needsModel, on: on };
   }
@@ -91,17 +91,19 @@
     var busy = writerActiveDownloads();
     var localBusy = busy.length > 0 || Boolean(state.loading);
     page.innerHTML =
-      pageHead("AI Writer", "One AI writes where your cursor is and does tasks in your apps. Set up the AI below, then decide what Murmur may do.", null) +
-      writerBannerHtml(settings, state) +
-      section("Screen vision", "Murmur sees your screen when you ask about an image, a page or a video. It is part of AI Writer and comes on by default.", writerVisionHtml(hub.vision)) +
-      section("AI", "Pick who writes. Only the chosen one works for you; the rest stay installed for later.",
+      pageHead("AI Writer", "The AI that writes where your cursor is and acts in your apps. A separate helper looks at your screen only when needed.", null) +
+      writerOverviewHtml(settings, state) +
+      '<div id="writer-auto">' + writerAutoHtml(settings, state) + "</div>" +
+      writerCardHtml("writer-card-ai", "01", "Writing AI", "The AI that writes your words and acts in apps. Pick one provider and one model.",
         '<input type="hidden" id="writer-provider" value="' + esc(settings.writer_provider || "local") + '" />' +
         writerEngineHtml(settings, state, localRows, localBusy)) +
-      section("Murmur", "How Murmur handles your spoken requests.", writerMurmurHtml(settings)) +
-      section("Screen & pointer", "What Murmur may see and how it shows its work.", writerScreenHtml(settings)) +
-      section("Notes & replies", "Small extras around Murmur.", writerExtrasHtml(settings)) +
-      section("Reminders", "Things Murmur will remind you about.", writerRemindersHtml()) +
-      section("Recent actions", "What Murmur did on this computer. Anything you did not name asks first.", writerActivityHtml());
+      writerCardHtml("writer-card-vision", "02", "Screen vision", "A separate helper for screenshots and images. It only looks; it never writes or acts.",
+        writerVisionHtml(hub.vision, settings, state)) +
+      writerCardHtml("writer-card-behaviour", "03", "Murmur", "How Murmur handles your spoken requests and what it may do in your apps.", writerMurmurHtml(settings)) +
+      writerCardHtml("writer-card-screen", "04", "Screen & pointer", "What Murmur may remember from the screen and how it shows its work.", writerScreenHtml(settings)) +
+      writerCardHtml("writer-card-replies", "05", "Replies & notes", "Voice, sound, notes and small helpers around Murmur.", writerExtrasHtml(settings)) +
+      writerCardHtml("writer-card-reminders", "06", "Reminders", "Things Murmur will remind you about.", writerRemindersHtml()) +
+      writerCardHtml("writer-card-activity", "07", "Recent actions", "What Murmur did on this computer. Anything you did not name asks first.", writerActivityHtml());
 
     bindWriter(page);
     if (writerBusyNow()) {
@@ -122,6 +124,7 @@
   }
 
   function bindWriter(page) {
+    writerBindJumps(page);
     bindSwitches(page, async function (key) {
       if (key === "writer" && hub.settings && hub.settings.writer) {
         try {
@@ -247,6 +250,13 @@
     if (device) device.addEventListener("change", async function () {
       try { await saveSettings({ writer_device: device.value }); } catch (error) { reportError(error); }
     });
+    var clearScreen = page.querySelector("#writer-screen-clear");
+    if (clearScreen) clearScreen.addEventListener("click", async function () {
+      try {
+        await api("/eyes/clear", { method: "POST" });
+        clearScreen.textContent = "Screen memory cleared";
+      } catch (error) { reportError(error); }
+    });
     var pointers = page.querySelector("#writer-pointers");
     if (pointers) pointers.addEventListener("change", async function () {
       try { await saveSettings({ annotation_seconds: Number(pointers.value) }); } catch (error) { reportError(error); }
@@ -255,9 +265,44 @@
     if (cursorSpeed) cursorSpeed.addEventListener("change", async function () {
       try { await saveSettings({ cursor_speed: cursorSpeed.value }); } catch (error) { reportError(error); }
     });
+    var pointerTolerance = page.querySelector("#writer-pointer-tolerance");
+    if (pointerTolerance) pointerTolerance.addEventListener("change", async function () {
+      try { await saveSettings({ pointer_tolerance: pointerTolerance.value }); } catch (error) { reportError(error); }
+    });
+    writerBindMode(page);
+    var visionMode = page.querySelector("#writer-vision-mode");
+    if (visionMode) visionMode.addEventListener("change", async function () {
+      try {
+        await saveSettings({ writer_vision: visionMode.value });
+        await writerReloadLive();
+        if (hub.route === "writer") paintWriter(page);
+      } catch (error) { reportError(error); }
+    });
+    var visionAuto = page.querySelector("#writer-vision-auto");
+    if (visionAuto) visionAuto.addEventListener("click", async function () {
+      try {
+        await saveSettings({ vision_model: "" });
+        await writerReloadLive();
+        if (hub.route === "writer") paintWriter(page);
+      } catch (error) { reportError(error); }
+    });
     var instructions = page.querySelector("#writer-instructions");
     if (instructions) instructions.addEventListener("change", async function () {
       try { await saveSettings({ writer_instructions: instructions.value }); } catch (error) { reportError(error); }
+    });
+    var excludedSave = page.querySelector("#writer-excluded-save"); if (excludedSave) excludedSave.addEventListener("click", function () { var field = page.querySelector("#writer-excluded-apps"); saveSettings({ excluded_apps: (field ? field.value : "").split(",").map(function (name) { return name.trim(); }).filter(Boolean) }).catch(reportError); });
+    var appNoteSave = page.querySelector("#writer-app-note-save");
+    if (appNoteSave) appNoteSave.addEventListener("click", async function () {
+      var processField = page.querySelector("#writer-app-note-process");
+      var noteField = page.querySelector("#writer-app-note");
+      var processName = (processField ? processField.value : "").trim().toLowerCase();
+      var note = noteField ? noteField.value : "";
+      if (!processName) { reportError(new Error("Type the app name first, such as notepad.exe.")); return; }
+      try {
+        var map = Object.assign({}, (hub.settings && hub.settings.app_instructions) || {});
+        if (note.trim()) map[processName] = note; else delete map[processName];
+        await saveSettings({ app_instructions: map });
+      } catch (error) { reportError(error); }
     });
     bindChoice(page, "[data-writer-use]", async function (button) {
       writerWatch(20000, 300000);
@@ -284,6 +329,11 @@
         paintWriter(page);
       } catch (error) { writerWatch(0, 0); throw error; }
     });
+    bindChoice(page, "[data-vision-use]", async function (button) {
+      await saveSettings({ vision_model: button.dataset.visionUse });
+      await writerReloadLive();
+      paintWriter(page);
+    });
     bindChoice(page, "[data-writer-cancel]", async function () {
       writerWatch(0, 0);
       try {
@@ -302,6 +352,16 @@
     if (focusKey) focusKey.addEventListener("click", function () { writerFocus(["#writer-api-key", "#writer-provider-setup"]); });
     var focusModel = page.querySelector("#writer-focus-model");
     if (focusModel) focusModel.addEventListener("click", function () { writerFocus(["#writer-local-search", "#writer-provider-setup"]); });
+    var autoSetup = page.querySelector("#writer-auto-setup");
+    if (autoSetup) autoSetup.addEventListener("click", async function () {
+      writerWatch(20000, 600000);
+      try {
+        await saveSettings({ writer: true, writer_provider: "local", writer_model: "", writer_base_url: "", writer_actions: true });
+        await api("/write/setup", { method: "POST" });
+        await writerReloadLive();
+        paintWriter(page);
+      } catch (error) { writerWatch(0, 0); reportError(error); }
+    });
     var prepare = page.querySelector("#writer-prepare");
     if (prepare) prepare.addEventListener("click", async function () {
       try {

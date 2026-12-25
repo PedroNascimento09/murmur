@@ -15,7 +15,7 @@
 
   function hubLocalModelBadges(row) {
     var out = hubFreeBadge();
-    if (row.id === "writer") out += hubPickBadge();
+    if (row.recommended) out += hubPickBadge();
     if (row.vision) out += hubBadge("Vision", "muted");
     if (row.tag && !(row.vision && row.tag === "Vision")) out += hubBadge(row.tag + (row.ram_gb ? " · " + row.ram_gb + " GB RAM" : ""), "muted");
     return out;
@@ -67,8 +67,8 @@
     if (name === "gemini") return "Google's API has a free tier with daily limits, and the free tier may use your content to improve Google's products. Paid use removes the limits.";
     if (name === "groq") return "Groq's API has a free tier with rate limits and paid tiers for more. Needs your key.";
     if (name === "openrouter") return "One key for many models. Names ending in :free cost nothing, with daily limits. Other models use credits.";
-    if (name === "custom") return "Any server or API that uses the OpenAI format. http:// works only for a server on this computer; use https:// for others.";
-    return "A cloud API. Needs your own key; the provider bills you directly.";
+    if (name === "custom") return "Any server or API that uses the OpenAI format. http:// works only for a server on this computer; use https:// for others. The request and a summary of the target window go to that server.";
+    return "A cloud API. Needs your own key; the provider bills you directly. The request and a summary of the target window go to this provider.";
   }
 
   function hubAllProviders() {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{note, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +13,94 @@ const HIT_REAPPLY: Duration = Duration::from_millis(600);
 
 static HIT_DIRTY: AtomicBool = AtomicBool::new(false);
 
+/// Centers the island in the work area and keeps it fully inside it,
+/// including monitors with negative coordinates and islands that are
+/// bigger than the work area.
+fn island_position(
+    work_x: i32,
+    work_y: i32,
+    work_w: u32,
+    work_h: u32,
+    size_w: u32,
+    size_h: u32,
+) -> (i32, i32) {
+    let (work_x, work_y) = (i64::from(work_x), i64::from(work_y));
+    let (work_w, work_h) = (i64::from(work_w), i64::from(work_h));
+    let (size_w, size_h) = (i64::from(size_w), i64::from(size_h));
+    let x = if size_w >= work_w {
+        work_x
+    } else {
+        (work_x + (work_w - size_w) / 2).clamp(work_x, work_x + work_w - size_w)
+    };
+    let y = if size_h >= work_h {
+        work_y
+    } else {
+        (work_y + 12).clamp(work_y, work_y + work_h - size_h)
+    };
+    (x as i32, y as i32)
+}
+
+/// The work area (`rcWork`) of the monitor that holds the window in front,
+/// so the island opens where the person is working.
+#[cfg(windows)]
+fn foreground_work_area() -> Option<(i32, i32, u32, u32)> {
+    #[repr(C)]
+    struct NativeRect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[repr(C)]
+    struct MonitorInfo {
+        size: u32,
+        monitor: NativeRect,
+        work: NativeRect,
+        flags: u32,
+    }
+    extern "system" {
+        fn MonitorFromWindow(window: *mut core::ffi::c_void, flags: u32) -> *mut core::ffi::c_void;
+        fn GetMonitorInfoW(monitor: *mut core::ffi::c_void, info: *mut MonitorInfo) -> i32;
+    }
+    const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    unsafe {
+        let window = dictate_core::focus::foreground()? as *mut core::ffi::c_void;
+        if window.is_null() {
+            return None;
+        }
+        let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        if monitor.is_null() {
+            return None;
+        }
+        let empty = || NativeRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        let mut info = MonitorInfo {
+            size: std::mem::size_of::<MonitorInfo>() as u32,
+            monitor: empty(),
+            work: empty(),
+            flags: 0,
+        };
+        if GetMonitorInfoW(monitor, &raw mut info) == 0 {
+            return None;
+        }
+        let width = info.work.right - info.work.left;
+        let height = info.work.bottom - info.work.top;
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        Some((info.work.left, info.work.top, width as u32, height as u32))
+    }
+}
+
+#[cfg(not(windows))]
+fn foreground_work_area() -> Option<(i32, i32, u32, u32)> {
+    None
+}
+
 fn island_monitor(window: &WebviewWindow) -> Option<tauri::Monitor> {
     window
         .cursor_position()
@@ -22,15 +111,25 @@ fn island_monitor(window: &WebviewWindow) -> Option<tauri::Monitor> {
 }
 
 pub(super) fn settle(window: &WebviewWindow) {
-    let Some(monitor) = island_monitor(window) else {
-        note("no monitor was reported, the dictation island keeps its default place");
-        return;
-    };
-    let area = monitor.work_area();
     let size = window.outer_size().unwrap_or(PhysicalSize::new(0, 0));
-    let x = area.position.x + (area.size.width as i32 - size.width as i32) / 2;
-    let y = area.position.y + 12;
-    let _ = window.set_position(PhysicalPosition::new(x.max(area.position.x), y));
+    let (work_x, work_y, work_w, work_h) = foreground_work_area()
+        .or_else(|| {
+            island_monitor(window).map(|monitor| {
+                let area = monitor.work_area();
+                (
+                    area.position.x,
+                    area.position.y,
+                    area.size.width,
+                    area.size.height,
+                )
+            })
+        })
+        .unwrap_or_else(|| {
+            note("no monitor was reported, the dictation island keeps its default place");
+            (0, 0, 1920, 1040)
+        });
+    let (x, y) = island_position(work_x, work_y, work_w, work_h, size.width, size.height);
+    let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
 pub(super) fn place(window: &WebviewWindow) {
@@ -186,4 +285,38 @@ pub(crate) fn watch_hits(handle: tauri::AppHandle) {
             std::thread::sleep(HIT_POLL);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::island_position;
+
+    #[test]
+    fn the_island_centres_inside_the_work_area() {
+        assert_eq!(island_position(0, 0, 1920, 1040, 460, 104), (730, 12));
+    }
+
+    #[test]
+    fn a_monitor_on_the_left_keeps_negative_coordinates() {
+        assert_eq!(island_position(-1920, 0, 1920, 1040, 460, 104), (-1190, 12));
+        assert_eq!(
+            island_position(0, -1080, 1920, 1040, 460, 104),
+            (730, -1068)
+        );
+    }
+
+    #[test]
+    fn a_tall_island_never_goes_below_the_work_area() {
+        assert_eq!(island_position(0, 0, 1920, 300, 460, 560), (730, 0));
+    }
+
+    #[test]
+    fn a_wide_island_stays_inside_the_work_area() {
+        assert_eq!(island_position(-1920, 0, 800, 1040, 900, 104), (-1920, 12));
+    }
+
+    #[test]
+    fn a_short_work_area_keeps_the_island_on_screen() {
+        assert_eq!(island_position(100, 50, 1920, 100, 460, 104), (830, 50));
+    }
 }

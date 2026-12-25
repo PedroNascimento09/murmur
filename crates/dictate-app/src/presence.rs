@@ -10,8 +10,10 @@ const ICON: &[u8] = include_bytes!("../../../assets/icons/dictate-32.png");
 pub struct AutostartItem(Mutex<Option<CheckMenuItem<Wry>>>);
 
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
-    let home = MenuItem::with_id(app, "home", "Open Murmur", true, None::<&str>)?;
+    let home = MenuItem::with_id(app, "home", "Open Murmur window", true, None::<&str>)?;
     let island = MenuItem::with_id(app, "island", "Open island", true, None::<&str>)?;
+    let companion = MenuItem::with_id(app, "companion", "Start Murmur", true, None::<&str>)?;
+    let stop = MenuItem::with_id(app, "stop", "Stop Murmur", true, None::<&str>)?;
     let copy = MenuItem::with_id(app, "copy", "Copy last dictation", true, None::<&str>)?;
     let undo = MenuItem::with_id(app, "undo", "Undo last dictation", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
@@ -29,6 +31,8 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         &[
             &home,
             &island,
+            &companion,
+            &stop,
             &PredefinedMenuItem::separator(app)?,
             &copy,
             &undo,
@@ -51,6 +55,8 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "home" => focus_hub(app, Some("home")),
             "island" => crate::island::show(app),
+            "companion" => crate::companion::listen(app, "center"),
+            "stop" => crate::companion::stop(app),
             "copy" => crate::island::copy_recovery(app),
             "undo" => crate::undo_last(app),
             "settings" => focus_hub(app, Some("settings")),

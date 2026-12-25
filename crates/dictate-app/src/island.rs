@@ -135,6 +135,7 @@ fn reveal(handle: &AppHandle, follow: &'static str) {
     }
     if !window.is_visible().unwrap_or(false) {
         crate::place(&window);
+        crate::theme::apply(handle);
         let target = if follow.contains("dictateReady") || follow.contains("dictatePeek") {
             crate::ISLAND_OPTIONS
         } else {
@@ -436,10 +437,11 @@ mod bridge_tests {
     #[test]
     fn a_double_escape_hides_murmur_from_anywhere() {
         let hook = include_str!("island/listen.rs");
-        assert!(hook.contains("const DOUBLE_ESC_MS"));
+        assert!(hook.contains("const DOUBLE_ESC_MS: u64 = 1000"));
         assert!(hook.contains("fn dismiss_murmur()"));
         assert!(hook.contains("crate::island::dismiss(&handle)"));
         assert!(hook.contains("crate::companion::hide(&handle)"));
+        assert!(hook.contains("/agent/stop"));
         let island = include_str!("island.rs");
         assert!(island.contains("window.dictateDismiss && window.dictateDismiss()"));
     }

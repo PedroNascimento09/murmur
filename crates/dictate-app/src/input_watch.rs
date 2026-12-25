@@ -7,6 +7,10 @@ const LLKHF_INJECTED: u32 = 0x10;
 const LLMHF_INJECTED: u32 = 0x01;
 const LLMHF_LOWER_ILI: u32 = 0x02;
 
+fn ignores_pointer_drift(tolerance: &str) -> bool {
+    tolerance.trim().eq_ignore_ascii_case("assistive")
+}
+
 fn moved_enough(dx: i32, dy: i32) -> bool {
     let dx = i64::from(dx);
     let dy = i64::from(dy);
@@ -37,6 +41,51 @@ fn murmur_shortcut(vk: u32, ctrl: bool, alt: bool) -> bool {
     ctrl && alt && matches!(vk, 0x44 | 0x4D | 0x55)
 }
 
+fn panic_shortcut_matches(
+    vk: u32,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+    win: bool,
+    configured: &str,
+) -> bool {
+    let Ok(Some(shortcut)) = dictate_core::Shortcut::optional(configured) else {
+        return false;
+    };
+    let mut held = 0u32;
+    if ctrl {
+        held |= dictate_core::shortcut::CONTROL;
+    }
+    if alt {
+        held |= dictate_core::shortcut::ALT;
+    }
+    if shift {
+        held |= dictate_core::shortcut::SHIFT;
+    }
+    if win {
+        held |= dictate_core::shortcut::WIN;
+    }
+    vk == shortcut.key && held == shortcut.modifiers
+}
+
+const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
+const WTS_SESSION_LOCK: usize = 0x7;
+const WTS_SESSION_LOGOFF: usize = 0x6;
+
+fn session_change_stops(message: u32, w_param: usize) -> bool {
+    message == WM_WTSSESSION_CHANGE && matches!(w_param, WTS_SESSION_LOCK | WTS_SESSION_LOGOFF)
+}
+
+#[cfg(windows)]
+pub(crate) fn agent_acting(port: u16, token: &str) -> bool {
+    imp::agent_acting(port, token)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn agent_acting(_port: u16, _token: &str) -> bool {
+    false
+}
+
 pub fn install(handle: AppHandle) {
     #[cfg(windows)]
     imp::install(handle);
@@ -49,10 +98,14 @@ pub fn install(handle: AppHandle) {
 
 #[cfg(windows)]
 mod imp {
-    use super::{key_injected, mouse_injected, moved_enough, phase_is_acting, wheel_significant};
+    use super::{
+        ignores_pointer_drift, key_injected, mouse_injected, moved_enough, phase_is_acting,
+        wheel_significant,
+    };
     use std::ffi::c_void;
     use std::io::{Read, Write};
     use std::net::TcpStream;
+    use std::sync::atomic::{AtomicIsize, Ordering};
     use std::sync::mpsc::{self, SyncSender};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
@@ -76,6 +129,8 @@ mod imp {
         Activity,
         Click(i32, i32),
         Scroll,
+        Panic,
+        SessionLocked,
     }
 
     #[repr(C)]
@@ -130,6 +185,19 @@ mod imp {
         fn WindowFromPoint(point: Point) -> *mut c_void;
         fn GetAncestor(window: *mut c_void, flags: u32) -> *mut c_void;
         fn GetAsyncKeyState(key: i32) -> i16;
+        fn SetWindowLongPtrW(window: *mut c_void, index: i32, value: isize) -> isize;
+        fn CallWindowProcW(
+            previous: isize,
+            window: *mut c_void,
+            message: u32,
+            w_param: usize,
+            l_param: isize,
+        ) -> isize;
+    }
+
+    #[link(name = "wtsapi32")]
+    extern "system" {
+        fn WTSRegisterSessionNotification(window: *mut c_void, flags: u32) -> i32;
     }
 
     fn own_process(window: *mut c_void) -> bool {
@@ -174,6 +242,70 @@ mod imp {
         false
     }
     static WHEEL: Mutex<(i32, u32)> = Mutex::new((0, 0));
+    static PREV_PROC: AtomicIsize = AtomicIsize::new(0);
+    static PANIC: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+    static DRIFT: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+
+    fn pointer_drift_ignored() -> bool {
+        if let Ok(slot) = DRIFT.lock() {
+            if let Some((at, value)) = slot.as_ref() {
+                if at.elapsed() < Duration::from_secs(2) {
+                    return *value;
+                }
+            }
+        }
+        let value = ignores_pointer_drift(&dictate_core::settings::load().pointer_tolerance);
+        if let Ok(mut slot) = DRIFT.lock() {
+            *slot = Some((Instant::now(), value));
+        }
+        value
+    }
+
+    fn panic_configured() -> String {
+        if let Ok(slot) = PANIC.lock() {
+            if let Some((at, value)) = slot.as_ref() {
+                if at.elapsed() < Duration::from_secs(2) {
+                    return value.clone();
+                }
+            }
+        }
+        let value = dictate_core::settings::load().panic_stop_shortcut;
+        if let Ok(mut slot) = PANIC.lock() {
+            *slot = Some((Instant::now(), value.clone()));
+        }
+        value
+    }
+
+    unsafe extern "system" fn session_proc(
+        window: *mut c_void,
+        message: u32,
+        w_param: usize,
+        l_param: isize,
+    ) -> isize {
+        if super::session_change_stops(message, w_param) {
+            signal(Signal::SessionLocked);
+        }
+        let previous = PREV_PROC.load(Ordering::SeqCst);
+        if previous != 0 {
+            unsafe { CallWindowProcW(previous, window, message, w_param, l_param) }
+        } else {
+            0
+        }
+    }
+
+    fn register_session_notifications(window: *mut c_void) {
+        if window.is_null() {
+            return;
+        }
+        unsafe {
+            let _ = WTSRegisterSessionNotification(window, 0);
+            let previous =
+                SetWindowLongPtrW(window, -4, session_proc as *const () as usize as isize);
+            if previous != 0 {
+                PREV_PROC.store(previous, Ordering::SeqCst);
+            }
+        }
+    }
 
     fn in_grace() -> bool {
         GRACE_UNTIL
@@ -208,13 +340,21 @@ mod imp {
             let key = unsafe { &*(l_param as *const Key) };
             if key_injected(key.flags) {
                 mark_internal();
-            } else if !in_grace()
-                && !foreground_own()
-                && (w_param == WM_KEYDOWN || w_param == WM_SYSKEYDOWN)
-            {
-                let ctrl = (unsafe { GetAsyncKeyState(0x11) } as u16 & 0x8000) != 0;
-                let alt = (unsafe { GetAsyncKeyState(0x12) } as u16 & 0x8000) != 0;
-                if !super::modifier_key(key.vk) && !super::murmur_shortcut(key.vk, ctrl, alt) {
+            } else if w_param == WM_KEYDOWN || w_param == WM_SYSKEYDOWN {
+                let held = |vk: i32| (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0;
+                let ctrl = held(0x11);
+                let alt = held(0x12);
+                let shift = held(0x10);
+                let win = held(0x5B) || held(0x5C);
+                if super::panic_shortcut_matches(key.vk, ctrl, alt, shift, win, &panic_configured())
+                {
+                    mark_internal();
+                    signal(Signal::Panic);
+                } else if !in_grace()
+                    && !foreground_own()
+                    && !super::modifier_key(key.vk)
+                    && !super::murmur_shortcut(key.vk, ctrl, alt)
+                {
                     signal(Signal::Activity);
                 }
             }
@@ -249,7 +389,7 @@ mod imp {
                         } else {
                             false
                         };
-                        if moved && move_signal_due() {
+                        if moved && move_signal_due() && !pointer_drift_ignored() {
                             signal(Signal::Activity);
                         }
                     }
@@ -294,7 +434,7 @@ mod imp {
         unsafe { CallNextHookEx(std::ptr::null_mut(), code, w_param, l_param) }
     }
 
-    fn agent_acting(port: u16, token: &str) -> bool {
+    pub(crate) fn agent_acting(port: u16, token: &str) -> bool {
         let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
             return false;
         };
@@ -310,6 +450,15 @@ mod imp {
             return false;
         }
         phase_is_acting(&response)
+    }
+
+    fn emergency(handle: &AppHandle) {
+        crate::companion::stop(handle);
+        crate::overlay::clear(handle, "panic");
+        crate::overlay::hide_cursor(handle);
+        if let Some((port, token)) = address(handle) {
+            let _ = crate::post(port, &token, "/agent/panic");
+        }
     }
 
     fn worker(handle: AppHandle, receiver: mpsc::Receiver<Signal>) {
@@ -329,6 +478,8 @@ mod imp {
                 Signal::Activity => {
                     crate::overlay::dismiss_tip(&handle, "typing");
                 }
+                Signal::Panic => emergency(&handle),
+                Signal::SessionLocked => emergency(&handle),
             }
             let paused_recently = last_pause.is_some_and(|at| at.elapsed() < PAUSE_COOLDOWN);
             if !paused_recently {
@@ -349,6 +500,11 @@ mod imp {
     }
 
     pub(super) fn install(handle: AppHandle) {
+        if let Some(window) = handle.get_webview_window("main") {
+            if let Ok(raw) = window.hwnd() {
+                register_session_notifications(raw.0);
+            }
+        }
         let (sender, receiver) = mpsc::sync_channel::<Signal>(16);
         if let Ok(mut slot) = CHANNEL.lock() {
             *slot = Some(sender);
@@ -379,9 +535,17 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::{
-        key_injected, modifier_key, mouse_injected, moved_enough, murmur_shortcut,
-        wheel_significant,
+        ignores_pointer_drift, key_injected, modifier_key, mouse_injected, moved_enough,
+        murmur_shortcut, panic_shortcut_matches, session_change_stops, wheel_significant,
     };
+
+    #[test]
+    fn assistive_tolerance_ignores_pointer_drift_only() {
+        assert!(ignores_pointer_drift("assistive"));
+        assert!(ignores_pointer_drift(" Assistive "));
+        assert!(!ignores_pointer_drift("normal"));
+        assert!(!ignores_pointer_drift(""));
+    }
 
     #[test]
     fn injected_input_is_ignored_but_human_input_is_not() {
@@ -415,6 +579,67 @@ mod tests {
         assert!(!super::phase_is_acting(
             r#"{"busy":false,"phase":"idle","paused":false}"#
         ));
+    }
+
+    #[test]
+    fn emergency_shortcut_matches_only_the_configured_combination() {
+        assert!(panic_shortcut_matches(
+            0x08,
+            true,
+            true,
+            false,
+            false,
+            "Ctrl+Alt+Backspace"
+        ));
+        assert!(panic_shortcut_matches(
+            0x08,
+            true,
+            true,
+            false,
+            false,
+            " ctrl + alt + backspace "
+        ));
+        assert!(!panic_shortcut_matches(
+            0x08,
+            true,
+            true,
+            true,
+            false,
+            "Ctrl+Alt+Backspace"
+        ));
+        assert!(!panic_shortcut_matches(
+            0x08,
+            false,
+            true,
+            false,
+            false,
+            "Ctrl+Alt+Backspace"
+        ));
+        assert!(!panic_shortcut_matches(0x08, true, true, false, false, ""));
+        assert!(!panic_shortcut_matches(
+            0x41,
+            true,
+            true,
+            false,
+            false,
+            "Ctrl+Alt+Backspace"
+        ));
+        assert!(!panic_shortcut_matches(
+            0x08,
+            true,
+            true,
+            false,
+            false,
+            "bad shortcut"
+        ));
+    }
+
+    #[test]
+    fn session_lock_and_logoff_stop_everything() {
+        assert!(session_change_stops(0x02B1, 0x7));
+        assert!(session_change_stops(0x02B1, 0x6));
+        assert!(!session_change_stops(0x02B1, 0x5));
+        assert!(!session_change_stops(0x0100, 0x7));
     }
 
     #[test]

@@ -1,12 +1,28 @@
   var dictateFilter = "all";
   var dictateQuery = "";
-  var dictateWanted = "";
+  var dictateWanted = "", dictatePerf = null;
   var DICTATE_FILTERS = [["all", "All"], ["installed", "Installed"], ["fast", "Fast"], ["accurate", "Accurate"]];
 
   async function bootDictate() {
     var page = document.getElementById("page");
-    await Promise.all([hubLoadSettings(true), hubLoadModels(true)]);
+    await Promise.all([hubLoadSettings(true), hubLoadModels(true), api("/health/perf").then(function (perf) { dictatePerf = perf || null; }).catch(function () {})]);
     paintDictate(page);
+  }
+
+  function dictateSpeed() {
+    var stt = dictatePerf && dictatePerf.stt_ms;
+    var ms = stt && Number(stt.p50 || 0);
+    if (!stt || !stt.count || !ms) return null;
+    return { ms: ms, count: stt.count, text: ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : Math.round(ms) + " ms", slow: ms >= 3000 };
+  }
+
+  function dictateSpeedHtml() {
+    var speed = dictateSpeed();
+    if (!speed || !speed.slow) return "";
+    return (
+      '<div class="strip-banner" aria-label="Slow speech model"><span class="dot is-off" aria-hidden="true"></span>' +
+      "<div><strong>Slow on this PC</strong> <span>Orders take about " + esc(speed.text) + " to come back as text here (median of the last " + esc(speed.count) + "). Pick a smaller speech model for faster answers.</span></div></div>"
+    );
   }
 
   function rowBytes(row) {
@@ -33,7 +49,9 @@
   function activeDeck(activeId) {
     var row = hubModelRows("stt").filter(function (item) { return item.id === activeId; })[0];
     if (!row || !row.installed) return "";
-    var meta = ["free", bytesLabel(row.bytes) + " on this computer", "runs offline"];
+    var meta = ["Free", bytesLabel(row.bytes) + " on this computer", "Runs offline"];
+    var speed = dictateSpeed();
+    if (speed) meta.push("about " + speed.text + " from speech to text");
     return (
       '<section class="deck-band" aria-label="Active speech model">' +
       '<span class="deck-band-mark">' + icon("mic", 18) + "</span>" +
@@ -41,8 +59,7 @@
       '<div class="deck-band-meta"><span class="deck-active"><span class="dot is-ok" aria-hidden="true"></span>Active</span>' +
       meta.map(function (part) { return "<span>" + esc(part) + "</span>"; }).join('<span aria-hidden="true">·</span>') + "</div></div>" +
       '<div class="deck-band-side">' +
-      '<button type="button" class="btn btn-sm" data-model-copyid="' + esc(row.id) + '">Copy ID</button>' +
-      '<button type="button" class="btn btn-sm" data-model-reveal>Reveal folder</button></div></section>'
+      '<button type="button" class="btn btn-sm" data-model-reveal>Show folder</button></div></section>'
     );
   }
 
@@ -131,6 +148,7 @@
       (models.install_error ? '<div class="page-alert" role="alert">' + esc(models.install_error) + "</div>" : "") +
       '<div id="dictate-recommend">' + recommendHtml(settings) + "</div>" +
       '<div id="dictate-active">' + activeDeck(settings.stt) + "</div>" +
+      '<div id="dictate-speed">' + dictateSpeedHtml() + "</div>" +
       '<div class="rows" id="dictate-installed">' + renderInstalled(settings.stt, installing, anyDownload) + "</div>" +
       '<details class="catalog"' + (dictateQuery.trim() || dictateFilter !== "all" || !hubModelRows("stt").some(function (row) { return row.installed; }) ? " open" : "") + '><summary>More speech models<span>' + hubModelRows("stt").filter(function (row) { return !row.installed; }).length + " available</span></summary>" +
       '<div class="filter-bar">' +
@@ -145,7 +163,7 @@
         '<select class="input select" id="dictate-language" aria-label="Main language">' +
         LANGUAGES.map(function (pair) { return '<option value="' + pair[0] + '"' + (pair[0] === settings.from ? " selected" : "") + ">" + esc(pair[1]) + "</option>"; }).join("") +
         "</select></div>") +
-      section("Output", "how the finished text is delivered",
+      section("Output", "How the finished text is delivered.",
         '<div class="row"><div class="row-text"><strong>Insert method</strong><span>Paste is fastest. Type works where paste is blocked.</span></div>' +
         '<div class="seg" id="dictate-insert">' + choiceButtons([["paste", "Paste"], ["type", "Type"], ["clipboard", "Clipboard"]], settings.insert_mode || "paste", "data-insert") + "</div></div>" +
         switchRow("Type while speaking", "live_type", Boolean(settings.live_type), "Insert words while you are still talking.") +
@@ -192,6 +210,7 @@
     var installed = hubModelRows("stt").filter(function (row) { return row.installed; })
       .sort(function (a, b) { return a.id === activeId ? -1 : b.id === activeId ? 1 : 0; });
     if (!installed.length) return '<p class="empty">No speech model yet. Pick one from the list below, or use the recommended one above.</p>';
+    if (installed.length === 1 && installed[0].id === activeId && !installing && !anyDownload) return "";
     return installed.map(function (row) { return modelRow(row, activeId, installing, anyDownload); }).join("");
   }
 
@@ -216,6 +235,8 @@
     if (recommendHost) recommendHost.innerHTML = recommendHtml(settings);
     var activeHost = page.querySelector("#dictate-active");
     if (activeHost) activeHost.innerHTML = activeDeck(settings.stt);
+    var speedHost = page.querySelector("#dictate-speed");
+    if (speedHost) speedHost.innerHTML = dictateSpeedHtml();
     page.querySelectorAll("[data-dictate-filter]").forEach(function (button) {
       button.setAttribute("aria-pressed", button.dataset.dictateFilter === dictateFilter ? "true" : "false");
     });
@@ -237,7 +258,7 @@
     try {
       if (action === "use") {
         await api("/models/use", { method: "POST", body: JSON.stringify({ id: id }) });
-        await Promise.all([hubLoadModels(true), hubLoadSettings(true)]);
+        await Promise.all([hubLoadModels(true), hubLoadSettings(true), api("/health/perf").then(function (perf) { dictatePerf = perf || null; }).catch(function () {})]);
       } else if (action === "download") {
         dictateWanted = id;
         try {

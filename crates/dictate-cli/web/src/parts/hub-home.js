@@ -1,3 +1,15 @@
+  var homePerf = null;
+
+  function homeSlowHtml() {
+    var stt = homePerf && homePerf.stt_ms, ttft = homePerf && homePerf.llm_ttft_ms;
+    var slowStt = Boolean(stt && stt.count && Number(stt.p50 || 0) >= 3000), slowAi = Boolean(ttft && ttft.count && Number(ttft.p50 || 0) >= 3000);
+    if (!slowStt && !slowAi) return "";
+    var ms = slowStt ? Number(stt.p50) : Number(ttft.p50);
+    var line = slowStt ? "Orders take about " + esc((ms / 1000).toFixed(1)) + " s to become text here. A smaller speech model answers faster." : "The first word from the AI takes about " + esc((ms / 1000).toFixed(1)) + " s here. A smaller local model starts faster.";
+    var href = slowStt ? "#/dictate" : "#/writer", label = slowStt ? "Open Dictation" : "Open AI Writer";
+    return '<div class="strip-banner" aria-label="Slow on this PC"><span class="dot is-off" aria-hidden="true"></span><div><strong>Slow on this PC</strong> <span>' + line + '</span> <a class="link" href="' + href + '">' + label + "</a></div></div>";
+  }
+
   async function bootHome() {
     var page = document.getElementById("page");
     var results = await Promise.allSettled([
@@ -5,7 +17,8 @@
       hubLoadModels(true),
       hubLoadWriter(true),
       api("/history?limit=6").then(function (items) { hub.history = items || []; }),
-      api("/notes").then(function (value) { hub.notes = value || { notes: [] }; })
+      api("/notes").then(function (value) { hub.notes = value || { notes: [] }; }),
+      api("/health/perf").then(function (perf) { homePerf = perf || null; }).catch(function () {})
     ]);
     var failed = results.filter(function (row) { return row.status === "rejected"; })[0];
     if (failed && !hub.settings) throw failed.reason;
@@ -120,7 +133,9 @@
   function homeMurmurState(settings) {
     var writer = hub.writer || {};
     var local = !writer.provider || writer.provider === "local";
-    var installed = (writer.models || []).some(function (row) { return row.installed; });
+    var rows = writer.models || [];
+    var active = rows.filter(function (row) { return row.id === writer.active; })[0] || null;
+    var installed = active ? Boolean(active.installed) : rows.some(function (row) { return row.installed; });
     return {
       known: Boolean(hub.writer),
       speech: Boolean((hub.models || {}).dictation_ready),
@@ -143,7 +158,7 @@
   function homeMurmurHtml(settings) {
     var s = homeMurmurState(settings);
     if (!s.known) return "";
-    if (!s.speech) return homeMurmurLink("Install a voice model first", "Murmur hears you with the speech model used by Dictate. Open Dictation and download one.", "#/dictate", "Open Dictation");
+    if (!s.speech) return homeMurmurLink("Install a voice model first", "Murmur hears you with the speech model used by Murmur. Open Dictation and download one.", "#/dictate", "Open Dictation");
     if (s.local && !s.localReady) return homeMurmurLink("Install an AI Writer model", (s.runtime ? "No local AI model is installed yet." : "The AI engine is not installed yet.") + " Open AI Writer and install one, or pick Ollama, an API key or a CLI.", "#/writer", "Open AI Writer");
     if (!s.local && !s.ready) return homeMurmurLink("Connect AI Writer & Murmur", (s.error || "The external engine is not ready.") + " Check the connection on the AI Writer page.", "#/writer", "Open AI Writer");
     return "";
@@ -171,7 +186,7 @@
     paintHome(page);
     try {
       if (!(hub.models || {}).dictation_ready) throw new Error("Install a voice model first. Open Dictation to download one.");
-      if (!hub.settings || !hub.settings.writer || !hub.settings.writer_actions) await saveSettings({ writer: true, writer_actions: true });
+      if (!hub.settings || !hub.settings.writer) await saveSettings({ writer: true });
       await api("/write/prepare", { method: "POST" });
       await homeWaitWriter();
       if (hub.route === "home") {
@@ -184,6 +199,17 @@
     }
     homeMurmurBusy = false;
     if (hub.route === "home") paintHome(page);
+  }
+
+  function homeScreenConsentHtml(settings) {
+    if (settings.screen_memory_consent) return "";
+    return (
+      '<section class="setup-card" aria-label="Screen memory consent"><div class="setup-main">' +
+      "<strong>Let Murmur keep a short screen memory?</strong>" +
+      "<span>Murmur can see the screen while it helps you. With screen memory on, it keeps the last 30 frames of the display in front in memory only, never on disk, and pauses while a password manager window is visible. In local mode screen data never leaves this PC.</span></div>" +
+      '<div class="setup-act"><div class="actions-row"><button type="button" class="btn btn-sm btn-primary" id="screen-consent-on">Turn on</button>' +
+      '<button type="button" class="btn btn-sm" id="screen-consent-off">Not now</button></div></div></section>'
+    );
   }
 
   function homeSetupHtml(settings) {
@@ -231,7 +257,8 @@
       '</div>' +
       '<div class="home-launch-foot">' + homeMode(mode) +
       '<span class="home-hold">Hands-free: ' + keysHtml(handsFree) + ' press once to start, again to stop.</span>' +
-      '<div class="home-side"><button type="button" class="side-toggle" data-dot-toggle>' + (prefs.on ? "Hide Dot" : "Show Dot") + '</button><a class="side-link" href="#/companion">Dot settings</a></div></div>' +
+      '<div class="home-side"><button type="button" class="side-toggle" id="home-demo">Try the demo</button><button type="button" class="side-toggle" data-dot-toggle>' + (prefs.on ? "Hide Dot" : "Show Dot") + '</button><a class="side-link" href="#/companion">Dot settings</a></div></div>' +
+      '<div id="home-demo-result"></div>' +
       (note ? '<p class="home-note' + noteKind + '" role="status"' + (!homeMurmurBusy && !homeMurmurBad ? ' data-home-note="murmur"' : "") + ">" + esc(note) + "</p>" : "") +
       '<div class="home-meta">' + metaLine(settings) + "</div>" +
       "</section>"
@@ -253,9 +280,12 @@
       '<div class="home">' +
       '<div class="update-slot" data-update-slot="home"></div>' +
       pageHead("Home", null, null) +
+      homeSlowHtml() +
+      homeScreenConsentHtml(settings) +
       homeSetupHtml(settings) +
       homeMurmurHtml(settings) +
       homeLaunchHtml(settings, ready, murmurGo) +
+      homeStateHtml(settings) +
       '<div class="home-bottom">' +
       '<section class="home-recent" aria-label="Recent dictations"><div class="home-sub-head"><div class="sub-title"><span class="micro">Activity</span><h2>Recent</h2></div><a class="link" href="#/history">All dictations</a></div>' +
       '<div class="recent-list" id="home-recent">' + rows + "</div></section>" +
@@ -280,10 +310,36 @@
       if (murmurOn.dataset.murmurGo) { location.hash = "#/" + murmurOn.dataset.murmurGo; return; }
       homeStartMurmur(page);
     });
+    var demo = page.querySelector("#home-demo");
+    if (demo) demo.addEventListener("click", async function () {
+      var box = page.querySelector("#home-demo-result");
+      demo.disabled = true;
+      demo.textContent = "Running the demo…";
+      try {
+        var answer = await api("/demo", { method: "POST", body: JSON.stringify({}) });
+        if (box) box.innerHTML = '<p class="home-note">' + esc(answer.text || "Demo finished.") + "</p>";
+      } catch (error) { reportError(error); }
+      demo.disabled = false;
+      demo.textContent = "Try the demo";
+    });
     var toggleDot = page.querySelector("[data-dot-toggle]");
     if (toggleDot) toggleDot.addEventListener("click", function () {
       companionSetOn(!companionPrefs().on);
       paintHome(page);
+    });
+    var consentOn = page.querySelector("#screen-consent-on");
+    if (consentOn) consentOn.addEventListener("click", async function () {
+      try {
+        await saveSettings({ screen_memory: true });
+        paintHome(page);
+      } catch (error) { reportError(error); }
+    });
+    var consentOff = page.querySelector("#screen-consent-off");
+    if (consentOff) consentOff.addEventListener("click", async function () {
+      try {
+        await saveSettings({ screen_memory: false });
+        paintHome(page);
+      } catch (error) { reportError(error); }
     });
     bindChoice(page, "[data-go]", function (button) { location.hash = "#/" + button.dataset.go; });
     bindChoice(page, "[data-home-mode]", async function (button) {

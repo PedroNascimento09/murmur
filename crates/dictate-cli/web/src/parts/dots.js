@@ -61,19 +61,20 @@
     return COMPANION_POSITIONS.some(function (pair) { return pair[0] === value; }) ? value : "center";
   }
   function companionPrefs() {
-    var prefs = { on: false, character: "blue", position: "center" };
+    var prefs = { on: false, character: "blue", position: "center", wake: false };
     try {
       var raw = JSON.parse(localStorage.getItem("murmur.companion") || "{}");
       if (raw && typeof raw === "object") {
         if (raw.on === true) prefs.on = true;
         if (DOT_CONFIG[raw.character]) prefs.character = raw.character;
         prefs.position = companionPositionValue(raw.position);
+        if (raw.wake === true) prefs.wake = true;
       }
     } catch (error) { void error; }
     return prefs;
   }
   function companionPrefsSave(prefs) {
-    var clean = { on: prefs.on === true, character: DOT_CONFIG[prefs.character] ? prefs.character : "blue", position: companionPositionValue(prefs.position) };
+    var clean = { on: prefs.on === true, character: DOT_CONFIG[prefs.character] ? prefs.character : "blue", position: companionPositionValue(prefs.position), wake: prefs.wake === true };
     try { localStorage.setItem("murmur.companion", JSON.stringify(clean)); } catch (error) { void error; }
     return clean;
   }

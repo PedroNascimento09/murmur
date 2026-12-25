@@ -49,9 +49,17 @@ pub struct Scene {
     #[serde(default)]
     pub obstacles: Vec<Rect>,
     #[serde(default)]
+    pub sketch: Option<Sketch>,
+    #[serde(default)]
     pub note: Option<Note>,
     #[serde(default)]
     pub tip: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Sketch {
+    #[serde(default)]
+    pub lines: Vec<Vec<[f64; 2]>>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -105,11 +113,8 @@ pub enum Shape {
         x2: f64,
         y2: f64,
     },
-    Panel {
-        x: f64,
-        y: f64,
-        w: f64,
-        h: f64,
+    Ink {
+        d: String,
     },
     Text {
         x: f64,
@@ -541,14 +546,14 @@ fn note_shapes(
     let margin = NOTE_MARGIN * scale;
     let avail_w = (monitor_area.w - 2.0 * margin).max(120.0);
     let avail_h = (monitor_area.h - 2.0 * margin).max(120.0);
-    let pad_x = 16.0 * scale;
-    let pad_y = 13.0 * scale;
-    let title_font = 16.5 * scale;
-    let title_line = 25.0 * scale;
-    let line_font = 14.5 * scale;
-    let line_h = 21.0 * scale;
-    let gap = 6.0 * scale;
-    let panel_w = (360.0 * scale).min(avail_w).max(120.0_f64.min(avail_w));
+    let pad_x = 18.0 * scale;
+    let pad_y = 14.0 * scale;
+    let title_font = 20.0 * scale;
+    let title_line = 29.0 * scale;
+    let line_font = 17.0 * scale;
+    let line_h = 25.0 * scale;
+    let gap = 8.0 * scale;
+    let panel_w = (440.0 * scale).min(avail_w).max(120.0_f64.min(avail_w));
     let inner_w = (panel_w - 2.0 * pad_x).max(40.0);
     let max_body_chars = ((inner_w / (line_font * 0.53)).floor() as usize).clamp(8, 96);
     let max_title_chars = ((inner_w / (title_font * 0.56)).floor() as usize).clamp(8, 72);
@@ -614,12 +619,7 @@ fn note_shapes(
         extra,
         scale,
     );
-    let mut shapes = vec![Shape::Panel {
-        x: placed.x - frame.x,
-        y: placed.y - frame.y,
-        w: panel_w,
-        h: panel_h,
-    }];
+    let mut shapes: Vec<Shape> = Vec::new();
     let inner_x = placed.x + pad_x - frame.x;
     let mut cursor = placed.y + pad_y;
     for line in &title_lines {
@@ -724,6 +724,26 @@ pub fn layout_for(scene: &Scene, bounds: Bounds, scale: f64, monitor: Bounds) ->
             font,
         });
         shapes.push(arrow);
+    }
+    if let Some(sketch) = scene.sketch.as_ref() {
+        for line in sketch.lines.iter().filter(|line| line.len() >= 2).take(6) {
+            let mut d = String::new();
+            for point in line
+                .iter()
+                .filter(|point| point[0].is_finite() && point[1].is_finite())
+                .take(64)
+            {
+                let x = point[0] - screen.x;
+                let y = point[1] - screen.y;
+                d.push_str(&format!(
+                    "{} {x:.1} {y:.1} ",
+                    if d.is_empty() { "M" } else { "L" }
+                ));
+            }
+            if !d.is_empty() {
+                shapes.push(Shape::Ink { d });
+            }
+        }
     }
     if let Some(note) = scene.note.as_ref() {
         let target_areas: Vec<Area> = targets.iter().map(|(area, _, _)| *area).collect();
@@ -1218,7 +1238,11 @@ pub fn overlay_show(handle: AppHandle, scene: serde_json::Value) -> Result<(), S
                 .iter()
                 .any(|line| !clean_note_text(line, NOTE_LINE_CHARS).is_empty())
     });
-    if !has_items && !has_note {
+    let has_sketch = scene
+        .sketch
+        .as_ref()
+        .is_some_and(|sketch| sketch.lines.iter().any(|line| line.len() >= 2));
+    if !has_items && !has_note && !has_sketch {
         clear(&handle, "empty");
         return Ok(());
     }
@@ -1331,6 +1355,10 @@ pub fn clear(handle: &AppHandle, _reason: &str) {
             let _ = window.hide();
         }
     }
+}
+
+pub fn active_scene() -> bool {
+    STATE.lock().is_ok_and(|state| state.active)
 }
 
 pub fn dismiss_transient(handle: &AppHandle, reason: &str) -> bool {

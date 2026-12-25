@@ -126,16 +126,25 @@
         saveRailPrefs({ collapsed: collapsed });
       });
     });
+    function railMenu(event, items) {
+      var prefsNow = railPrefs();
+      openContextMenu(event, items.concat([
+        { label: "Show hidden pages", disabled: prefsNow.hidden.length === 0, run: function () { saveRailPrefs({ hidden: [] }); } },
+        { label: "Reset order", hint: "all", run: function () { saveRailPrefs({ pinned: "", hidden: [], collapsed: [] }); } }
+      ]));
+    }
     rail.querySelectorAll(".rail-item").forEach(function (button) {
       button.addEventListener("contextmenu", function (event) {
         var id = button.dataset.route;
         var prefsNow = railPrefs();
-        openContextMenu(event, [
+        railMenu(event, [
           { label: prefsNow.pinned === id ? "Unpin" : "Pin to top", run: function () { saveRailPrefs({ pinned: prefsNow.pinned === id ? "" : id }); } },
-          { label: "Hide", run: function () { saveRailPrefs({ hidden: prefsNow.hidden.concat([id]) }); } },
-          { label: "Reset order", hint: "all", run: function () { saveRailPrefs({ pinned: "", hidden: [], collapsed: [] }); } }
+          { label: "Hide", run: function () { saveRailPrefs({ hidden: prefsNow.hidden.concat([id]) }); } }
         ]);
       });
+    });
+    rail.querySelectorAll(".rail-group").forEach(function (button) {
+      button.addEventListener("contextmenu", function (event) { railMenu(event, []); });
     });
   }
 

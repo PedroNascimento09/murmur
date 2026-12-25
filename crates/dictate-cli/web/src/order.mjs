@@ -11,13 +11,17 @@ export const jsParts = [
   "hub-command",
   "hub-tone",
   "hub-update",
+  "hub-home-state",
   "hub-home",
   "hub-dictate",
   "hub-post",
   "hub-post2",
+  "hub-writer-cards",
   "hub-writer-view",
   "hub-writer-engine",
   "hub-writer",
+  "hub-murmur",
+  "hub-murmur-history",
   "hub-companion",
   "hub-tips",
   "hub-history",
@@ -31,6 +35,6 @@ export const jsParts = [
   "hub-boot"
 ];
 
-export const windowParts = ["format", "icons", "dots", "api", "surfaces", "island", "companion", "surface-boot"];
+export const windowParts = ["format", "icons", "dots", "api", "surfaces", "island", "companion-vad", "companion", "surface-boot"];
 
-export const cssParts = ["tokens", "dots", "hub", "hub-controls", "hub-pages", "home", "hub-companion", "hub-update", "hub-more", "surfaces", "island-panel", "companion"];
+export const cssParts = ["tokens", "dots", "hub", "hub-controls", "hub-pages", "hub-writer", "home", "hub-murmur", "hub-companion", "hub-update", "hub-more", "surfaces", "island-panel", "companion"];

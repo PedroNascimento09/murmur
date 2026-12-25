@@ -1,6 +1,6 @@
   var SHORTCUT_EDITABLE = [
     ["Dictate", [["shortcut", "Dictate", "Start or hold to dictate in any app. This is the Dictate island only."], ["hands_free", "Hands-free", "Keep listening without holding the keys."], ["undo", "Undo last dictation", "Remove the text Dictate just typed."], ["copy_shortcut", "Copy last dictation", "Copy the most recent dictation again."]]],
-    ["Murmur", [["command", "Open Murmur", "Start Murmur listening in any app. AI Writer requests land at your cursor; Murmur actions click, type and draw on screen after asking first. Double-click the dot or press Esc twice to close."]]],
+    ["Murmur", [["command", "Open Murmur", "Start Murmur listening in any app. AI Writer requests land at your cursor; Murmur actions click, type and draw on screen after asking first. Double-click the dot or press Esc twice to close."], ["panic_stop_shortcut", "Emergency stop", "Stop dictation, speech, the AI Writer and open actions at once. Leave it empty to turn it off."]]],
     ["Navigation", [
       ["", "Move through results", "↑ / ↓", "Change selection in lists and the command palette."],
       ["", "Run the selected item", "Enter", "Run the highlighted command or confirm a dialog."],
@@ -11,7 +11,7 @@
       ["", "Keyboard shortcuts", "?", "Open the shortcut list."]
     ]]
   ];
-  var SHORTCUT_DEFAULTS = { shortcut: "Ctrl+Alt+D", hands_free: "Ctrl+Alt+Shift+D", command: "Ctrl+Alt+M", undo: "Ctrl+Alt+Z", copy_shortcut: "" };
+  var SHORTCUT_DEFAULTS = { shortcut: "Ctrl+Alt+D", hands_free: "Ctrl+Alt+Shift+D", command: "Ctrl+Alt+M", undo: "Ctrl+Alt+Z", copy_shortcut: "", panic_stop_shortcut: "Ctrl+Alt+Backspace" };
   var shortcutCapture = "";
   var shortcutsKeyboardBound = false;
 
@@ -56,8 +56,9 @@
     var rivals = value ? conflicts[normalizeShortcut(value)].filter(function (name) { return name !== label; }) : [];
     var conflict = rivals.length ? '<span class="conflict">Also used by ' + esc(rivals.join(", ")) + "</span>" : "";
     var shown = shortcutCapture === key ? '<span class="row-val">Press keys…</span>' : value ? keysHtml(value) : '<span class="row-val">Set shortcut</span>';
+    var altgr = /^ctrl\+alt\+[a-z0-9]$/.test(normalizeShortcut(value)) ? '<small class="conflict shortcut-altgr">Ctrl+Alt plus a letter or number is AltGr on keyboards such as Portuguese, so it may type a symbol. If that happens, pick another shortcut, for example Ctrl+Shift+Space.</small>' : "";
     return (
-      '<div class="shortcut-row" data-shortcut-row="' + esc(key) + '"><span class="shortcut-text"><strong>' + esc(label) + "</strong><small>" + esc(hint) + "</small></span>" +
+      '<div class="shortcut-row" data-shortcut-row="' + esc(key) + '"><span class="shortcut-text"><strong>' + esc(label) + "</strong><small>" + esc(hint) + "</small>" + altgr + "</span>" +
       '<span class="shortcut-end">' + conflict +
       '<button type="button" class="keycap-btn" data-shortcut-capture="' + esc(key) + '" data-capturing="' + (shortcutCapture === key ? "1" : "0") + '" aria-label="Change shortcut for ' + esc(label) + '" title="Click, then press the keys">' +
       shown + "</button>" +

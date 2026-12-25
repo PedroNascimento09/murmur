@@ -1,12 +1,15 @@
   async function bootCompanion() {
     var page = document.getElementById("page");
-    await hubLoadSettings(true);
+    await Promise.allSettled([hubLoadSettings(true), hubLoadModels(true), hubLoadWriter(true)]);
+    if (!hub.settings) throw new Error("Could not read the Murmur settings.");
     await companionSync();
     paintCompanion(page);
+    murmurBoot(page);
   }
 
-  function statusLine(prefs) {
-    return '<span class="dot-state"><span class="dot ' + (prefs.on ? "is-ok" : "is-off") + '" aria-hidden="true"></span>' + (prefs.on ? "Visible · Ready" : "Hidden") + "</span>";
+  function statusLine(prefs, state) {
+    var label = !prefs.on ? "Hidden" : state && state.paused ? "Visible · Paused" : state && state.busy ? "Visible · Working" : "Visible · Ready";
+    return '<span class="dot-state"><span class="dot ' + (prefs.on ? "is-ok" : "is-off") + '" aria-hidden="true"></span>' + label + "</span>";
   }
 
   function companionSlides(prefs) {
@@ -40,7 +43,7 @@
       '<div class="show-foot"><div class="show-current"><strong class="companion-stage-name" id="companion-stage-name">' + esc(current[1]) + '</strong><span>The dot in front is the one you chose.</span></div>' +
       '<div class="show-actions"><div class="show-pips" id="dot-pips" role="group" aria-label="Choose a dot">' + companionPips(prefs) + "</div>" +
       '<button type="button" class="btn btn-primary btn-sm" id="companion-toggle">' + (prefs.on ? "Hide Dot" : "Show Dot") + "</button></div></div>" +
-      '<p class="companion-hint">The dot appears when you press a shortcut or Show Dot and starts listening right away. ' + esc(settings.command || "Ctrl+Alt+M") + ' opens Murmur listening; pause to send. Double-click the dot to close it. It stays at the top and never takes focus.</p>' +
+      '<p class="companion-hint">The dot appears when you press a shortcut or Show Dot and starts listening right away. ' + esc(settings.command || "Ctrl+Alt+M") + ' opens Murmur listening; pause to send. While Murmur works, keep talking or type in its card to pause, stop or change the task. Double-click the dot to close it. It stays at the top and never takes focus.</p>' +
       "</section>"
     );
   }
@@ -50,11 +53,17 @@
     var settings = hub.settings || {};
     var positions = COMPANION_POSITIONS.map(function (pair) { return [pair[0], "Top " + pair[1].toLowerCase()]; });
     page.innerHTML =
-      pageHead("Murmur Co-Pilot", "The dot shows Murmur is listening. It can run actions, draw on screen and keep AI Writer at your cursor.", null) +
+      pageHead("Murmur", "Your co-pilot on this computer. Type an order or talk from any app; Murmur sees the screen, acts in your apps and asks before anything you did not name.", null) +
+      homeMurmurHtml(settings) +
+      murmurConsoleHtml() +
+      '<div id="murmur-live">' + murmurLiveHtml() + "</div>" +
       companionShow(prefs, settings) +
       section("Position", "where the dot rests above the desktop",
         '<div class="row"><div class="row-text"><strong>Screen edge</strong><span>The dot stays at the top and never takes focus from your app.</span></div>' +
         '<div class="seg" id="companion-position" role="group" aria-label="Dot position">' + choiceButtons(positions, prefs.position, "data-position") + "</div></div>") +
+      section("Wake word", "one name before the order",
+        '<div class="row"><div class="row-text"><strong>Wait for Hey Murmur</strong><span>When on, Murmur only answers orders that start with Hey Murmur or Olá Murmur. It still starts from the shortcut keys. Mic and speech stay on this computer.</span></div>' +
+        '<div class="row-end"><button type="button" class="btn btn-sm" id="companion-wake-toggle" aria-pressed="' + (prefs.wake ? "true" : "false") + '">' + (prefs.wake ? "On" : "Off") + "</button></div></div>") +
       section("How it starts", null,
         '<ul class="steps-list">' +
         '<li><span class="step-mark">01</span><span><strong>Start listening</strong>Press ' + esc(settings.shortcut || "Ctrl+Alt+D") + ' to dictate or ' + esc(settings.command || "Ctrl+Alt+M") + ' to start Murmur listening in any app. The dot at the top says Listening.</span></li>' +
@@ -62,6 +71,7 @@
         '<li><span class="step-mark">03</span><span><strong>Stop or close</strong>Double-click the dot or press Esc twice. You can also say "stop listening" or "desliga o murmur".</span></li></ul>');
 
     bindCompanion(page, prefs);
+    bindMurmurConsole(page);
   }
 
   function companionPaintState(page, prefs) {
@@ -71,6 +81,8 @@
     if (led) led.className = "dot " + (prefs.on ? "is-ok" : "is-off");
     var toggle = page.querySelector("#companion-toggle");
     if (toggle) toggle.textContent = prefs.on ? "Hide Dot" : "Show Dot";
+    var wake = page.querySelector("#companion-wake-toggle");
+    if (wake) { wake.textContent = prefs.wake ? "On" : "Off"; wake.setAttribute("aria-pressed", prefs.wake ? "true" : "false"); }
     page.querySelectorAll("[data-position]").forEach(function (button) {
       button.setAttribute("aria-pressed", button.dataset.position === prefs.position ? "true" : "false");
     });
@@ -263,6 +275,7 @@
 
     page.onclick = function (event) {
       if (suppressClick) return;
+      if (murmurClick(event, page)) return;
       var slide = event.target.closest(".dot-slide");
       if (slide) {
         var at = slides.indexOf(slide);
@@ -280,6 +293,12 @@
         var moved = companionPrefsSave(Object.assign(companionPrefs(), { position: position.dataset.position }));
         companionApply(moved);
         companionPaintState(page, moved);
+        return;
+      }
+      if (event.target.closest("#companion-wake-toggle")) {
+        var now = companionPrefs();
+        var next = companionPrefsSave(Object.assign(now, { wake: !now.wake }));
+        companionPaintState(page, next);
         return;
       }
       if (event.target.closest("#companion-toggle")) {

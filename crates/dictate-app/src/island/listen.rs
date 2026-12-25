@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{copy_recovery, settings, tell, AppHandle, Manager, Shortcut, ISLAND};
 
 #[cfg(windows)]
@@ -111,7 +112,7 @@ pub fn listen(handle: AppHandle) {
     const MOD_SHIFT: u32 = 0x0004;
     const MOD_WIN: u32 = 0x0008;
     const HOLD_DEFAULT: u32 = 250;
-    const DOUBLE_ESC_MS: u64 = 450;
+    const DOUBLE_ESC_MS: u64 = 1000;
 
     static APP: Mutex<Option<AppHandle>> = Mutex::new(None);
     static KEY: AtomicU32 = AtomicU32::new(0);
@@ -125,7 +126,6 @@ pub fn listen(handle: AppHandle) {
     static COPY_SHORTCUT: AtomicU32 = AtomicU32::new(0);
     static HELD: AtomicBool = AtomicBool::new(false);
     static ESCAPE_LATCH: AtomicBool = AtomicBool::new(false);
-    static ESCAPE_DISMISSED: AtomicBool = AtomicBool::new(false);
     static ESCAPE_TIME: Mutex<Option<Instant>> = Mutex::new(None);
     static FREE_LATCH: AtomicBool = AtomicBool::new(false);
     static COMMAND_LATCH: AtomicBool = AtomicBool::new(false);
@@ -227,6 +227,12 @@ pub fn listen(handle: AppHandle) {
         crate::overlay::clear(&handle, "escape");
         crate::island::dismiss(&handle);
         crate::companion::hide(&handle);
+        if let Some((port, token)) = handle
+            .try_state::<crate::Address>()
+            .and_then(|address| address.0.lock().ok().and_then(|slot| slot.clone()))
+        {
+            let _ = crate::post(port, &token, "/agent/stop");
+        }
     }
 
     fn companion_visible_now() -> bool {
@@ -236,11 +242,17 @@ pub fn listen(handle: AppHandle) {
             .is_some_and(|handle| crate::companion::visible(&handle))
     }
 
-    fn island_visible_now() -> bool {
-        APP.lock()
-            .ok()
-            .and_then(|slot| slot.clone())
-            .is_some_and(|handle| island_visible(&handle))
+    fn task_acting_now() -> bool {
+        let Some(handle) = APP.lock().ok().and_then(|slot| slot.clone()) else {
+            return false;
+        };
+        let Some((port, token)) = handle
+            .try_state::<crate::Address>()
+            .and_then(|address| address.0.lock().ok().and_then(|slot| slot.clone()))
+        else {
+            return false;
+        };
+        crate::input_watch::agent_acting(port, &token)
     }
 
     #[cfg(windows)]
@@ -415,20 +427,31 @@ pub fn listen(handle: AppHandle) {
                         });
                         *slot = if repeated { None } else { Some(now) };
                     }
-                    let dismissed = ESCAPE_DISMISSED.swap(false, Ordering::Relaxed);
                     let companion = companion_visible_now();
-                    if repeated && (dismissed || island_visible_now() || companion) {
+                    if repeated {
                         dismiss_murmur();
                         ESCAPE_LATCH.store(true, Ordering::Relaxed);
                         return 1;
                     }
+                    if escape_clears_overlay(crate::overlay::active_scene(), task_acting_now()) {
+                        let cleared =
+                            APP.lock()
+                                .ok()
+                                .and_then(|slot| slot.clone())
+                                .is_some_and(|handle| {
+                                    crate::overlay::clear(&handle, "escape");
+                                    true
+                                });
+                        if cleared {
+                            ESCAPE_LATCH.store(true, Ordering::Relaxed);
+                            return 1;
+                        }
+                    }
                     if dismiss_overlay() {
-                        ESCAPE_DISMISSED.store(true, Ordering::Relaxed);
                         ESCAPE_LATCH.store(true, Ordering::Relaxed);
                         return 1;
                     }
                     if companion {
-                        ESCAPE_DISMISSED.store(true, Ordering::Relaxed);
                         ESCAPE_LATCH.store(true, Ordering::Relaxed);
                         return 1;
                     }
@@ -708,4 +731,21 @@ pub fn listen(handle: AppHandle) {
             DispatchMessageW(&raw const message);
         }
     });
+}
+
+#[cfg(windows)]
+fn escape_clears_overlay(active_overlay: bool, acting: bool) -> bool {
+    active_overlay && !acting
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::escape_clears_overlay;
+
+    #[test]
+    fn one_escape_clears_an_idle_overlay_but_not_while_acting() {
+        assert!(escape_clears_overlay(true, false));
+        assert!(!escape_clears_overlay(true, true));
+        assert!(!escape_clears_overlay(false, false));
+    }
 }

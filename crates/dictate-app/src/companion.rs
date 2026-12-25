@@ -184,6 +184,14 @@ pub fn visible(handle: &AppHandle) -> bool {
         .unwrap_or(false)
 }
 
+pub fn stop(handle: &AppHandle) {
+    if let Some(window) = handle.get_webview_window(COMPANION) {
+        if window.url().is_ok_and(|url| url.path() == "/companion") {
+            let _ = window.eval("window.dictateCompanionHalt && window.dictateCompanionHalt()");
+        }
+    }
+}
+
 pub fn hide(handle: &AppHandle) {
     OPEN.store(false, Ordering::Relaxed);
     if let Some(window) = handle.get_webview_window(COMPANION) {

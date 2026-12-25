@@ -18,6 +18,7 @@ mod island;
 mod overlay;
 mod presence;
 mod surfaces;
+mod theme;
 use surfaces::place;
 pub use surfaces::{fit_island, ISLAND_LIVE, ISLAND_OPTIONS};
 
@@ -83,6 +84,7 @@ fn main() {
                 note(&format!("the tray presence is not available: {error}"));
             }
             island::listen(app.handle().clone());
+            theme::apply(app.handle());
             input_watch::install(app.handle().clone());
             surfaces::watch_hits(app.handle().clone());
             lift_on_wake(app.handle().clone());
@@ -106,7 +108,8 @@ fn main() {
             overlay::overlay_clear,
             overlay::overlay_ready,
             island::island_focus,
-            surfaces::surface_hit
+            surfaces::surface_hit,
+            theme::system_theme
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|error| {

@@ -3,6 +3,7 @@
   var historyQuery = "";
   var historySelected = "";
   var historyView = "clean";
+  var historySuggestions = {};
 
   async function bootHistory() {
     var page = document.getElementById("page");
@@ -40,17 +41,21 @@
           }).catch(reportError);
         }
       },
-      {
-        label: "Re-run cleanup",
-        run: function () {
-          var style = (hub.settings && hub.settings.style) || "formal";
-          api("/history/restyle", { method: "POST", body: JSON.stringify({ id: entry.id, style: style }) }).then(function (reply) {
-            var item = reply && reply.item;
-            if (item) hub.history = (hub.history || []).map(function (row) { return row.id === item.id ? item : row; });
-            refresh();
-          }).catch(reportError);
-        }
-      },
+      (function () {
+        var style = (hub.settings && hub.settings.style) || "";
+        return {
+          label: "Apply saved tone",
+          hint: style ? hubToneInfo(style).label : "no tone saved",
+          disabled: !style,
+          run: function () {
+            api("/history/restyle", { method: "POST", body: JSON.stringify({ id: entry.id, style: style }) }).then(function (reply) {
+              var item = reply && reply.item;
+              if (item) hub.history = (hub.history || []).map(function (row) { return row.id === item.id ? item : row; });
+              refresh();
+            }).catch(reportError);
+          }
+        };
+      })(),
       null,
       {
         label: "Delete",
@@ -113,6 +118,7 @@
       '<button type="button" class="seg-btn" data-history-view="clean" aria-pressed="' + (showingRaw ? "false" : "true") + '">Cleaned</button>' +
       '<button type="button" class="seg-btn" data-history-view="raw" aria-pressed="' + (showingRaw ? "true" : "false") + '"' + (raw === clean ? ' title="The raw transcript matches the cleaned text."' : "") + ">Raw</button></div></div>" +
       '<p class="history-inspector-text">' + esc(shown) + "</p>" +
+      historySuggestionsHtml(entry) +
       '<div class="history-inspector-actions">' +
       '<button type="button" class="btn btn-sm" data-history-copy="' + esc(shown) + '">' + icon("copy", 12) + " Copy</button>" +
       '<button type="button" class="btn btn-sm' + (entry.favourite ? " is-on" : "") + '" data-history-fav="' + esc(entry.id || "") + '" data-fav="' + (entry.favourite ? "1" : "0") + '">' + icon("star", 12) + " " + (entry.favourite ? "Unstar" : "Star") + "</button>" +
@@ -121,6 +127,17 @@
       '<span class="spacer"></span>' +
       '<button type="button" class="btn btn-sm btn-danger btn-ghost" data-history-drop="' + esc(entry.id || "") + '">' + icon("trash", 12) + " Delete</button></div></aside>"
     );
+  }
+
+  function historySuggestionsHtml(entry) {
+    var items = historySuggestions[entry.id] || [];
+    if (!items.length) return "";
+    return '<div class="history-suggestions"><strong>Learn this spelling</strong>' + items.map(function (item) {
+      var key = String(item.heard || "") + " " + String(item.written || "");
+      var done = Boolean(item.added);
+      return '<div class="history-suggestion">' + icon("check", 12) + '<span>Murmur heard <b>' + esc(item.heard) + '</b>, you wrote <b>' + esc(item.written) + '</b>.</span>' +
+        (done ? '<span class="history-suggestion-done">Added to Vocabulary</span>' : '<button type="button" class="btn btn-sm btn-primary" data-history-accept data-heard="' + esc(item.heard || "") + '" data-written="' + esc(item.written || "") + '" data-key="' + esc(key) + '">Accept</button>') + "</div>";
+    }).join("") + "</div>";
   }
 
   function paintHistoryList(page) {
@@ -181,7 +198,7 @@
           paintHistoryList(page);
           return;
         }
-        var button = event.target.closest("[data-history-select],[data-history-copy],[data-history-fav],[data-history-notes],[data-history-edit],[data-history-drop],[data-history-edit-cancel],[data-history-edit-save]");
+        var button = event.target.closest("[data-history-select],[data-history-copy],[data-history-fav],[data-history-notes],[data-history-edit],[data-history-drop],[data-history-edit-cancel],[data-history-edit-save],[data-history-accept]");
         if (!button) {
           var row = event.target.closest(".history-item:not(.is-editing)");
           if (!row) return;
@@ -239,7 +256,19 @@
             var saved = await api("/history/edit", { method: "POST", body: JSON.stringify({ id: button.dataset.historyEditSave, text: field ? field.value : "" }) });
             var edited = saved && saved.item;
             if (edited) hub.history = (hub.history || []).map(function (row) { return row.id === edited.id ? edited : row; });
+            var found = (saved && saved.suggestions) || [];
+            if (found.length) historySuggestions[button.dataset.historyEditSave] = found;
             historyEditing = "";
+            historySelected = button.dataset.historyEditSave;
+            paintHistoryList(page);
+            return;
+          }
+          if (button.hasAttribute("data-history-accept")) {
+            var heard = button.dataset.heard || "";
+            var written = button.dataset.written || "";
+            await api("/vocabulary/accept", { method: "POST", body: JSON.stringify({ heard: heard, written: written }) });
+            var items = historySuggestions[historySelected] || [];
+            items.forEach(function (item) { if (String(item.heard || "") + " " + String(item.written || "") === button.dataset.key) item.added = true; });
             paintHistoryList(page);
             return;
           }
@@ -277,7 +306,7 @@
     var exportBtn = page.querySelector("#history-export");
     if (exportBtn) exportBtn.addEventListener("click", async function () {
       try {
-        var response = await fetch("/history/export", { headers: { "x-dictate-token": token } });
+        var response = await fetch("/history/export?plain=1", { headers: { "x-dictate-token": token } });
         if (!response.ok) throw await failureOf(response, "Export failed.");
         var blob = await response.blob();
         var url = URL.createObjectURL(blob);

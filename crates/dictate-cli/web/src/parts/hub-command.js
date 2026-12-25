@@ -2,21 +2,46 @@
   var commandRows = [];
 
   function commandItems() {
-    return [
+    var settings = hub.settings || {};
+    var onOff = function (value) { return value ? "On" : "Off"; };
+    var items = [
       { group: "Pages", label: "Home", hint: "Page", icon: "home", run: function () { location.hash = "#/home"; } },
       { group: "Pages", label: "Dictation", hint: "Page", icon: "mic", run: function () { location.hash = "#/dictate"; } },
       { group: "Pages", label: "Cleanup", hint: "Page", icon: "waves", run: function () { location.hash = "#/post"; } },
-      { group: "Pages", label: "Murmur", hint: "Page", icon: "pen", run: function () { location.hash = "#/writer"; } },
-      { group: "Pages", label: "Companion", hint: "Page", icon: "blob", run: function () { location.hash = "#/companion"; } },
+      { group: "Pages", label: "AI Writer", hint: "Page", icon: "pen", run: function () { location.hash = "#/writer"; } },
+      { group: "Pages", label: "Murmur", hint: "Page", icon: "blob", run: function () { location.hash = "#/companion"; } },
       { group: "Pages", label: "History", hint: "Page", icon: "clock", run: function () { location.hash = "#/history"; } },
       { group: "Pages", label: "Notes", hint: "Page", icon: "chat", run: function () { location.hash = "#/notes"; } },
       { group: "Pages", label: "Shortcuts", hint: "Page", icon: "keyboard", run: function () { location.hash = "#/shortcuts"; } },
       { group: "Pages", label: "Settings", hint: "Page", icon: "sliders", run: function () { location.hash = "#/settings"; } },
+      { group: "Settings", label: "Silent actions", hint: onOff(settings.silent_actions), icon: "sliders", run: function () { location.hash = "#/writer"; } },
+      { group: "Settings", label: "Screen memory", hint: onOff(settings.screen_memory), icon: "sliders", run: function () { location.hash = "#/writer"; } },
+      { group: "Settings", label: "Cursor speed", hint: String(settings.cursor_speed || "normal"), icon: "sliders", run: function () { location.hash = "#/writer"; } },
+      { group: "Settings", label: "Interface sounds", hint: onOff(settings.ui_sounds), icon: "sliders", run: function () { location.hash = "#/writer"; } },
       { group: "Actions", label: "Start dictation", hint: "Island", icon: "mic", keys: function () { return (hub.settings || {}).shortcut || ""; }, run: function () { hubInvoke("show_island", { listen: true }).catch(reportError); } },
       { group: "Actions", label: "Open island options", hint: "Island", icon: "sliders", run: function () { hubInvoke("show_island").catch(reportError); } },
       { group: "Actions", label: "Keyboard shortcuts", hint: "Help", icon: "keyboard", run: function () { openShortcutSheet(); } },
-      { group: "Actions", label: "Check for updates", hint: "System", icon: "refresh", run: function () { if (location.hash !== "#/settings") location.hash = "#/settings"; setTimeout(function () { hubCheckUpdate(true); }, 400); } }
+      { group: "Actions", label: "Check for updates", hint: "System", icon: "refresh", run: function () { if (location.hash !== "#/settings") location.hash = "#/settings"; setTimeout(function () { hubCheckUpdate(true); }, 400); } },
+      { group: "Actions", label: "Health check", hint: "Engine", icon: "refresh", run: function () { api("/health").then(function (health) { reportError(new Error("Health check is fine. Dictation " + (health.dictation_ready ? "ready" : "not ready") + ", writer " + (health.writer_ready ? "ready" : "not ready") + ", " + health.models_installed + " models installed.")); }).catch(reportError); } },
+      { group: "Actions", label: "Undo last file", hint: "Undo", icon: "refresh", run: function () { api("/activity/undo", { method: "POST" }).then(function (reply) { reportError(new Error((reply && reply.text) || "Last file change undone.")); }).catch(reportError); } },
+      { group: "Actions", label: "Undo last task", hint: "Undo", icon: "refresh", run: function () { api("/reflex", { method: "POST", body: JSON.stringify({ text: "undo last task" }) }).then(function (reply) { reportError(new Error((reply && reply.text) || "Last task undone.")); }).catch(reportError); } },
+      { group: "Actions", label: "Clear overlay", hint: "Overlay", icon: "close", run: function () { hubInvoke("overlay_clear").catch(reportError); } },
+      { group: "Actions", label: "Clear screen memory", hint: "Screen", icon: "trash", run: function () { api("/eyes/clear", { method: "POST" }).then(function () { reportError(new Error("Screen memory cleared.")); }).catch(reportError); } }
     ];
+    hubModelRows("llm").concat(hubModelRows("stt")).forEach(function (row) {
+      items.push({ group: "Models", label: row.name || row.id, hint: row.installed ? "Installed" : "Install", icon: "download", run: function () { location.hash = "#/writer"; } });
+    });
+    hubAllProviders().forEach(function (row) {
+      items.push({ group: "Providers", label: row.label || row.name, hint: "AI provider", icon: "pen", run: function () { location.hash = "#/writer"; } });
+    });
+    Object.keys(settings.snippets || {}).forEach(function (cue) {
+      items.push({ group: "Snippets", label: cue, hint: "Copies the text", icon: "chat", run: function () { copyText(settings.snippets[cue]); } });
+    });
+    (hub.history || []).slice(0, 8).forEach(function (entry) {
+      var text = String(entry.text || entry.raw || "").trim();
+      if (text) items.push({ group: "Recent", label: text.length > 48 ? text.slice(0, 48) + "…" : text, hint: "Dictation", icon: "clock", run: function () { location.hash = "#/history"; } });
+    });
+    return items;
   }
 
   function palettePaint() {
@@ -70,6 +95,11 @@
     var input = document.getElementById("palette-input");
     if (input) { input.value = ""; input.focus(); }
     palettePaint();
+    Promise.all([
+      hubLoadSettings(true).catch(function () { return null; }),
+      hubLoadModels(true).catch(function () { return null; }),
+      api("/history?limit=8").then(function (items) { hub.history = items || []; }).catch(function () { return null; })
+    ]).then(function () { if (paletteOpen()) palettePaint(); });
   }
 
   function closePalette() {
@@ -94,7 +124,8 @@
       ["Hands-free dictation", settings.hands_free],
       ["Murmur", settings.command],
       ["Undo last dictation", settings.undo],
-      ["Copy last dictation", settings.copy_shortcut]
+      ["Copy last dictation", settings.copy_shortcut],
+      ["Emergency stop", settings.panic_stop_shortcut]
     ];
     var local = [
       ["Commands", "Ctrl+K"],

@@ -28,8 +28,8 @@ for (const source of sources) {
 const jsLines = jsSources.reduce((total, source) => total + lineCount(source.text), 0);
 const windowLines = windowSources.reduce((total, source) => total + lineCount(source.text), 0);
 const cssLines = cssSources.reduce((total, source) => total + lineCount(source.text), 0);
-if (windowLines > 1013) {
-  console.error(`FAIL window sources grew to ${windowLines} lines, over the 1013 baseline`);
+if (windowLines > 1020) {
+  console.error(`FAIL window sources grew to ${windowLines} lines, over the 1020 baseline`);
   failed = true;
 }
 if (cssLines > 2800) {
@@ -80,7 +80,7 @@ const cssBytes = Buffer.byteLength(stylesheet);
 const jsGzip = gzipSync(script).length;
 const windowGzip = gzipSync(windowScript).length;
 const cssGzip = gzipSync(stylesheet).length;
-const windowBudget = Number(process.env.DICTATE_WINDOW_BUDGET_KB || 13);
+const windowBudget = Number(process.env.DICTATE_WINDOW_BUDGET_KB || 14);
 const cssBudget = Number(process.env.DICTATE_CSS_BUDGET_KB || 20);
 
 console.log(`sources  ${jsParts.length} app parts, ${windowParts.length} window parts, ${cssParts.length} css parts`);

@@ -176,7 +176,7 @@
       return Promise.resolve();
     }
     return hubInvoke("open_folder", { path: path }).catch(function () {
-      reportError(new Error("Reveal works only inside the Murmur app."));
+      reportError(new Error("Show folder works only inside the Murmur app."));
     });
   }
 

@@ -34,6 +34,25 @@ test("shortcut fallbacks match the real defaults", () => {
   const shortcuts = readFileSync(join(root, "src/parts/hub-shortcuts.js"), "utf8");
   assert.match(shortcuts, /shortcut: "Ctrl\+Alt\+D"/);
   assert.match(shortcuts, /copy_shortcut: ""/);
+  assert.match(shortcuts, /panic_stop_shortcut: "Ctrl\+Alt\+Backspace"/);
+});
+
+test("the review diff marks removed and added words in order", () => {
+  const source = readFileSync(join(root, "src/parts/companion.js"), "utf8");
+  const start = source.indexOf("  function wordDiff");
+  const end = source.indexOf("  function companionDiffHtml");
+  assert.ok(start !== -1 && end > start);
+  const wordDiff = new Function(`${source.slice(start, end)}; return wordDiff;`)();
+  assert.deepEqual(wordDiff("the cat sat", "the dog sat"), [[0, "the"], [-1, "cat"], [1, "dog"], [0, "sat"]]);
+  assert.deepEqual(wordDiff("", "new words"), [[1, "new"], [1, "words"]]);
+  assert.deepEqual(wordDiff("same words", "same words"), [[0, "same"], [0, "words"]]);
+});
+
+test("the command palette covers settings, models, snippets, history and actions", () => {
+  const palette = readFileSync(join(root, "src/parts/hub-command.js"), "utf8");
+  for (const key of ["silent_actions", "screen_memory", "cursor_speed", "snippets", "hub.history", "Health check", "Undo last file", "Undo last task", "Clear overlay"]) {
+    assert.ok(palette.includes(key), key);
+  }
 });
 
 test("the island keeps dictation and post-processing", () => {
@@ -57,7 +76,7 @@ test("dictation words go to the cursor instead of the island", () => {
 });
 
 test("the companion returns to listening after an error", () => {
-  const companion = readFileSync(join(root, "src/parts/companion.js"), "utf8");
+  const companion = readFileSync(join(root, "src/parts/companion.js"), "utf8") + readFileSync(join(root, "src/parts/companion-vad.js"), "utf8");
   assert.match(companion, /function companionSettleTurn\(kind\)[\s\S]*?companionSetPhase\("listening"\)/);
   assert.match(companion, /kind === "error" \? 2200/);
   assert.doesNotMatch(companion, /Needs a look/);
@@ -68,7 +87,7 @@ test("the companion returns to listening after an error", () => {
 });
 
 test("the companion keeps Murmur continuous listening", () => {
-  const companion = readFileSync(join(root, "src/parts/companion.js"), "utf8");
+  const companion = readFileSync(join(root, "src/parts/companion.js"), "utf8") + readFileSync(join(root, "src/parts/companion-vad.js"), "utf8");
   assert.match(companion, /\/dictate/);
   assert.match(companion, /\/write/);
   assert.match(companion, /\/reflex/);
@@ -159,4 +178,39 @@ test("the home page opens the island through the app command", () => {
   assert.match(home, /data-go="dictate"/);
   assert.match(home, /data-go="post"/);
   assert.match(home, /data-go="writer"/);
+});
+
+test("speaking over a running task shows listening until the poll resumes", () => {
+  const companion = readFileSync(join(root, "src/parts/companion.js"), "utf8");
+  const vad = readFileSync(join(root, "src/parts/companion-vad.js"), "utf8");
+  assert.match(vad, /Listening while acting/);
+  assert.match(companion, /companionVad && companionVad\.speech\) return/);
+});
+
+test("stop and a new order replaces the running task in one sentence", () => {
+  const companion = readFileSync(join(root, "src/parts/companion.js"), "utf8");
+  const vad = readFileSync(join(root, "src/parts/companion-vad.js"), "utf8");
+  const foldStart = companion.indexOf("  function companionFold");
+  const replaceEnd = companion.indexOf("  function companionNoiseText");
+  assert.ok(foldStart !== -1 && replaceEnd > foldStart);
+  const bundle = new Function(`${companion.slice(foldStart, replaceEnd)}; return { fold: companionFold, replace: companionReplaceOrder };`)();
+  assert.equal(bundle.replace("Stop, open Notepad"), "open notepad");
+  assert.equal(bundle.replace("halt, check the calendar"), "check the calendar");
+  assert.equal(bundle.replace("stop"), "");
+  assert.equal(bundle.replace("stop listening"), "");
+  assert.equal(bundle.replace("pause, open Notepad"), "");
+  assert.match(vad, /companionReplaceOrder\(text\)/);
+  assert.match(vad, /\/decide/);
+  assert.match(vad, /in_call_blocked/);
+  assert.match(vad, /companionStop\(\)[\s;]*companionTurn\(rest, true\)/);
+});
+
+test("the companion tracks noise slowly and never speaks replies", () => {
+  const companion = readFileSync(join(root, "src/parts/companion.js"), "utf8");
+  const vad = readFileSync(join(root, "src/parts/companion-vad.js"), "utf8");
+  assert.match(vad, /companionNoiseFloor \* 0\.97 \+ peak \* 0\.03/);
+  assert.doesNotMatch(vad, /\/voice\//);
+  assert.doesNotMatch(companion, /companionVoice/);
+  const writer = readFileSync(join(root, "src/parts/hub-writer-view.js"), "utf8");
+  assert.doesNotMatch(writer, /voice_replies/);
 });

@@ -1,0 +1,44 @@
+.murmur-console, .murmur-task, .murmur-activity { display: grid; gap: 10px; margin-block-end: 18px; padding: 14px 18px 16px; border: var(--border-subtle); border-radius: var(--r-lg); background: var(--bg-panel); box-shadow: var(--highlight-top), var(--card-shadow); }
+.murmur-console { gap: 12px; }
+.murmur-task { border-block-start: 2px solid var(--line-2); }
+.murmur-head, .murmur-task-head, .murmur-state, .murmur-ask, .murmur-rule-form, .murmur-reply-head, .murmur-reply-actions, .murmur-task-side, .murmur-act-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.murmur-head, .murmur-task-head { justify-content: space-between; gap: 10px 14px; }
+.murmur-task-title, .murmur-act-main, .murmur-state-text { display: grid; gap: 2px; min-inline-size: 0; }
+.murmur-task-title { flex: 1 1 240px; }
+.murmur-task-title strong { font: 600 18px/1.3 var(--font-display); color: var(--ink-primary); overflow-wrap: anywhere; }
+.murmur-state-text strong { font: 600 19px/1.2 var(--font-display); color: var(--ink-primary); }
+.murmur-state-text span, .murmur-reply-note, .murmur-rules span:not(.micro), .murmur-log-row em, .murmur-act-main em { font-size: 12px; line-height: 1.45; color: var(--ink-secondary); overflow-wrap: anywhere; }
+.murmur-ask .input, .murmur-ask .btn { block-size: 40px; }
+.murmur-ask .input, .murmur-rule-form .input { flex: 1; min-inline-size: 0; }
+.murmur-ask .btn { padding-inline: 16px; }
+.murmur-rule-form { padding-block-start: 10px; border-block-start: var(--border-subtle); }
+.murmur-rule-form .input { block-size: 34px; font-size: 13px; }
+.murmur-rule-form .btn, .murmur-task-side .btn, .murmur-reply-actions .btn { block-size: 29px; padding: 0 10px; }
+.murmur-hint { margin: 0; font-size: 12px; line-height: 1.55; color: var(--ink-muted); }
+.murmur-hint kbd { block-size: 20px; min-inline-size: 0; padding: 0 5px; font-size: 11px; }
+.murmur-reply { display: grid; gap: 8px; padding: 12px 14px; border: var(--border-subtle); border-radius: 10px; background: var(--bg-recess); box-shadow: var(--well-shadow); }
+.murmur-reply.is-confirm, .murmur-reply.is-paused { border-color: color-mix(in oklab, var(--accent-amber) 45%, var(--line-2)); }
+.murmur-reply.is-error { border-color: color-mix(in oklab, var(--accent-coral) 45%, var(--line-2)); }
+.murmur-reply-head .micro { flex: 1; }
+.murmur-reply-text { margin: 0; font: 500 15px/1.6 var(--font-display); color: var(--ink-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.murmur-reply-note, .murmur-task-note { margin: 0; }
+.murmur-task-note { padding: 8px 10px; border-radius: var(--r-sm); background: var(--accent-soft); }
+.murmur-elapsed, .murmur-act-time { font: 12px var(--font-mono); color: var(--ink-muted); white-space: nowrap; }
+.murmur-heard { margin: 0; padding: 6px 10px; border-radius: var(--r-sm); background: var(--accent-soft); font-size: 12.5px; line-height: 1.4; color: var(--ink-secondary); overflow-wrap: anywhere; }
+.murmur-steps, .murmur-log, .murmur-rules, .murmur-acts { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.murmur-steps li { display: grid; grid-template-columns: 19px minmax(0, 1fr); gap: 10px; align-items: center; min-block-size: 30px; font-size: 13.5px; line-height: 1.45; color: var(--ink-primary); }
+.murmur-steps li.is-pending { color: var(--ink-muted); }
+.murmur-steps li.is-failed span:last-child { color: var(--accent-coral); }
+.murmur-glyph { display: inline-grid; place-items: center; inline-size: 19px; block-size: 19px; border-radius: 50%; border: 1px solid var(--line-2); color: transparent; flex: none; }
+.murmur-glyph svg { inline-size: 10px; block-size: 10px; }
+.murmur-glyph.is-done { border-color: transparent; background: var(--ok-soft); color: var(--accent-sage); }
+.murmur-glyph.is-failed { border-color: transparent; background: color-mix(in oklab, var(--accent-coral) 14%, transparent); color: var(--accent-coral); }
+.murmur-log, .murmur-rules { gap: 5px; padding-block-start: 10px; border-block-start: var(--border-subtle); }
+.murmur-log-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 2px 10px; align-items: baseline; font-size: 12.5px; color: var(--ink-primary); }
+.murmur-log-act { font: 11px var(--font-mono); color: var(--accent-amber); }
+.murmur-log-row em, .murmur-act-main em { font-style: normal; }
+.murmur-act-row { gap: 10px; padding-block: 8px; border-block-start: var(--border-subtle); }
+.murmur-act-row:first-child { border-block-start: 0; }
+.murmur-act-main { flex: 1; gap: 1px; }
+.murmur-act-name { font-size: 13px; font-weight: 560; color: var(--ink-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.murmur-act-main em { color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

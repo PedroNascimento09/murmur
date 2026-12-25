@@ -1,4 +1,5 @@
-use super::{layout_for, note_score, Area, Bounds, Item, Layout, Note, Rect, Scene, Shape};
+// SPDX-License-Identifier: AGPL-3.0-only
+use super::{layout_for, note_score, Area, Bounds, Item, Layout, Note, Rect, Scene, Shape, Sketch};
 fn layout(scene: &Scene, bounds: Bounds, scale: f64) -> Layout {
     layout_for(scene, bounds, scale, bounds)
 }
@@ -8,6 +9,7 @@ fn scene(items: Vec<Item>) -> Scene {
         seconds: Some(8),
         items,
         obstacles: Vec::new(),
+        sketch: None,
         note: None,
         tip: false,
     }
@@ -22,14 +24,55 @@ fn item(x: i32, y: i32, width: i32, height: i32, label: &str) -> Item {
         shape: None,
     }
 }
+fn note_rect(result: &Layout) -> (f64, f64, f64, f64) {
+    let mut x0 = f64::INFINITY;
+    let mut y0 = f64::INFINITY;
+    let mut x1 = f64::NEG_INFINITY;
+    let mut y1 = f64::NEG_INFINITY;
+    for shape in &result.shapes {
+        if let Shape::Text {
+            x, y, text, font, ..
+        } = shape
+        {
+            x0 = x0.min(*x);
+            y0 = y0.min(*y - font / 2.0);
+            x1 = x1.max(*x + text.chars().count() as f64 * *font * 0.55);
+            y1 = y1.max(*y + font / 2.0);
+        }
+    }
+    (x0, y0, x1 - x0, y1 - y0)
+}
 fn rect_of(shape: &Shape) -> (f64, f64, f64, f64) {
     match shape {
         Shape::Box { x, y, w, h }
         | Shape::Circle { x, y, w, h }
-        | Shape::Label { x, y, w, h, .. }
-        | Shape::Panel { x, y, w, h } => (*x, *y, *w, *h),
-        Shape::Arrow { .. } | Shape::Text { .. } => (0.0, 0.0, 0.0, 0.0),
+        | Shape::Label { x, y, w, h, .. } => (*x, *y, *w, *h),
+        Shape::Arrow { .. } | Shape::Text { .. } | Shape::Ink { .. } => (0.0, 0.0, 0.0, 0.0),
     }
+}
+#[test]
+fn a_sketch_becomes_an_ink_path_inside_the_overlay() {
+    let bounds = Bounds {
+        x: 100,
+        y: 50,
+        width: 800,
+        height: 600,
+    };
+    let mut scene = scene(Vec::new());
+    scene.sketch = Some(Sketch {
+        lines: vec![vec![[100.0, 50.0], [900.0, 650.0]], vec![[150.0, 60.0]]],
+    });
+    let result = layout(&scene, bounds, 1.0);
+    let paths: Vec<&String> = result
+        .shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Ink { d } => Some(d),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paths.len(), 1);
+    assert_eq!(paths[0], "M 0.0 0.0 L 800.0 600.0 ");
 }
 fn overlaps(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
     let width = (a.0 + a.2).min(b.0 + b.2) - a.0.max(b.0);
@@ -262,14 +305,8 @@ fn a_note_goes_to_a_free_side_of_the_active_monitor() {
         },
     ];
     let result = layout_for(&scene, frame, 1.0, monitor);
-    let panel = result
-        .shapes
-        .iter()
-        .find_map(|shape| match shape {
-            Shape::Panel { x, y, w, h } => Some((*x, *y, *w, *h)),
-            _ => None,
-        })
-        .expect("note panel");
+    let panel = note_rect(&result);
+    assert!(panel.2 > 0.0 && panel.3 > 0.0);
     assert!(inside(panel, frame));
     let global = (
         panel.0 + f64::from(frame.x),
@@ -322,14 +359,7 @@ fn a_long_note_stays_inside_the_monitor() {
     let mut scene = scene(Vec::new());
     scene.note = Some(note);
     let result = layout_for(&scene, bounds, 1.0, bounds);
-    let panel = result
-        .shapes
-        .iter()
-        .find_map(|shape| match shape {
-            Shape::Panel { x, y, w, h } => Some((*x, *y, *w, *h)),
-            _ => None,
-        })
-        .expect("note panel");
+    let panel = note_rect(&result);
     assert!(inside(panel, bounds));
     for shape in &result.shapes {
         if let Shape::Text { x, y, .. } = shape {
@@ -422,14 +452,7 @@ fn note_and_circle_stay_clear_on_a_negative_monitor_at_150_percent() {
         },
     ];
     let result = layout_for(&scene, frame, 1.5, monitor);
-    let panel = result
-        .shapes
-        .iter()
-        .find_map(|shape| match shape {
-            Shape::Panel { x, y, w, h } => Some((*x, *y, *w, *h)),
-            _ => None,
-        })
-        .expect("note panel");
+    let panel = note_rect(&result);
     let panel_global = (
         panel.0 + f64::from(frame.x),
         panel.1 + f64::from(frame.y),
