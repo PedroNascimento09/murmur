@@ -10,7 +10,7 @@ pub(super) fn id_reference(args: &serde_json::Value) -> Option<String> {
         }
         _ => return None,
     };
-    (id > 0).then(|| format!("#{id}"))
+    (id > 0).then_some(format!("#{id}"))
 }
 
 pub(super) fn control_reference(args: &serde_json::Value) -> Option<String> {

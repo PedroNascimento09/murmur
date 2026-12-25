@@ -689,7 +689,7 @@ fn sse_token(line: &str) -> Option<String> {
         .and_then(|first| first.get("delta"))
         .and_then(|delta| delta.get("content"))?
         .as_str()?;
-    (!token.is_empty()).then(|| token.to_string())
+    (!token.is_empty()).then_some(token.to_string())
 }
 
 fn file_progress(path: &Path, bytes: u64) -> (bool, u64) {

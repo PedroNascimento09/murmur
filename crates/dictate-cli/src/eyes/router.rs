@@ -166,7 +166,7 @@ pub(crate) fn clear() {
 
 pub(crate) fn remember_marks(window: usize, marks: Vec<vision::Mark>) {
     if let Ok(mut slot) = LAST_MARKS.lock() {
-        *slot = (!marks.is_empty()).then(|| (window, Instant::now(), marks));
+        *slot = (!marks.is_empty()).then_some((window, Instant::now(), marks));
     }
 }
 

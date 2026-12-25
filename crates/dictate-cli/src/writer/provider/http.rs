@@ -122,7 +122,7 @@ fn request_messages(
 
 fn text_content(value: &serde_json::Value) -> Option<String> {
     if let Some(text) = value.as_str() {
-        return (!text.is_empty()).then(|| text.to_string());
+        return (!text.is_empty()).then_some(text.to_string());
     }
     let parts = value.as_array()?;
     let mut out = String::new();
@@ -436,7 +436,7 @@ fn anthropic_event(raw: &str) -> Option<String> {
         return None;
     }
     let text = delta.get("text").and_then(|value| value.as_str())?;
-    (!text.is_empty()).then(|| text.to_string())
+    (!text.is_empty()).then_some(text.to_string())
 }
 
 fn anthropic_full(raw: &str) -> Option<String> {

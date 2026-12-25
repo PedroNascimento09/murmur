@@ -747,7 +747,7 @@ fn window_process(window: usize) -> Option<String> {
         GetWindowThreadProcessId(HWND(window as *mut core::ffi::c_void), Some(&mut process));
     }
     (process != 0)
-        .then(|| crate::insert::app_name_of(process))
+        .then_some(crate::insert::app_name_of(process))
         .flatten()
 }
 

@@ -1288,7 +1288,7 @@ fn json_envelope(system: &str, turns: &[(&str, &str)], image_path: Option<&Path>
 fn program_path(program: &str) -> Option<std::path::PathBuf> {
     let direct = Path::new(program);
     if program.contains('/') || program.contains('\\') {
-        return direct.is_file().then(|| direct.to_path_buf());
+        return direct.is_file().then_some(direct.to_path_buf());
     }
     let paths = std::env::var_os("PATH")?;
     let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
@@ -1317,7 +1317,7 @@ fn program_path(program: &str) -> Option<std::path::PathBuf> {
 fn program_path(program: &str) -> Option<std::path::PathBuf> {
     let direct = Path::new(program);
     if program.contains('/') {
-        return direct.is_file().then(|| direct.to_path_buf());
+        return direct.is_file().then_some(direct.to_path_buf());
     }
     let paths = std::env::var_os("PATH")?;
     std::env::split_paths(&paths)

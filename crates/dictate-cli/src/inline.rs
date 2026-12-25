@@ -151,7 +151,7 @@ fn prefix_action(text: &str, listed: &[Word<'_>]) -> Option<Parsed> {
         }
         let name = language_of(phrase).or_else(|| {
             let clean = phrase.trim();
-            (!clean.is_empty()).then(|| capitalize(clean))
+            (!clean.is_empty()).then_some(capitalize(clean))
         })?;
         return Some(Parsed {
             action: Some(Action::Translate(name)),

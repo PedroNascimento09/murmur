@@ -52,7 +52,7 @@ fn call_detail(config: &dictate_core::settings::Config) -> String {
 
 fn capture_error(eyes: &serde_json::Value) -> Option<String> {
     let error = eyes["error"].as_str()?.trim();
-    (!error.is_empty()).then(|| error.chars().take(200).collect())
+    (!error.is_empty()).then_some(error.chars().take(200).collect())
 }
 
 pub(crate) fn egress_json(config: &dictate_core::settings::Config) -> serde_json::Value {

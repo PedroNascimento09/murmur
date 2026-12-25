@@ -196,7 +196,7 @@ impl Call {
                                 .as_ref()
                                 .is_some_and(crate::screen::is_navigation_field)
                             && crate::screen::navigate_requested(&request);
-                        let mark = navigate.then(|| crate::eyes::mark(window));
+                        let mark = navigate.then_some(crate::eyes::mark(window));
                         if navigate {
                             let _ = crate::screen::press_key(window, "ctrl+a");
                         }

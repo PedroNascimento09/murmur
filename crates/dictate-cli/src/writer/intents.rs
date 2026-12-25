@@ -1253,7 +1253,7 @@ pub(super) fn repeated_edit_key(calls: &[Call]) -> Option<String> {
             }
         }
     }
-    (!parts.is_empty()).then(|| parts.join("|"))
+    (!parts.is_empty()).then_some(parts.join("|"))
 }
 
 pub(super) fn simple_action_request(request: &str) -> bool {

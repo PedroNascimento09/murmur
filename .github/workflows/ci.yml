@@ -32,7 +32,7 @@ jobs:
       - run: npm run build
       - run: npm test
       - name: dist is up to date
-        run: git diff --exit-code crates/dictate-cli/web/dist
+        run: git diff --exit-code -- crates/dictate-cli/web/dist
 
   python:
     strategy:

@@ -265,7 +265,7 @@ impl Drop for Session {
 
 impl Report {
     pub fn rate(&self) -> Option<f64> {
-        (self.sessions > 0).then(|| self.clean as f64 * 100.0 / self.sessions as f64)
+        (self.sessions > 0).then_some(self.clean as f64 * 100.0 / self.sessions as f64)
     }
 
     pub fn lines(&self) -> Vec<String> {

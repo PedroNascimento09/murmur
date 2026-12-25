@@ -290,7 +290,7 @@ pub fn record_use(process: &str, request: &str) {
 pub fn action_json(tool: &str, args: &serde_json::Value) -> Option<serde_json::Value> {
     LEARNABLE
         .contains(&tool)
-        .then(|| serde_json::json!({ "tool": tool, "args": args }))
+        .then_some(serde_json::json!({ "tool": tool, "args": args }))
 }
 
 fn number(value: &serde_json::Value) -> Option<f64> {
@@ -302,7 +302,8 @@ fn fraction(value: f64, origin: i32, size: i32) -> Option<f64> {
         return None;
     }
     let ratio = (value - f64::from(origin)) / f64::from(size);
-    ((-0.05..=1.05).contains(&ratio)).then(|| (ratio.clamp(0.0, 1.0) * 10_000.0).round() / 10_000.0)
+    ((-0.05..=1.05).contains(&ratio))
+        .then_some((ratio.clamp(0.0, 1.0) * 10_000.0).round() / 10_000.0)
 }
 
 fn nearest_anchor(
