@@ -430,7 +430,7 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
                     config.screen_memory_consent = true;
                 }
             }
-            "auto_language" | "always_on" | "trailing_space" | "submit" | "mute_playing"
+            "auto_language" | "live_mode" | "trailing_space" | "submit" | "mute_playing"
             | "tap_records" | "live_type" | "start_hidden" | "dictation_enabled"
             | "remove_fillers" | "apply_corrections" | "preserve_technical" | "echo_cancel"
             | "compact_island" | "writer" | "writer_review" | "writer_actions" | "skydive_mode"
@@ -439,7 +439,7 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
                 if let Some(flag) = value.as_bool() {
                     match key.as_str() {
                         "auto_language" => config.auto_language = flag,
-                        "always_on" => config.always_on = flag,
+                        "live_mode" => config.live_mode = flag,
                         "trailing_space" => config.trailing_space = flag,
                         "submit" => config.submit = flag,
                         "mute_playing" => config.mute_playing = flag,
@@ -651,6 +651,9 @@ fn merge_intelligence(
             }
         }
     }
+    if let Some(clean) = crate::intelligence::normalize_clean(&target.clean) {
+        target.clean = clean.to_string();
+    }
     if let Some(flag) = fields
         .get("allow_cloud")
         .and_then(serde_json::Value::as_bool)
@@ -703,7 +706,9 @@ fn save_intelligence(stream: &mut dyn Stream, body: &[u8]) -> Result<Flow, Strin
         target.mode = value.to_string();
     }
     if let Some(value) = fields.get("clean").and_then(|value| value.as_str()) {
-        target.clean = value.to_string();
+        target.clean = crate::intelligence::normalize_clean(value)
+            .unwrap_or(value)
+            .to_string();
     }
     if let Some(value) = fields.get("allow_cloud").and_then(|value| value.as_bool()) {
         target.allow_cloud = value;

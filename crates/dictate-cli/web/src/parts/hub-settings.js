@@ -138,7 +138,8 @@
   function perfRow(label, key) {
     var row = hub.perf && hub.perf[key];
     if (!row || !row.count) return aboutRow(label, "No samples yet");
-    return aboutRow(label, "Median " + row.p50 + " ms · P95 " + row.p95 + " ms · " + row.count + (row.count === 1 ? " sample" : " samples"));
+    var range = typeof row.min === "number" ? " · Low " + row.min + " ms · High " + row.max + " ms · Mean " + row.mean + " ms" : "";
+    return aboutRow(label, "Median " + row.p50 + " ms · P95 " + row.p95 + " ms" + range + " · " + row.count + (row.count === 1 ? " sample" : " samples"));
   }
 
   function settingsSpeedHtml() {
@@ -146,6 +147,8 @@
     var capture = { duplication: "Screen duplication (DXGI)", gdi_fallback: "GDI fallback", idle: "Not running" }[perf.dxgi_mode] || "Not running";
     return '<div class="section-pad"><dl class="kv">' +
       perfRow("Speech to text", "stt_ms") +
+      perfRow("Cleanup", "cleanup_ms") +
+      perfRow("Dictation end to end", "total_ms") +
       perfRow("First word from the AI", "llm_ttft_ms") +
       perfRow("Context before the first step", "context_ms") +
       perfRow("Reading window controls", "uia_ms") +

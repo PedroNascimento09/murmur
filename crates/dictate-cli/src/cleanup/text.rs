@@ -15,6 +15,12 @@ pub fn check_filler(value: &str) -> Result<String, String> {
     Ok(trimmed.to_lowercase())
 }
 
+pub fn backtrack(text: &str) -> Cleaned {
+    let mut changes = Vec::new();
+    let out = drop_retracted(text, &mut changes);
+    Cleaned { text: out, changes }
+}
+
 pub fn clean_more(text: &str, language: &str, punctuation: &str, fillers: &[String]) -> Cleaned {
     let stored = crate::config::load();
     clean_with(text, language, punctuation, fillers, &stored)

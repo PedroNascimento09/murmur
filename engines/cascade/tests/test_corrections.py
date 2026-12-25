@@ -20,6 +20,12 @@ class ModeTests(unittest.TestCase):
     def test_the_three_modes_are_named(self):
         self.assertEqual(CLEAN_MODES, ("original", "light", "intelligent"))
 
+    def test_level_names_map_to_the_three_modes(self):
+        text = "Quero comprar 2 bilhetes, quer dizer, 3 bilhetes."
+        self.assertEqual(clean(text, "off").cleaned, text)
+        self.assertEqual(clean(text, "medium").cleaned, clean(text, "intelligent").cleaned)
+        self.assertEqual(clean(text, "LIGHT").cleaned, clean(text, "light").cleaned)
+
     def test_the_original_survives_any_mode(self):
         text = "Marca para terça. Não, espera, para quarta."
         for mode in CLEAN_MODES:

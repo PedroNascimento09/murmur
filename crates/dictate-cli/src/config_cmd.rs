@@ -24,7 +24,7 @@ pub(crate) fn command(args: &[String]) -> Result<(), String> {
             "--inference" => config.inference = crate::inference::check(&value)?,
             "--vad" => config.vad = crate::vad::check(&value)?,
             "--microphone" => config.microphone = config::check_microphone(&value)?,
-            "--always-on" => config.always_on = flag(&value, "always on")?,
+            "--live-mode" => config.live_mode = flag(&value, "live mode")?,
             "--trailing-space" => config.trailing_space = flag(&value, "the trailing space")?,
             "--submit" => config.submit = flag(&value, "sent")?,
             "--mute" => config.mute_playing = flag(&value, "muting what plays")?,

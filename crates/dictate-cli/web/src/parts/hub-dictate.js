@@ -9,6 +9,12 @@
     paintDictate(page);
   }
 
+  var DICTATE_CLEAN_HINTS = {
+    original: 'Your words as spoken. Say "scratch that" or "never mind" and Murmur still drops the retracted part.',
+    light: "Removes filler words and fixes punctuation. Keeps your wording.",
+    intelligent: "Rewrites with the smart rewrite model. Needs a model on this PC or a cloud key."
+  };
+
   function dictateSpeed() {
     var stt = dictatePerf && dictatePerf.stt_ms;
     var ms = stt && Number(stt.p50 || 0);
@@ -143,6 +149,7 @@
     var models = hub.models || {};
     var installing = models.installing || "";
     var anyDownload = Boolean(installing) || hubModelRows("stt").some(function (row) { return row.download; });
+    var clean = (settings.intelligence && settings.intelligence.clean) || "light";
     page.innerHTML =
       pageHead("Dictation", "Pick a voice model. One is enough. The download runs in the background.", null) +
       (models.install_error ? '<div class="page-alert" role="alert">' + esc(models.install_error) + "</div>" : "") +
@@ -169,6 +176,9 @@
         switchRow("Type while speaking", "live_type", Boolean(settings.live_type), "Insert words while you are still talking.") +
         switchRow("Trailing space", "trailing_space", Boolean(settings.trailing_space), "Add a space after each dictation.") +
         switchRow("Press Enter when done", "submit", Boolean(settings.submit), "Submit chats and commands hands free.")) +
+      section("Cleanup level", "What Murmur does with your words after it hears them.",
+        '<div class="row"><div class="row-text"><strong>Cleanup level</strong><span>' + esc(DICTATE_CLEAN_HINTS[clean] || DICTATE_CLEAN_HINTS.light) + "</span></div>" +
+        '<div class="seg" id="dictate-clean" role="group" aria-label="Cleanup level">' + choiceButtons([["original", "Keep words"], ["light", "Light"], ["intelligent", "Medium"]], clean, "data-clean") + "</div></div>") +
       section("Options", "How dictation behaves while you speak.",
         micRow(settings) +
         switchRow("Tap records", "tap_records", Boolean(settings.tap_records), "On: a short press records at once; press again to stop. Off: a tap opens the options.") +
@@ -299,6 +309,11 @@
     bindSwitches(page);
     bindChoice(page, "[data-insert]", async function (button) {
       await saveSettings({ insert_mode: button.dataset.insert });
+      paintDictate(page);
+    });
+    bindChoice(page, "[data-clean]", async function (button) {
+      await api("/intelligence", { method: "POST", body: JSON.stringify({ clean: button.dataset.clean }) });
+      await hubLoadSettings(true);
       paintDictate(page);
     });
     var search = page.querySelector("#dictate-search");

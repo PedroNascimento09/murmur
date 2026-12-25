@@ -64,6 +64,8 @@
       section("Wake word", "one name before the order",
         '<div class="row"><div class="row-text"><strong>Wait for Hey Murmur</strong><span>When on, Murmur only answers orders that start with Hey Murmur or Olá Murmur. It still starts from the shortcut keys. Mic and speech stay on this computer.</span></div>' +
         '<div class="row-end"><button type="button" class="btn btn-sm" id="companion-wake-toggle" aria-pressed="' + (prefs.wake ? "true" : "false") + '">' + (prefs.wake ? "On" : "Off") + "</button></div></div>") +
+      section("Live mode", "opt-in, off by default",
+        switchRow("Start listening when Murmur opens", "live_mode", Boolean(settings.live_mode), "Opens the dot and listens as soon as Murmur starts. Nothing starts in the background while it is off. Say \"stop listening\" or double-click the dot to stop.")) +
       section("How it starts", null,
         '<ul class="steps-list">' +
         '<li><span class="step-mark">01</span><span><strong>Start listening</strong>Press ' + esc(settings.shortcut || "Ctrl+Alt+D") + ' to dictate or ' + esc(settings.command || "Ctrl+Alt+M") + ' to start Murmur listening in any app. The dot at the top says Listening.</span></li>' +

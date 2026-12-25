@@ -3,6 +3,7 @@ import re
 from dataclasses import dataclass
 
 CLEAN_MODES = ("original", "light", "intelligent")
+CLEAN_ALIASES = {"off": "original", "none": "original", "keep": "original", "medium": "intelligent", "full": "intelligent"}
 
 REPLACEMENT_MARKERS = {
     "pt": (
@@ -146,6 +147,7 @@ def clean(
     apply_corrections: bool = True,
     preserve_technical: bool = False,
 ) -> CleanResult:
+    mode = CLEAN_ALIASES.get(mode.lower(), mode.lower())
     if mode not in CLEAN_MODES:
         raise ValueError(f"unknown cleanup mode {mode}, expected {CLEAN_MODES}")
     original = text

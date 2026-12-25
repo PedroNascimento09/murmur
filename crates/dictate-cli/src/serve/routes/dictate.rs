@@ -280,6 +280,7 @@ fn dictate(
             return fail(stream, "400 Bad Request", "nothing to clean");
         }
         let (source, detection, languages, clean_language) = detect_text(&text, &stored);
+        let cleanup_started = Instant::now();
         let edited = if clean == "original" {
             text.clone()
         } else {
@@ -298,6 +299,7 @@ fn dictate(
             &clean,
         );
         let text = cleaned.text;
+        crate::perf::record("cleanup_ms", cleanup_started.elapsed().as_millis() as u64);
         let mut entry = crate::history::Entry::now(&text, "", &source, &source, &app, "text");
         entry.latency_ms = started.elapsed().as_millis() as u64;
         let _ = crate::history::append(&entry);
@@ -312,6 +314,7 @@ fn dictate(
             "cleaned": serde_json::from_str::<serde_json::Value>(&crate::cleanup::as_json(&cleaned.changes)).unwrap_or_default(),
             "blocks": [],
         });
+        crate::perf::record("total_ms", started.elapsed().as_millis() as u64);
         return respond_json(stream, "200 OK", &body.to_string()).map(|()| Flow::Serve);
     }
 
@@ -401,6 +404,7 @@ fn dictate(
         (wanted.clone(), detection, languages, wanted.clone())
     };
     let detected = detection.primary.clone();
+    let cleanup_started = Instant::now();
     let edited = if clean == "original" {
         raw.clone()
     } else {
@@ -431,6 +435,8 @@ fn dictate(
         println!("could not store the dictation: {message}");
     }
     crate::perf::record("stt_ms", entry.latency_ms);
+    crate::perf::record("cleanup_ms", cleanup_started.elapsed().as_millis() as u64);
+    crate::perf::record("total_ms", started.elapsed().as_millis() as u64);
     println!("dictated {seconds:.1} s in {} ms", entry.latency_ms);
     let detected_json = match &detected {
         Some(guess) => serde_json::to_string(guess).unwrap_or_else(|_| "null".to_string()),
@@ -567,10 +573,7 @@ fn finish(
     let text = crate::style::shape(&text, style);
     let text = crate::refine::text(&text);
     let cleaned = if clean == "original" {
-        crate::cleanup::Cleaned {
-            text,
-            changes: Vec::new(),
-        }
+        crate::cleanup::backtrack(&text)
     } else {
         crate::cleanup::clean_more(&text, clean_language, "auto", &stored.fillers)
     };
@@ -593,6 +596,7 @@ fn finish(
 }
 
 fn requested_clean(header: &str, configured: &str) -> String {
+    let configured = crate::intelligence::normalize_clean(configured).unwrap_or("light");
     match (header, configured) {
         ("off", _) => "original".to_string(),
         ("on", "original") => "light".to_string(),
@@ -641,6 +645,9 @@ mod tests {
         assert_eq!(requested_clean("on", "intelligent"), "intelligent");
         assert_eq!(requested_clean("off", "intelligent"), "original");
         assert_eq!(requested_clean("", "original"), "original");
+        assert_eq!(requested_clean("", "medium"), "intelligent");
+        assert_eq!(requested_clean("", "off"), "original");
+        assert_eq!(requested_clean("on", "off"), "light");
     }
 
     #[test]

@@ -92,6 +92,8 @@ fn main() {
             let watcher = app.handle().clone();
             std::thread::spawn(move || watch_engine(watcher));
             std::thread::spawn(move || serve(handle, window));
+            let live = app.handle().clone();
+            std::thread::spawn(move || live_at_start(live));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -300,6 +302,46 @@ fn post(port: u16, token: &str, path: &str) -> Result<String, String> {
         .read_to_string(&mut answer)
         .map_err(|error| error.to_string())?;
     Ok(answer.lines().last().unwrap_or("").trim().to_string())
+}
+
+fn live_at_start(handle: tauri::AppHandle) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
+        let address = handle
+            .try_state::<Address>()
+            .and_then(|address| address.0.lock().ok().and_then(|slot| slot.clone()));
+        if let Some((port, token)) = address {
+            let enabled = get(port, &token, "/settings")
+                .ok()
+                .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
+                .and_then(|value| value.get("live_mode").and_then(serde_json::Value::as_bool))
+                .unwrap_or(false);
+            if enabled {
+                crate::companion::listen(&handle, "center");
+            }
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn get(port: u16, token: &str, path: &str) -> Result<String, String> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).map_err(|error| error.to_string())?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nx-dictate-token: {token}\r\nConnection: close\r\n\r\n"
+    );
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|error| error.to_string())?;
+    let mut answer = String::new();
+    stream
+        .read_to_string(&mut answer)
+        .map_err(|error| error.to_string())?;
+    answer
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body.to_string())
+        .ok_or_else(|| "the engine sent no answer".to_string())
 }
 
 fn watch_engine(handle: tauri::AppHandle) {

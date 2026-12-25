@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import credentials, vocabulary
-from .corrections import CLEAN_MODES, clean
+from .corrections import CLEAN_ALIASES, CLEAN_MODES, clean
 
 MODES = ("off", "auto", "local", "cloud")
 DETERMINISTIC = "deterministic"
@@ -182,6 +182,7 @@ class Settings:
     def __post_init__(self):
         if self.mode not in MODES:
             raise ValueError(f"unknown intelligence mode {self.mode}, expected {MODES}")
+        object.__setattr__(self, "clean", CLEAN_ALIASES.get(self.clean.lower(), self.clean.lower()))
         if self.clean not in CLEAN_MODES:
             raise ValueError(f"unknown cleanup mode {self.clean}, expected {CLEAN_MODES}")
         if self.provider and self.provider not in PROVIDERS:
@@ -316,6 +317,7 @@ def settings_from_config(default_clean: str = "light", feature: str = "") -> Set
     if feature == "cleanup" and stored.get("cleanup_llm") is False:
         mode = "off"
     clean_mode = _value(stored, "clean", "DICTATE_CASCADE_CLEAN", default_clean).lower()
+    clean_mode = CLEAN_ALIASES.get(clean_mode, clean_mode)
     if clean_mode not in CLEAN_MODES:
         clean_mode = default_clean if default_clean in CLEAN_MODES else "light"
     provider = _value(stored, "provider", "DICTATE_INTELLIGENCE_PROVIDER", "").lower()

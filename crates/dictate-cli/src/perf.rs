@@ -4,8 +4,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 const CAPACITY: usize = 64;
-const NAMES: [&str; 6] = [
+const NAMES: [&str; 8] = [
     "stt_ms",
+    "cleanup_ms",
+    "total_ms",
     "reflex_ms",
     "uia_ms",
     "ocr_ms",
@@ -14,11 +16,11 @@ const NAMES: [&str; 6] = [
 ];
 
 struct Rings {
-    samples: [VecDeque<u64>; 6],
+    samples: [VecDeque<u64>; 8],
 }
 
 static RINGS: Mutex<Rings> = Mutex::new(Rings {
-    samples: [const { VecDeque::new() }; 6],
+    samples: [const { VecDeque::new() }; 8],
 });
 static DHASH_SKIPS: AtomicU64 = AtomicU64::new(0);
 
@@ -97,12 +99,24 @@ pub fn snapshot() -> serde_json::Value {
     let mut out = serde_json::Map::new();
     for (name, samples) in held {
         let (p50, p95) = percentiles(&samples);
+        let (min, max) = match (samples.iter().min(), samples.iter().max()) {
+            (Some(low), Some(high)) => (*low, *high),
+            _ => (0, 0),
+        };
+        let mean = if samples.is_empty() {
+            0
+        } else {
+            samples.iter().sum::<u64>() / samples.len() as u64
+        };
         out.insert(
             name,
             serde_json::json!({
                 "count": samples.len(),
                 "p50": p50,
                 "p95": p95,
+                "min": min,
+                "max": max,
+                "mean": mean,
             }),
         );
     }
@@ -140,6 +154,8 @@ mod tests {
         let snap = super::snapshot();
         for name in [
             "stt_ms",
+            "cleanup_ms",
+            "total_ms",
             "reflex_ms",
             "uia_ms",
             "ocr_ms",
@@ -152,6 +168,9 @@ mod tests {
         }
         assert!(snap["stt_ms"]["p50"].as_u64().is_some());
         assert!(snap["stt_ms"]["p95"].as_u64().is_some());
+        assert_eq!(snap["stt_ms"]["min"], 10);
+        assert_eq!(snap["stt_ms"]["max"], 30);
+        assert_eq!(snap["stt_ms"]["mean"], 20);
         let mode = snap["dxgi_mode"].as_str().unwrap_or("");
         assert!(matches!(mode, "duplication" | "gdi_fallback" | "idle"));
     }

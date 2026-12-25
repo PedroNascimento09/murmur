@@ -109,6 +109,14 @@ mod tests {
     }
 
     #[test]
+    fn backtrack_also_runs_when_cleanup_is_off() {
+        let cleaned = backtrack("send friday scratch that monday");
+        assert_eq!(cleaned.text, "monday");
+        assert_eq!(cleaned.changes[0].rule, "backtrack");
+        assert_eq!(backtrack("all done never mind").text, "");
+    }
+
+    #[test]
     fn scratch_that_drops_the_retracted_part() {
         let cleaned = clean("send it on friday scratch that monday", "en");
         assert_eq!(cleaned.text, "Monday.");

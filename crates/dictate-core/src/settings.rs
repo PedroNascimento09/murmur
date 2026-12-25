@@ -65,9 +65,10 @@ pub struct Config {
     /// system default.
     #[serde(default)]
     pub microphone: String,
-    /// Keeps the microphone open and writes each utterance when it ends.
+    /// Starts the Murmur dot listening when the app opens. Opt-in and off by
+    /// default; the person can stop it at any time.
     #[serde(default)]
-    pub always_on: bool,
+    pub live_mode: bool,
     /// Leaves a space after the inserted sentence, so the next one does not
     /// stick to it.
     #[serde(default)]
@@ -334,7 +335,7 @@ impl Default for Config {
             inference: default_inference(),
             vad: default_vad(),
             microphone: String::new(),
-            always_on: false,
+            live_mode: false,
             trailing_space: false,
             submit: false,
             mute_playing: false,

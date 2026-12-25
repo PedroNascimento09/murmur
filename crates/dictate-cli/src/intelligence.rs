@@ -6,7 +6,16 @@ use dictate_core::settings::Intelligence;
 use serde_json::Value;
 
 pub const MODES: [&str; 4] = ["off", "auto", "local", "cloud"];
-pub const CLEAN: [&str; 3] = ["original", "light", "intelligent"];
+/// Maps the cleanup level names people see to the stored values. `none` and
+/// `off` keep the words, and `medium` rewrites with the model.
+pub fn normalize_clean(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "off" | "none" | "original" | "keep" => Some("original"),
+        "light" => Some("light"),
+        "medium" | "intelligent" | "full" => Some("intelligent"),
+        _ => None,
+    }
+}
 pub const PROVIDERS: [&str; 13] = [
     "openai",
     "openrouter",
@@ -34,11 +43,10 @@ pub fn check(settings: &Intelligence) -> Result<(), String> {
             MODES.join(", ")
         ));
     }
-    if !CLEAN.contains(&settings.clean.as_str()) {
+    if normalize_clean(&settings.clean).is_none() {
         return Err(format!(
-            "unknown cleanup amount {}, expected one of {}",
-            settings.clean,
-            CLEAN.join(", ")
+            "unknown cleanup level {}, expected one of off, light, medium",
+            settings.clean
         ));
     }
     if !settings.provider.is_empty() && !PROVIDERS.contains(&settings.provider.as_str()) {
@@ -258,6 +266,22 @@ mod tests {
             ..settings()
         };
         assert!(check(&wanted).is_err());
+    }
+
+    #[test]
+    fn the_cleanup_level_names_map_to_the_stored_levels() {
+        assert_eq!(normalize_clean("off"), Some("original"));
+        assert_eq!(normalize_clean("None"), Some("original"));
+        assert_eq!(normalize_clean("keep"), Some("original"));
+        assert_eq!(normalize_clean("light"), Some("light"));
+        assert_eq!(normalize_clean("medium"), Some("intelligent"));
+        assert_eq!(normalize_clean("intelligent"), Some("intelligent"));
+        assert_eq!(normalize_clean("aggressive"), None);
+        let wanted = Intelligence {
+            clean: "medium".to_string(),
+            ..settings()
+        };
+        assert!(check(&wanted).is_ok());
     }
 
     #[test]

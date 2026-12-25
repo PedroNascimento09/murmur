@@ -100,7 +100,8 @@
     return section("Cleanup model", "optional",
       intelDiscoverHtml() +
       '<div class="row"><div class="row-text"><strong>Mode</strong></div><select class="input select" data-intel-field="mode" aria-label="Cleanup mode">' + intelOptions([["off", "Off"], ["auto", "Auto"], ["local", "On this computer"], ["cloud", "Cloud"]], settings.mode) + "</select></div>" +
-      '<div class="row"><div class="row-text"><strong>Strength</strong></div><select class="input select" data-intel-field="clean" aria-label="Cleanup strength">' + intelOptions([["original", "Keep the words"], ["light", "Light touch"], ["intelligent", "Rewrite fully"]], settings.clean) + "</select></div>" +
+      '<div class="row"><div class="row-text"><strong>Cleanup level</strong></div><select class="input select" data-intel-field="clean" aria-label="Cleanup level">' + intelOptions([["original", "Keep the words"], ["light", "Light"], ["intelligent", "Medium"]], settings.clean) + "</select></div>" +
+      '<p class="note">Say "scratch that", "never mind" or "esquece isso" and Murmur drops the retracted words at every level.</p>' +
       '<div class="row"><div class="row-text"><strong>Model cleanup & cloud</strong><span>Allow a model to rewrite text, and cloud requests when a provider is set.</span></div><div class="row-end">' +
       '<label class="switch"><input type="checkbox" data-intel-flag="cleanup_llm"' + (settings.cleanup_llm ? " checked" : "") + ' aria-label="Use model for cleanup" /><span class="switch-track"></span><span>Model</span></label>' +
       '<label class="switch"><input type="checkbox" data-intel-flag="allow_cloud"' + (settings.allow_cloud ? " checked" : "") + ' aria-label="Allow cloud requests" /><span class="switch-track"></span><span>Cloud</span></label></div></div>' +
