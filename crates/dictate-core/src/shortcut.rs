@@ -5,6 +5,7 @@ pub const DEFAULT: &str = "Ctrl+Alt+D";
 pub const HANDS_FREE: &str = "Ctrl+Alt+Shift+D";
 pub const UNDO: &str = "Ctrl+Alt+Z";
 pub const COMMAND: &str = "Ctrl+Alt+M";
+pub const PANIC_STOP: &str = "Ctrl+Alt+Backspace";
 
 pub const ALT: u32 = 0x0001;
 pub const CONTROL: u32 = 0x0002;
@@ -19,6 +20,15 @@ pub struct Shortcut {
 }
 
 impl Shortcut {
+    pub fn optional(text: &str) -> Result<Option<Shortcut>, String> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            Ok(None)
+        } else {
+            Shortcut::parse(trimmed).map(Some)
+        }
+    }
+
     pub fn parse(text: &str) -> Result<Shortcut, String> {
         let parts: Vec<&str> = text
             .split('+')
@@ -157,6 +167,9 @@ fn virtual_key(name: &str) -> Result<u32, String> {
     if upper == "SPACE" {
         return Ok(0x20);
     }
+    if upper == "BACKSPACE" {
+        return Ok(0x08);
+    }
     if let Some(number) = upper.strip_prefix('F') {
         if let Ok(index) = number.parse::<u32>() {
             if (1..=24).contains(&index) {
@@ -174,6 +187,9 @@ fn key_name(key: u32) -> String {
     if key == 0x20 {
         return "Space".to_string();
     }
+    if key == 0x08 {
+        return "Backspace".to_string();
+    }
     if (0x70..=0x87).contains(&key) {
         return format!("F{}", key - 0x70 + 1);
     }
@@ -190,6 +206,19 @@ mod tests {
         assert_eq!(shortcut.modifiers, CONTROL | ALT);
         assert_eq!(shortcut.key, 0x44);
         assert_eq!(shortcut.text(), "Ctrl+Alt+D");
+    }
+
+    #[test]
+    fn emergency_stop_shortcut_is_backspace_and_can_be_disabled() {
+        let stop = Shortcut::parse(PANIC_STOP).expect("default panic shortcut");
+        assert_eq!(stop.modifiers, CONTROL | ALT);
+        assert_eq!(stop.key, 0x08);
+        assert_eq!(stop.text(), "Ctrl+Alt+Backspace");
+        assert_eq!(Shortcut::optional("").expect("disabled"), None);
+        assert_eq!(Shortcut::optional("   ").expect("disabled"), None);
+        assert!(Shortcut::optional("Ctrl+Alt+").is_err());
+        assert!(Shortcut::optional("Backspace").is_err());
+        assert_eq!(Shortcut::optional(PANIC_STOP).expect("parsed"), Some(stop));
     }
 
     #[test]

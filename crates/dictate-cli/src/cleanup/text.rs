@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 
 pub fn check_filler(value: &str) -> Result<String, String> {
@@ -9,7 +10,7 @@ pub fn check_filler(value: &str) -> Result<String, String> {
         return Err("a filler phrase is at most forty characters".to_string());
     }
     if trimmed.chars().any(char::is_control) {
-        return Err("a filler phrase has characters Dictate cannot use".to_string());
+        return Err("a filler phrase has characters Murmur cannot use".to_string());
     }
     Ok(trimmed.to_lowercase())
 }
@@ -30,6 +31,7 @@ pub(crate) fn clean_with(
     let english = base == "en";
     let mut changes = Vec::new();
     let mut out = text.to_string();
+    out = drop_retracted(&out, &mut changes);
     if stored.remove_fillers {
         out = drop_hesitations(&out, english, &mut changes);
         out = drop_fillers(&out, fillers, &mut changes);
@@ -57,6 +59,51 @@ pub(crate) fn clean_with(
         out = unshout(&out, english, &mut changes);
     }
     Cleaned { text: out, changes }
+}
+
+const RETRACT: &[&str] = &[
+    "scratch that",
+    "never mind",
+    "no wait",
+    "forget that",
+    "disregard that",
+    "esquece isso",
+    "deixa la",
+    "olvida eso",
+    "oublie ca",
+    "vergiss das",
+    "dimentica",
+];
+
+fn drop_retracted(text: &str, changes: &mut Vec<Change>) -> String {
+    let lower = text.to_lowercase();
+    let mut cut: Option<usize> = None;
+    for phrase in RETRACT {
+        if let Some(at) = lower.find(phrase) {
+            cut = Some(match cut {
+                Some(previous) => previous.min(at),
+                None => at,
+            });
+        }
+    }
+    let Some(at) = cut else {
+        return text.to_string();
+    };
+    let rest = {
+        let phrase_end = RETRACT
+            .iter()
+            .find(|phrase| lower[at..].starts_with(**phrase))
+            .map(|phrase| at + phrase.len())
+            .unwrap_or(at);
+        text[phrase_end..].trim_start_matches([' ', ',', ';', ':', '-'])
+    };
+    if rest.is_empty() {
+        changes.push(Change::new("backtrack", text, ""));
+        return String::new();
+    }
+    let merged = rest.to_string();
+    changes.push(Change::new("backtrack", text, &merged));
+    merged
 }
 
 pub fn as_json(changes: &[Change]) -> String {

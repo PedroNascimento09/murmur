@@ -1,9 +1,92 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use std::io::Read;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use super::{gemini_endpoint, CONNECT_TIMEOUT, READ_TIMEOUT};
+
+static AGENTS: Mutex<Vec<(String, ureq::Agent)>> = Mutex::new(Vec::new());
+static LAST_WARM: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+const WARM_GAP: Duration = Duration::from_secs(15);
+
+pub(super) fn origin(url: &str) -> String {
+    let Some(scheme) = url.find("://") else {
+        return String::new();
+    };
+    let rest = &url[scheme + 3..];
+    let host = rest.split('/').next().unwrap_or("");
+    let host = host.split(['?', '#']).next().unwrap_or("");
+    if host.is_empty() {
+        String::new()
+    } else {
+        url[..scheme + 3 + host.len()].to_string()
+    }
+}
+
+fn agent_for(url: &str) -> ureq::Agent {
+    let key = origin(url);
+    if let Ok(list) = AGENTS.lock() {
+        if let Some((_, agent)) = list.iter().find(|(kept, _)| *kept == key) {
+            return agent.clone();
+        }
+    }
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .no_delay(true)
+            .max_idle_age(Duration::from_secs(120))
+            .max_idle_connections(4)
+            .max_idle_connections_per_host(2)
+            .timeout_connect(Some(CONNECT_TIMEOUT))
+            .timeout_recv_response(Some(READ_TIMEOUT))
+            .timeout_per_read(Some(READ_TIMEOUT))
+            .build(),
+    );
+    if let Ok(mut list) = AGENTS.lock() {
+        if let Some((_, kept)) = list.iter().find(|(kept, _)| *kept == key) {
+            return kept.clone();
+        }
+        if list.len() >= 16 {
+            list.remove(0);
+        }
+        list.push((key, agent.clone()));
+    }
+    agent
+}
+
+/// Opens the TLS connection and keeps it idle for the next real request. No
+/// prompt, audio or screen content is sent.
+pub(in crate::writer::provider) fn prewarm(url: &str) {
+    let base = origin(url);
+    let Some(host) = base.split("://").nth(1) else {
+        return;
+    };
+    if host.is_empty() {
+        return;
+    }
+    if let Ok(mut list) = LAST_WARM.lock() {
+        if list
+            .iter()
+            .any(|(kept, at)| *kept == base && at.elapsed() < WARM_GAP)
+        {
+            return;
+        }
+        list.retain(|(kept, _)| *kept != base);
+        if list.len() >= 8 {
+            list.remove(0);
+        }
+        list.push((base.clone(), Instant::now()));
+    }
+    let agent = agent_for(&base);
+    let target = format!("{base}/");
+    let _ = std::thread::Builder::new()
+        .name("murmur-http-warm".to_string())
+        .spawn(move || {
+            let _ = agent.head(&target).call();
+        });
+}
 
 pub(super) fn messages(system: &str, turns: &[(&str, &str)]) -> Vec<serde_json::Value> {
     let mut messages = vec![serde_json::json!({ "role": "system", "content": system })];
@@ -121,15 +204,7 @@ pub(super) fn run_openai_request(
     emit: &mut dyn FnMut(&str),
     image: Option<&str>,
 ) -> Result<String, String> {
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let agent = ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_connect(Some(CONNECT_TIMEOUT))
-            .timeout_recv_response(Some(READ_TIMEOUT))
-            .timeout_per_read(Some(READ_TIMEOUT))
-            .build(),
-    );
+    let agent = agent_for(url);
     let payload = serde_json::json!({
         "model": model,
         "messages": request_messages(system, turns, image),
@@ -144,9 +219,12 @@ pub(super) fn run_openai_request(
     if !api_key.trim().is_empty() {
         request = request.header("Authorization", format!("Bearer {}", api_key.trim()));
     }
-    let mut response = request
-        .send(payload.to_string())
-        .map_err(|error| format!("the writer server could not be reached: {error}"))?;
+    let mut response = request.send(payload.to_string()).map_err(|error| {
+        format!(
+            "the writer server could not be reached: {}",
+            crate::secure::redact(&error.to_string())
+        )
+    })?;
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         let detail = response
@@ -167,21 +245,11 @@ pub(super) fn run_openai_request(
     )
 }
 
-fn http_agent() -> ureq::Agent {
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_connect(Some(CONNECT_TIMEOUT))
-            .timeout_recv_response(Some(READ_TIMEOUT))
-            .timeout_per_read(Some(READ_TIMEOUT))
-            .build(),
-    )
-}
-
 fn response_error(status: u16, detail: &str) -> String {
     let detail = detail.trim();
-    let reason = server_error(detail).unwrap_or_else(|| detail.chars().take(300).collect());
+    let reason = crate::secure::redact(
+        &server_error(detail).unwrap_or_else(|| detail.chars().take(300).collect()),
+    );
     if reason.is_empty() {
         format!("the writer server answered {status}")
     } else {
@@ -227,7 +295,10 @@ fn read_stream<R: Read + Send + 'static>(
         let chunk = match receiver.recv_timeout(Duration::from_millis(25)) {
             Ok(Ok(chunk)) => chunk,
             Ok(Err(error)) => {
-                failure = Some(format!("the writer connection stopped early: {error}"));
+                failure = Some(format!(
+                    "the writer connection stopped early: {}",
+                    crate::secure::redact(&error)
+                ));
                 break;
             }
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -262,7 +333,10 @@ fn read_stream<R: Read + Send + 'static>(
         let raw_text = String::from_utf8_lossy(&raw);
         let trimmed = raw_text.trim();
         if let Some(error) = server_error(trimmed) {
-            return Err(format!("the writer server answered with an error: {error}"));
+            return Err(format!(
+                "the writer server answered with an error: {}",
+                crate::secure::redact(&error)
+            ));
         }
         if let Some(content) = fallback(trimmed) {
             emit(&content);
@@ -444,7 +518,7 @@ pub(super) fn run_anthropic(
     keep: &dyn Fn() -> bool,
     emit: &mut dyn FnMut(&str),
 ) -> Result<String, String> {
-    let agent = http_agent();
+    let agent = agent_for(url);
     let payload = anthropic_body(model, max_tokens, system, turns, image);
     let mut request = agent
         .post(url)
@@ -490,7 +564,7 @@ pub(super) fn run_gemini(
     emit: &mut dyn FnMut(&str),
 ) -> Result<String, String> {
     let url = gemini_endpoint(base, model, true);
-    let agent = http_agent();
+    let agent = agent_for(&url);
     let payload = gemini_body(max_tokens, system, turns, image);
     let mut request = agent
         .post(&url)

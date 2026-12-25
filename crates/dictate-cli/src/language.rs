@@ -1083,6 +1083,102 @@ fn script_language(text: &str, preferred: &[String]) -> Option<String> {
 /// Scores every preferred language Dictate can tell apart and returns the
 /// highest, with the earlier language winning a tie. A sentence with no
 /// function word of any of them returns `None` instead of a coin toss.
+const TECH_EN: &[&str] = &[
+    "deploy",
+    "commit",
+    "branch",
+    "merge",
+    "push",
+    "pull",
+    "request",
+    "rebase",
+    "stash",
+    "build",
+    "release",
+    "bug",
+    "fix",
+    "hotfix",
+    "patch",
+    "issue",
+    "ticket",
+    "review",
+    "server",
+    "client",
+    "frontend",
+    "backend",
+    "api",
+    "docker",
+    "container",
+    "repo",
+    "repository",
+    "pipeline",
+    "workflow",
+    "log",
+    "logs",
+    "script",
+    "test",
+    "tests",
+    "tag",
+    "readme",
+    "config",
+    "cache",
+    "token",
+    "endpoint",
+    "webhook",
+    "runtime",
+];
+
+const FUNCTION_EN: &[&str] = &[
+    "the", "is", "are", "to", "for", "with", "where", "click", "open", "write", "this", "that",
+    "of", "in", "on", "and", "please", "close", "type", "press", "what", "when", "how", "show",
+    "find", "does", "do", "not", "my", "it", "a", "an", "from", "into",
+];
+
+/// Deterministic tiebreaker for short or mixed PT/EN phrases. Isolated English
+/// technical loanwords stay in the user's usual language, but a dominant
+/// English function-word structure switches the phrase to English.
+fn short_tiebreak(text: &str, preferred: &[String]) -> Option<String> {
+    let words = fold(text);
+    if words.is_empty() {
+        return None;
+    }
+    let chars = text.chars().count();
+    if words.len() >= 5 && chars >= 28 {
+        return None;
+    }
+    let usual = preferred.first()?;
+    if usual == "en" {
+        return None;
+    }
+    let functional = words
+        .iter()
+        .filter(|word| FUNCTION_EN.contains(&word.as_str()))
+        .count();
+    let usual_hits = words.iter().filter(|word| table_has(usual, word)).count();
+    let loans = words
+        .iter()
+        .filter(|word| TECH_EN.contains(&word.as_str()))
+        .count();
+    if functional >= 2 && functional > usual_hits {
+        return Some("en".to_string());
+    }
+    if functional == 1 && usual_hits == 0 && loans == 0 && words.len() <= 4 {
+        return Some("en".to_string());
+    }
+    if usual != "pt" {
+        return None;
+    }
+    let lowered = text.to_lowercase();
+    let accented = LETTERS
+        .iter()
+        .find(|(code, _)| code == usual)
+        .is_some_and(|(_, letters)| letters.iter().any(|letter| lowered.contains(*letter)));
+    if loans > 0 || usual_hits > 0 || accented {
+        return Some(usual.clone());
+    }
+    None
+}
+
 pub fn guess(text: &str, preferred: &[String]) -> Option<Guess> {
     let words = fold(text);
     if let Some(language) = script_language(text, preferred) {
@@ -1092,6 +1188,31 @@ pub fn guess(text: &str, preferred: &[String]) -> Option<Guess> {
             words: words.len().max(1),
         });
     }
+    if words.is_empty() {
+        return None;
+    }
+    let generic = guess_generic(text, preferred);
+    let Some(code) = short_tiebreak(text, preferred) else {
+        return generic;
+    };
+    match generic {
+        Some(found) if found.language != "en" => Some(found),
+        Some(found) if found.language == code => Some(found),
+        Some(found) => Some(Guess {
+            language: code,
+            score: 1.0,
+            words: found.words,
+        }),
+        None => Some(Guess {
+            language: code,
+            score: 1.0,
+            words: words.len(),
+        }),
+    }
+}
+
+fn guess_generic(text: &str, preferred: &[String]) -> Option<Guess> {
+    let words = fold(text);
     if words.len() < 2 {
         return None;
     }

@@ -866,6 +866,27 @@ fn draft_choice(active: &str, draft_installed: bool, ram_bytes: u64) -> bool {
     active != "qwen3-0.6b" && draft_installed && ram_bytes >= 16 * 1024 * 1024 * 1024
 }
 
+/// Picks the strongest local writer model this computer can hold while Windows,
+/// dictation and other apps still have room. Ordered by quality.
+fn recommendation_for(ram_bytes: u64) -> &'static str {
+    let gb = ram_bytes / 1_000_000_000;
+    if gb >= 16 {
+        "gemma-writer"
+    } else if gb >= 12 {
+        "qwen3-8b"
+    } else if gb >= 8 {
+        "writer"
+    } else if gb >= 6 {
+        "llama-3.2-3b"
+    } else {
+        "qwen3-0.6b"
+    }
+}
+
+pub fn recommended() -> &'static str {
+    recommendation_for(total_ram())
+}
+
 fn total_ram() -> u64 {
     #[cfg(windows)]
     {
@@ -1101,6 +1122,7 @@ pub fn state() -> serde_json::Value {
                 "note": item.note,
                 "licence": item.licence,
                 "vision": item.projector.is_some(),
+                "recommended": item.id == recommended(),
                 "installed": full,
                 "download": downloading(item.id) && !full,
                 "progress": progress(item.id),
@@ -1123,6 +1145,8 @@ pub fn state() -> serde_json::Value {
         "devices": devices,
         "idle_seconds": idle_seconds(),
         "active": entry.id,
+        "recommended": recommended(),
+        "ram_gb": total_ram() / 1_000_000_000,
         "model": entry.name,
         "runtime": server_binary().is_some(),
         "download": downloading(entry.id) && !done,
@@ -1307,6 +1331,24 @@ mod tests {
         assert!(grammar.contains("quickarray ::="));
         assert!(grammar.contains("\"\\\"click_at\\\"\""));
         assert_eq!(guarded["stream"], true);
+    }
+
+    #[test]
+    fn the_recommendation_fits_the_memory_this_pc_has() {
+        let gb = 1_000_000_000u64;
+        assert_eq!(super::recommendation_for(4 * gb), "qwen3-0.6b");
+        assert_eq!(super::recommendation_for(6 * gb), "llama-3.2-3b");
+        assert_eq!(super::recommendation_for(8 * gb), "writer");
+        assert_eq!(super::recommendation_for(12 * gb), "qwen3-8b");
+        assert_eq!(super::recommendation_for(16 * gb), "gemma-writer");
+        for ram in [4u64, 6, 8, 12, 16] {
+            let entry = super::model(super::recommendation_for(ram * gb)).unwrap();
+            assert!(
+                u64::from(entry.ram_gb) <= ram,
+                "{} does not fit {ram} GB",
+                entry.id
+            );
+        }
     }
 
     #[test]

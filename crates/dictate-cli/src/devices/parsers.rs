@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 
 pub(crate) fn parse_nvidia(text: &str) -> Vec<Accelerator> {

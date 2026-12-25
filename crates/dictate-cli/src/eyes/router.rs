@@ -14,6 +14,76 @@ const MARK_TTL: Duration = Duration::from_secs(300);
 
 static LAST_MARKS: Mutex<Option<(usize, Instant, Vec<vision::Mark>)>> = Mutex::new(None);
 
+const MAX_SKIP_BITS: u32 = 2;
+const OCR_CACHE_MAX: usize = 16;
+
+struct OcrCache {
+    window: usize,
+    hash: u64,
+    origin_x: i32,
+    origin_y: i32,
+    width: u32,
+    height: u32,
+    lines: Vec<vision::OcrLine>,
+}
+
+static OCR_CACHE: Mutex<Vec<OcrCache>> = Mutex::new(Vec::new());
+
+fn cache_hit(entry: &OcrCache, window: usize, hash: u64, capture: &Capture) -> bool {
+    entry.window == window
+        && entry.origin_x == capture.origin_x
+        && entry.origin_y == capture.origin_y
+        && entry.width == capture.width
+        && entry.height == capture.height
+        && super::shot::hamming(entry.hash, hash) <= MAX_SKIP_BITS
+}
+
+fn ocr_cached(window: usize, hash: u64, capture: &Capture) -> Result<Vec<vision::OcrLine>, String> {
+    if let Ok(cache) = OCR_CACHE.lock() {
+        if let Some(hit) = cache
+            .iter()
+            .find(|entry| cache_hit(entry, window, hash, capture))
+        {
+            crate::perf::dhash_skip();
+            return Ok(hit.lines.clone());
+        }
+    }
+    let lines = vision::ocr(capture)?;
+    if let Ok(mut cache) = OCR_CACHE.lock() {
+        cache.retain(|entry| {
+            !(entry.window == window
+                && entry.origin_x == capture.origin_x
+                && entry.origin_y == capture.origin_y
+                && entry.width == capture.width
+                && entry.height == capture.height)
+        });
+        if cache.len() >= OCR_CACHE_MAX {
+            cache.remove(0);
+        }
+        cache.push(OcrCache {
+            window,
+            hash,
+            origin_x: capture.origin_x,
+            origin_y: capture.origin_y,
+            width: capture.width,
+            height: capture.height,
+            lines: lines.clone(),
+        });
+    }
+    Ok(lines)
+}
+
+fn ocr_frame(
+    window: usize,
+    hash: Option<u64>,
+    capture: &Capture,
+) -> Result<Vec<vision::OcrLine>, String> {
+    match hash {
+        Some(hash) => ocr_cached(window, hash, capture),
+        None => vision::ocr(capture),
+    }
+}
+
 fn collect_marks(
     window: usize,
     frame: &Capture,
@@ -85,6 +155,15 @@ fn collect_marks(
     marks
 }
 
+pub(crate) fn clear() {
+    if let Ok(mut slot) = LAST_MARKS.lock() {
+        *slot = None;
+    }
+    if let Ok(mut cache) = OCR_CACHE.lock() {
+        cache.clear();
+    }
+}
+
 pub(crate) fn remember_marks(window: usize, marks: Vec<vision::Mark>) {
     if let Ok(mut slot) = LAST_MARKS.lock() {
         *slot = (!marks.is_empty()).then(|| (window, Instant::now(), marks));
@@ -113,15 +192,22 @@ pub(crate) fn mark_center(window: usize, id: usize) -> Result<(i32, i32), String
 /// speaking: the cached UIA read, one OCR pass on the newest frame and the
 /// local vision server, which loads its model on the first question.
 pub(crate) fn prewarm(window: usize) {
+    if crate::screen::private_window(window) || crate::screen::private_window_near(window) {
+        return;
+    }
     let _ = crate::screen::summary(window);
-    let frames =
-        ring_capture(window, None, None).or_else(|| capture_fallback(window, None, None).ok());
-    if let Some((frame, changed)) = frames {
-        let target = changed.as_ref().unwrap_or(&frame);
-        let _ = vision::ocr(target);
+    let target = match ring_capture(window, None, None) {
+        Some((frame, changed, hash)) => Some((changed.unwrap_or(frame), Some(hash))),
+        None => capture_fallback(window, None, None)
+            .ok()
+            .map(|(frame, changed)| (changed.unwrap_or(frame), None)),
+    };
+    if let Some((frame, hash)) = target {
+        let _ = ocr_frame(window, hash, &frame);
     }
     let state = crate::generate::vision::state();
-    if crate::generate::vision::available()
+    if crate::writer::provider::screen_vision_allowed()
+        && crate::generate::vision::available()
         && state["ready"].as_bool() != Some(true)
         && state["loading"].as_bool() != Some(true)
     {
@@ -133,10 +219,14 @@ pub(crate) fn prewarm(window: usize) {
 /// rectangle in screen pixels, only when the centre lies in the window.
 pub(crate) fn ocr_find(window: usize, wanted: &str) -> Option<Rect> {
     let bounds = crate::screen::window_bounds(window)?;
-    let (frame, changed) =
-        ring_capture(window, None, None).or_else(|| capture_fallback(window, None, None).ok())?;
-    let target = changed.as_ref().unwrap_or(&frame);
-    let lines = vision::ocr(target).ok()?;
+    let (target, hash) = match ring_capture(window, None, None) {
+        Some((frame, changed, hash)) => (changed.unwrap_or(frame), Some(hash)),
+        None => {
+            let (frame, changed) = capture_fallback(window, None, None).ok()?;
+            (changed.unwrap_or(frame), None)
+        }
+    };
+    let lines = ocr_frame(window, hash, &target).ok()?;
     let rect = find_ocr_rect(&lines, wanted)?;
     let cx = rect.x + rect.width / 2;
     let cy = rect.y + rect.height / 2;
@@ -195,17 +285,23 @@ pub(crate) fn inspect(
     seconds_ago: Option<f64>,
     keep_going: &dyn Fn() -> bool,
 ) -> Result<String, String> {
+    if crate::screen::private_window(window) || crate::screen::private_window_near(window) {
+        return Err(crate::screen::PRIVATE_APP.to_string());
+    }
     if uia_question(question) {
         if let Ok(screen) = crate::screen::read(window) {
             return Ok(crate::screen::describe(&screen));
         }
     }
-    let (frame, changed) = match ring_capture(window, region, seconds_ago) {
-        Some(pair) => pair,
-        None => capture_fallback(window, region, seconds_ago)?,
+    let (frame, changed, hash) = match ring_capture(window, region, seconds_ago) {
+        Some((frame, changed, hash)) => (frame, changed, Some(hash)),
+        None => {
+            let (frame, changed) = capture_fallback(window, region, seconds_ago)?;
+            (frame, changed, None)
+        }
     };
-    let ocr_frame = changed.as_ref().unwrap_or(&frame);
-    let lines = vision::ocr(ocr_frame);
+    let target = changed.as_ref().unwrap_or(&frame);
+    let lines = ocr_frame(window, hash, target);
     if prefers_text(question) {
         if let Ok(lines) = &lines {
             if !lines.is_empty() {
@@ -213,9 +309,10 @@ pub(crate) fn inspect(
             }
         }
     }
-    let local = crate::generate::vision::available();
+    // An explicit vision "off" must skip both the writing AI and the local helper.
     let provider_vision = crate::writer::provider::capabilities().supports_vision;
-    if local || provider_vision {
+    let local = provider_vision && crate::generate::vision::available();
+    if provider_vision {
         let marks = collect_marks(window, &frame, lines.as_ref().ok().map(Vec::as_slice));
         let marked = vision::annotate(&frame, &marks).unwrap_or_else(|_| frame.clone());
         remember_marks(window, marks.clone());
@@ -287,13 +384,14 @@ fn ring_capture(
     window: usize,
     region: Option<Rect>,
     seconds_ago: Option<f64>,
-) -> Option<(Capture, Option<Capture>)> {
+) -> Option<(Capture, Option<Capture>, u64)> {
     let shot = pick_shot(window, seconds_ago)?;
+    let hash = shot.hash;
     let full = vision::capture_from_jpeg(shot.full.as_ref().clone(), 0, 0, shot.width, shot.height)
         .ok()?;
     if let Some(rect) = region {
         let cropped = full.crop_to(rect.x, rect.y, rect.width, rect.height).ok()?;
-        return Some((cropped, None));
+        return Some((cropped, None, hash));
     }
     let changed = shot.crops.first().and_then(|crop| {
         vision::capture_from_jpeg(
@@ -305,7 +403,7 @@ fn ring_capture(
         )
         .ok()
     });
-    Some((full, changed))
+    Some((full, changed, hash))
 }
 
 fn pick_shot(window: usize, seconds_ago: Option<f64>) -> Option<Arc<Shot>> {
@@ -467,6 +565,7 @@ mod tests {
             window,
             width: 100,
             height: 100,
+            hash: 0,
             dirty: Vec::new(),
             crops: Vec::new(),
             full: Arc::new(Vec::new()),
@@ -582,5 +681,47 @@ mod tests {
         assert!(find_ocr_rect(&lines, "sav").is_none());
         assert!(find_ocr_rect(&lines, "save pdf").is_some());
         assert!(find_ocr_rect(&[], "save").is_none());
+    }
+
+    #[test]
+    fn near_identical_frames_reuse_cached_ocr_lines() {
+        let capture = Capture {
+            origin_x: 0,
+            origin_y: 0,
+            full_width: 100,
+            full_height: 80,
+            width: 100,
+            height: 80,
+            jpeg: Vec::new(),
+        };
+        let entry = OcrCache {
+            window: 5,
+            hash: 0b1010_1010,
+            origin_x: 0,
+            origin_y: 0,
+            width: 100,
+            height: 80,
+            lines: vec![vision::OcrLine {
+                text: "Export complete".to_string(),
+                x: 1,
+                y: 2,
+                width: 30,
+                height: 10,
+            }],
+        };
+        assert!(cache_hit(&entry, 5, 0b1010_1010, &capture));
+        assert!(cache_hit(&entry, 5, 0b1010_1000, &capture));
+        assert!(!cache_hit(&entry, 5, 0b1010_0001, &capture));
+        assert!(!cache_hit(&entry, 6, 0b1010_1010, &capture));
+        let moved = Capture {
+            origin_x: 3,
+            origin_y: 0,
+            full_width: 100,
+            full_height: 80,
+            width: 100,
+            height: 80,
+            jpeg: Vec::new(),
+        };
+        assert!(!cache_hit(&entry, 5, 0b1010_1010, &moved));
     }
 }

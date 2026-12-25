@@ -16,6 +16,35 @@ pub(crate) fn route(
 ) -> Option<Result<Flow, String>> {
     match (method, path) {
         ("GET", "/health") => Some(health(stream, session, uptime)),
+        ("GET", "/health/perf") => {
+            if !authorised(headers, token) {
+                return Some(
+                    respond_json(stream, "401 Unauthorized", &error_json("wrong token"))
+                        .map(|()| Flow::Serve),
+                );
+            }
+            Some(
+                respond_json(stream, "200 OK", &crate::perf::snapshot().to_string())
+                    .map(|()| Flow::Serve),
+            )
+        }
+        ("GET", "/egress") => {
+            if !authorised(headers, token) {
+                return Some(
+                    respond_json(stream, "401 Unauthorized", &error_json("wrong token"))
+                        .map(|()| Flow::Serve),
+                );
+            }
+            let config = crate::config::load();
+            Some(
+                respond_json(
+                    stream,
+                    "200 OK",
+                    &crate::doctor::egress_json(&config).to_string(),
+                )
+                .map(|()| Flow::Serve),
+            )
+        }
         ("GET", "/eyes") => {
             if !authorised(headers, token) {
                 return Some(
@@ -52,34 +81,14 @@ pub(crate) fn route(
                 .map(|_| Flow::Serve),
             )
         }
-        ("GET", "/voice/state") => {
+        ("POST", "/eyes/clear") => {
             if !authorised(headers, token) {
                 return Some(
                     respond_json(stream, "401 Unauthorized", &error_json("wrong token"))
                         .map(|()| Flow::Serve),
                 );
             }
-            let speaking = crate::voice::is_speaking();
-            if !speaking {
-                crate::voice::warm();
-            }
-            Some(
-                respond_json(
-                    stream,
-                    "200 OK",
-                    &serde_json::json!({ "speaking": speaking }).to_string(),
-                )
-                .map(|()| Flow::Serve),
-            )
-        }
-        ("POST", "/voice/stop") => {
-            if !authorised(headers, token) {
-                return Some(
-                    respond_json(stream, "401 Unauthorized", &error_json("wrong token"))
-                        .map(|()| Flow::Serve),
-                );
-            }
-            crate::voice::stop();
+            crate::eyes::forget();
             Some(respond_json(stream, "200 OK", "{\"ok\":true}").map(|()| Flow::Serve))
         }
         ("GET", "/eyes/vision") => {

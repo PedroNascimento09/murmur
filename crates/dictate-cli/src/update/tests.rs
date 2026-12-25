@@ -235,6 +235,7 @@ pub(crate) fn the_notes_of_the_release_on_disk_are_owed_once() {
         notes_url: String::new(),
         archive_url: None,
         checksum_url: None,
+        signature_url: None,
     };
     assert!(whats_new("0.9.9", &latest, ""));
     assert!(whats_new("0.9.9", &latest, "0.9.8"));
@@ -249,6 +250,7 @@ pub(crate) fn the_notes_of_the_release_on_disk_are_owed_once() {
         notes_url: String::new(),
         archive_url: None,
         checksum_url: None,
+        signature_url: None,
     };
     assert!(!whats_new("0.9.9", &quiet, ""));
 }
@@ -275,6 +277,49 @@ pub(crate) fn a_missing_build_is_reported() {
         notes_url: String::new(),
         archive_url: None,
         checksum_url: None,
+        signature_url: None,
     };
     assert!(install(&latest).is_err());
+}
+
+#[test]
+pub(crate) fn a_signed_checksum_file_verifies_and_a_changed_one_does_not() {
+    let sums = "murmur-update-test\n";
+    let signature =
+        "Xc39kpG9peTzuWhDDA19fI7Q6Q9B7MDYg37VbedVEvVS0dZP/SJuv9076kRd4CvgfBl64IkVPUkdTCaXTJ2+BQ==";
+    assert!(verify_signature(sums, signature).is_ok());
+    assert!(verify_signature(sums, &format!("{signature}\n")).is_ok());
+    assert!(verify_signature("murmur-update-tests\n", signature).is_err());
+    assert!(verify_signature(sums, "not base64!").is_err());
+    assert!(verify_signature(sums, "").is_err());
+}
+
+#[test]
+pub(crate) fn a_release_without_a_signature_is_refused_before_any_download() {
+    let latest = Latest {
+        version: "0.9.9".to_string(),
+        notes: String::new(),
+        notes_url: String::new(),
+        archive_url: Some("https://example.com/dictate-windows.zip".to_string()),
+        checksum_url: Some("https://example.com/SHA256SUMS.txt".to_string()),
+        signature_url: None,
+    };
+    assert!(install(&latest).is_err());
+}
+
+#[test]
+pub(crate) fn the_release_feed_picks_up_the_checksum_signature_asset() {
+    let document = serde_json::json!({
+        "tag_name": "v0.9.9",
+        "assets": [
+            {"name": "dictate-windows.zip", "browser_download_url": "https://example.com/dictate-windows.zip"},
+            {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.com/SHA256SUMS.txt"},
+            {"name": "SHA256SUMS.txt.ed25519", "browser_download_url": "https://example.com/SHA256SUMS.txt.ed25519"}
+        ]
+    });
+    let latest = super::release::release(&document).unwrap();
+    assert_eq!(
+        latest.signature_url.as_deref(),
+        Some("https://example.com/SHA256SUMS.txt.ed25519")
+    );
 }

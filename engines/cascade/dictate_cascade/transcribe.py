@@ -3,6 +3,25 @@ import uuid
 from .engine import *
 from .vad import energy_span
 
+HOTWORDS_LIMIT = 32
+HOTWORD_CHARS = 48
+
+
+def hotwords_from(profile: dict) -> str:
+    """Short correct terms from the vocabulary, as faster-whisper hotwords."""
+    if not isinstance(profile, dict):
+        return ""
+    terms: list[str] = []
+    for kind in ("terms", "abbreviations"):
+        pairs = profile.get(kind)
+        if not isinstance(pairs, dict):
+            continue
+        for right in pairs.values():
+            clean = " ".join(str(right).split())
+            if clean and len(clean) <= HOTWORD_CHARS and clean not in terms:
+                terms.append(clean)
+    return ", ".join(terms[:HOTWORDS_LIMIT])
+
 
 class TranscribeMixin:
     def _transcribe(self, samples, language: str | None = None) -> str:
@@ -34,6 +53,14 @@ class TranscribeMixin:
             item["end"] = round(float(item.get("end", 0.0)) + offset, 3)
             shifted.append(item)
         return text, shifted
+
+    def _hotwords(self) -> str:
+        try:
+            from . import vocabulary
+
+            return hotwords_from(vocabulary.load())
+        except Exception:
+            return ""
 
     def _transcribe_timed(
         self, samples, language: str | None = None, trim: str = "full"
@@ -116,6 +143,9 @@ class TranscribeMixin:
             }
             if code:
                 whisper_options["language"] = code
+            hotwords = self._hotwords()
+            if hotwords:
+                whisper_options["hotwords"] = hotwords
             segments, _ = model.transcribe(
                 np.asarray(samples, dtype="float32"), **whisper_options
             )

@@ -12,6 +12,7 @@ mod language;
 pub use language::{partner_language, system_language};
 
 use crate::shortcut::HANDS_FREE as DEFAULT_HANDS_FREE;
+use crate::shortcut::PANIC_STOP as DEFAULT_PANIC_STOP;
 use crate::shortcut::{
     COMMAND as DEFAULT_COMMAND, DEFAULT as DEFAULT_SHORTCUT, UNDO as DEFAULT_UNDO,
 };
@@ -30,6 +31,7 @@ pub struct Config {
     pub command: String,
     pub copy_shortcut: String,
     pub undo: String,
+    pub panic_stop_shortcut: String,
     pub name: String,
     /// Works out the language of every dictation instead of trusting `from`.
     #[serde(default)]
@@ -166,6 +168,19 @@ pub struct Config {
     /// click, type, open or run anything, like Skydive guide mode.
     #[serde(default)]
     pub guide_mode: bool,
+    /// Dry run: Murmur plans and answers, but no action runs. Nothing is
+    /// clicked, typed, opened or run, like Freefall dry-run mode.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// How Murmur acts: `dry_run`, `guide`, `background` or `drive`. One
+    /// choice, so the person never sets two blocking switches at once.
+    /// Setting it also sets `dry_run`, `guide_mode` and `silent_actions`.
+    #[serde(default = "default_agent_mode")]
+    pub agent_mode: String,
+    /// The person said their screen and voice may go to the cloud AI in
+    /// Frontier mode. Frontier mode stays off until this is true.
+    #[serde(default)]
+    pub frontier_consent: bool,
     /// Extra rules the person writes for the writer and Murmur, for example
     /// which app to prefer. Empty adds nothing to the prompt.
     #[serde(default)]
@@ -177,32 +192,62 @@ pub struct Config {
     /// Seconds an on-screen annotation stays before it fades out, 2 to 60.
     #[serde(default = "default_annotation_seconds")]
     pub annotation_seconds: u32,
+    /// Screen vision model id the person picked in the app. Empty uses the
+    /// recommended model for this computer when it is installed.
+    #[serde(default)]
+    pub vision_model: String,
     /// Murmur may show a short help note when a window shows an error or opens
     /// again; off keeps the screen quiet.
     #[serde(default = "default_enabled")]
     pub show_tips: bool,
-    /// Keeps the last four frames of the front window in memory, so screen
+    /// Keeps the last four frames of the display in front in memory, so screen
     /// questions can look back. Off captures the screen only for a question.
     #[serde(default = "default_enabled")]
     pub screen_memory: bool,
+    /// The person agreed that Murmur may keep a short screen memory. Screen
+    /// memory stays off until this is true.
+    #[serde(default)]
+    pub screen_memory_consent: bool,
     /// `deliberate` glides slowly so each move is easy to follow; `normal`
     /// glides visibly to each click; `fast` moves it in the shortest time
     /// that still reaches hover targets.
     #[serde(default)]
     pub cursor_speed: String,
+    /// `normal` pauses a running task when the pointer moves. `assistive`
+    /// ignores pointer drift, for head trackers, gamepads and other assistive
+    /// pointers; a click or a key still pauses the task.
+    #[serde(default)]
+    pub pointer_tolerance: String,
     /// Uses UI Automation patterns to act on controls without moving the
     /// pointer or taking focus from the window in front.
     #[serde(default)]
     pub silent_actions: bool,
-    /// Reads short Murmur replies aloud with the local Windows speech engine.
+    /// Focuses the named window while the person is still speaking. Off
+    /// keeps early speech to preparing only; nothing moves until the
+    /// sentence ends.
     #[serde(default)]
-    pub voice_replies: bool,
+    pub early_focus: bool,
+    /// Refuses voice orders while a call app is in front, since a call can
+    /// carry another voice. Stop and pause always work. On by default.
+    #[serde(default = "default_enabled")]
+    pub call_mute: bool,
+    /// Short quiet tones for listening start, action done and pause.
+    #[serde(default)]
+    pub ui_sounds: bool,
     pub manage_memory: bool,
     /// Per-process tone rules, keyed by the process name in lower case, for
     /// example `outlook.exe` -> `formal`; empty or `off` turns the rule off.
     #[serde(default)]
     pub app_styles: BTreeMap<String, String>,
-    pub policies: BTreeMap<String, u32>,
+    /// Per-process extra instructions for AI Writer and Murmur, keyed by the
+    /// process name in lower case, for example `notepad.exe`. They are added
+    /// to the global instructions when that app is in front.
+    #[serde(default)]
+    pub app_instructions: BTreeMap<String, String>,
+    /// Apps Murmur never captures or reads, by process name such as
+    /// `notepad` or `chrome.exe`. They behave like password manager windows.
+    #[serde(default)]
+    pub excluded_apps: Vec<String>,
     pub models_dir: String,
     pub intelligence: Intelligence,
 }
@@ -274,6 +319,7 @@ impl Default for Config {
             command: DEFAULT_COMMAND.to_string(),
             copy_shortcut: String::new(),
             undo: DEFAULT_UNDO.to_string(),
+            panic_stop_shortcut: DEFAULT_PANIC_STOP.to_string(),
             name: String::new(),
             auto_language: false,
             languages: Vec::new(),
@@ -320,22 +366,35 @@ impl Default for Config {
             writer_actions: false,
             skydive_mode: false,
             guide_mode: false,
+            dry_run: false,
+            agent_mode: default_agent_mode(),
+            frontier_consent: false,
             writer_instructions: String::new(),
             writer: false,
             writer_review: false,
             annotation_seconds: default_annotation_seconds(),
+            vision_model: String::new(),
             show_tips: true,
             screen_memory: true,
+            screen_memory_consent: false,
             cursor_speed: "normal".to_string(),
+            pointer_tolerance: "normal".to_string(),
             silent_actions: false,
-            voice_replies: false,
+            early_focus: false,
+            call_mute: true,
+            ui_sounds: false,
             manage_memory: true,
             app_styles: BTreeMap::new(),
-            policies: BTreeMap::new(),
+            app_instructions: BTreeMap::new(),
+            excluded_apps: Vec::new(),
             models_dir: String::new(),
             intelligence: Intelligence::default(),
         }
     }
+}
+
+fn default_agent_mode() -> String {
+    "drive".to_string()
 }
 
 fn default_chunk() -> u32 {
@@ -363,6 +422,26 @@ fn default_vad() -> String {
 }
 
 impl Config {
+    pub fn screen_memory_on(&self) -> bool {
+        self.screen_memory && self.screen_memory_consent
+    }
+
+    /// True when `process` is one of the apps the person excluded from
+    /// capture, whatever case or `.exe` ending the entry uses.
+    pub fn is_excluded(&self, process: &str) -> bool {
+        fn key(value: &str) -> String {
+            let key = value
+                .trim()
+                .rsplit(['\\', '/'])
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            key.strip_suffix(".exe").unwrap_or(&key).to_string()
+        }
+        let wanted = key(process);
+        !wanted.is_empty() && self.excluded_apps.iter().any(|app| key(app) == wanted)
+    }
+
     /// The languages a guess may pick, in the order that breaks a tie. An
     /// empty list follows the spoken language in use.
     pub fn preferred_languages(&self) -> Vec<String> {
@@ -401,6 +480,37 @@ pub fn check_device(value: &str) -> Result<String, String> {
 
 fn default_enabled() -> bool {
     true
+}
+
+/// The one choice the person sees for how Murmur acts. It is stored as the
+/// three older switches so existing config files keep their meaning.
+impl Config {
+    pub fn agent_mode(&self) -> &'static str {
+        if self.dry_run {
+            "dry_run"
+        } else if self.guide_mode {
+            "guide"
+        } else if self.silent_actions {
+            "background"
+        } else {
+            "drive"
+        }
+    }
+
+    pub fn set_agent_mode(&mut self, mode: &str) -> Result<(), String> {
+        match mode {
+            "dry_run" | "guide" | "background" | "drive" => {
+                self.dry_run = mode == "dry_run";
+                self.guide_mode = mode == "guide";
+                self.silent_actions = mode == "background";
+                self.agent_mode = mode.to_string();
+                Ok(())
+            }
+            other => Err(format!(
+                "{other} is not a Murmur mode; pick dry_run, guide, background or drive"
+            )),
+        }
+    }
 }
 
 /// A copy of Dictate carried on a stick: a file named `dictate.portable` beside the
@@ -538,6 +648,10 @@ pub fn load() -> Config {
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default();
+    config.agent_mode = config.agent_mode().to_string();
+    if config.skydive_mode && !config.frontier_consent {
+        config.skydive_mode = false;
+    }
     let mut migrate = false;
     for field in SECRET_FIELDS {
         match crate::secrets::get(&secret_name(field)) {

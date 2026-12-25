@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 
 const ORDINALS_EN: [&str; 5] = ["first", "second", "third", "fourth", "fifth"];

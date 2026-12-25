@@ -212,7 +212,7 @@ fn engine() -> Result<Command, String> {
     let directory = std::path::absolute(&configured).unwrap_or(configured);
     if !directory.join("dictate_cascade").is_dir() {
         return Err(format!(
-            "cannot find {}; these settings need the engine beside Dictate",
+            "cannot find {}; these settings need the engine beside Murmur",
             directory.display()
         ));
     }

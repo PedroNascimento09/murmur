@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const GOAL_LIMIT: usize = 500;
 const RULE_LIMIT: usize = 240;
@@ -19,6 +20,7 @@ const MEMORY_STEPS_CHARS: usize = 300;
 const MEMORY_DONE_CHARS: usize = 220;
 const MEMORY_CHECKPOINT_CHARS: usize = 160;
 const MEMORY_ACTIONS_CHARS: usize = 220;
+const HISTORY_MAX: usize = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -41,6 +43,8 @@ pub enum StepStatus {
 pub struct Step {
     pub text: String,
     pub status: StepStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +73,19 @@ pub struct TaskState {
     pub action_log: Vec<ActionLog>,
     pub session_rules: Vec<SessionRule>,
     pub checkpoint: Option<Checkpoint>,
+    #[serde(default)]
+    pub started_at: u64,
+    #[serde(default)]
+    pub finished_at: Option<u64>,
+    #[serde(default)]
+    last_action_at: u64,
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or_default()
 }
 
 fn clip(text: &str, limit: usize) -> String {
@@ -90,6 +107,9 @@ impl TaskState {
             action_log: Vec::new(),
             session_rules: Vec::new(),
             checkpoint: None,
+            started_at: now(),
+            finished_at: None,
+            last_action_at: 0,
         }
     }
 
@@ -120,17 +140,19 @@ impl TaskState {
             return false;
         }
         self.status = Status::Running;
+        self.finished_at = None;
         true
     }
 
-    pub fn stop(&mut self) -> bool {
+    pub fn stop_with(&mut self, note: &str) -> bool {
         if !self.is_active() {
             return false;
         }
         self.status = Status::Stopped;
+        self.finished_at = Some(now());
         self.checkpoint = Some(Checkpoint {
             step: self.position(),
-            note: "Stopped.".to_string(),
+            note: clip(note, ACTION_FIELD_LIMIT),
         });
         true
     }
@@ -140,6 +162,7 @@ impl TaskState {
             return false;
         }
         self.status = Status::Completed;
+        self.finished_at = Some(now());
         self.checkpoint = Some(Checkpoint {
             step: self.position(),
             note: "Completed.".to_string(),
@@ -186,6 +209,7 @@ impl TaskState {
             self.steps.push(Step {
                 text,
                 status: StepStatus::Pending,
+                seconds: None,
             });
             added += 1;
         }
@@ -200,9 +224,17 @@ impl TaskState {
     }
 
     pub fn log_action(&mut self, target: &str, action: &str, result: &str, ok: bool) {
-        let target = clip(target, ACTION_FIELD_LIMIT);
+        let at = now();
+        let base = if self.last_action_at == 0 {
+            self.started_at
+        } else {
+            self.last_action_at
+        };
+        let seconds = at.saturating_sub(base);
+        self.last_action_at = at;
+        let target = clip(&crate::secure::redact_log(target), ACTION_FIELD_LIMIT);
         let action = clip(action, ACTION_FIELD_LIMIT);
-        let result = clip(result, ACTION_FIELD_LIMIT);
+        let result = clip(&crate::secure::redact_log(result), ACTION_FIELD_LIMIT);
         self.action_log.push(ActionLog {
             target: target.clone(),
             action: action.clone(),
@@ -221,6 +253,7 @@ impl TaskState {
                     .any(|word| seen.contains(word))
         }) {
             step.status = status;
+            step.seconds = Some(seconds);
         } else if self
             .steps
             .iter()
@@ -236,6 +269,7 @@ impl TaskState {
             self.steps.push(Step {
                 text: label,
                 status,
+                seconds: Some(seconds),
             });
         }
         let note = if target.is_empty() {
@@ -404,15 +438,7 @@ impl TaskState {
     }
 
     pub fn save_to(&self, path: &Path) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
-        let body = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
-        let mut tmp = path.as_os_str().to_os_string();
-        tmp.push(".tmp");
-        let tmp = PathBuf::from(tmp);
-        std::fs::write(&tmp, body).map_err(|error| error.to_string())?;
-        std::fs::rename(&tmp, path).map_err(|error| error.to_string())
+        write_json(path, self)
     }
 
     pub fn load_from(path: &Path) -> Option<Self> {
@@ -433,6 +459,62 @@ pub fn path() -> PathBuf {
         }
     }
     crate::config::data_root().join("task.json")
+}
+
+fn history_path() -> PathBuf {
+    path().with_file_name("task_history.json")
+}
+
+fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    let body = serde_json::to_vec_pretty(value).map_err(|error| error.to_string())?;
+    let mut tmp = path.as_os_str().to_os_string();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, body).map_err(|error| error.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|error| error.to_string())
+}
+
+fn archive(state: &TaskState) {
+    if state.finished_at.is_none() {
+        return;
+    }
+    let mut copy = state.clone();
+    copy.goal = clip(&crate::secure::redact_log(&state.goal), GOAL_LIMIT);
+    for step in &mut copy.steps {
+        step.text = clip(&crate::secure::redact_log(&step.text), STEP_LIMIT);
+    }
+    for rule in &mut copy.session_rules {
+        rule.text = clip(&crate::secure::redact_log(&rule.text), RULE_LIMIT);
+    }
+    if let Some(checkpoint) = &mut copy.checkpoint {
+        checkpoint.note = clip(
+            &crate::secure::redact_log(&checkpoint.note),
+            ACTION_FIELD_LIMIT,
+        );
+    }
+    let mut list = history();
+    if list.iter().any(|entry| {
+        entry.started_at == copy.started_at
+            && entry.finished_at == copy.finished_at
+            && entry.goal == copy.goal
+    }) {
+        return;
+    }
+    list.insert(0, copy);
+    list.truncate(HISTORY_MAX);
+    let _ = write_json(&history_path(), &list);
+}
+
+pub fn history() -> Vec<TaskState> {
+    let mut list: Vec<TaskState> = std::fs::read(history_path())
+        .ok()
+        .and_then(|body| serde_json::from_slice(&body).ok())
+        .unwrap_or_default();
+    list.truncate(HISTORY_MAX);
+    list
 }
 
 #[cfg(test)]
@@ -474,7 +556,15 @@ pub fn forget() {
     let _ = std::fs::remove_file(path());
 }
 
+pub(crate) fn forget_in(task_path: &Path) {
+    let _ = std::fs::remove_file(task_path);
+    let _ = std::fs::remove_file(task_path.with_file_name("task_history.json"));
+}
+
 pub fn begin(goal: &str) -> TaskState {
+    if let Some(previous) = current() {
+        archive(&previous);
+    }
     let state = TaskState::new(goal);
     let _ = state.save();
     replace(state.clone());
@@ -487,7 +577,11 @@ pub fn update<R>(change: impl FnOnce(&mut TaskState) -> R) -> Option<R> {
         *slot = TaskState::load_from(&path());
     }
     let state = slot.as_mut()?;
+    let was_finished = state.finished_at.is_some();
     let result = change(state);
+    if !was_finished && state.finished_at.is_some() {
+        archive(state);
+    }
     let _ = state.save();
     Some(result)
 }
@@ -671,6 +765,18 @@ mod tests {
     }
 
     #[test]
+    fn task_timing_records_the_start_and_finish() {
+        let mut state = memory_state();
+        assert!(state.started_at > 0);
+        assert_eq!(state.finished_at, None);
+        assert!(state.pause());
+        assert_eq!(state.finished_at, None);
+        assert!(state.resume());
+        assert!(state.complete());
+        assert!(state.finished_at.is_some_and(|at| at >= state.started_at));
+    }
+
+    #[test]
     fn session_rules_are_trimmed_deduplicated_and_kept() {
         let mut state = memory_state();
         assert!(state.add_rule("  use  grey  instead of blue "));
@@ -773,7 +879,7 @@ mod tests {
         assert_eq!(state.position(), 1);
         let memory = state.memory(600);
         assert!(memory.contains("failed"));
-        state.stop();
+        state.stop_with("Stopped.");
         assert_eq!(state.status, Status::Stopped);
         assert!(!state.resume());
     }
@@ -791,6 +897,57 @@ mod tests {
         let loaded = TaskState::load_from(&file).expect("load");
         assert_eq!(loaded, state);
         assert!(!dir.join("task.json.tmp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finished_tasks_go_into_the_history_with_step_times() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let dir = std::env::temp_dir().join(format!("murmur-task-history-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        test_path(Some(dir.join("task.json")));
+        let mut state = memory_state();
+        state.log_action("Settings", "click_control", "Pressed Save", true);
+        assert!(state.steps[0].seconds.is_some());
+        assert!(state.steps[1].seconds.is_none());
+        replace(state);
+        assert!(set_status(|state| state.complete()));
+        let list = history();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].goal, "Set the background to grey and save");
+        assert!(list[0].finished_at.is_some());
+        assert!(list[0].steps[0].seconds.is_some());
+        replace(TaskState::new("Open Notepad"));
+        assert!(set_status(|state| state.stop_with("Stopped.")));
+        let list = history();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].goal, "Open Notepad");
+        assert!(list[0].steps.iter().all(|step| step.seconds.is_none()));
+        begin("Third task");
+        assert_eq!(history().len(), 2);
+        assert!(!dir.join("task_history.json.tmp").exists());
+        forget();
+        test_path(None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stop_keeps_its_reason_in_the_history() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let dir = std::env::temp_dir().join(format!("murmur-task-stop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        test_path(Some(dir.join("task.json")));
+        replace(TaskState::new("Delete the draft"));
+        assert!(set_status(|state| state.stop_with("Stopped by you.")));
+        let list = history();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].status, Status::Stopped);
+        assert!(list[0]
+            .checkpoint
+            .as_ref()
+            .is_some_and(|checkpoint| checkpoint.note == "Stopped by you."));
+        forget();
+        test_path(None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use std::ffi::c_void;
 
 pub type Window = *mut c_void;
@@ -254,6 +255,9 @@ extern "system" {
     pub fn SetCursorPos(x: i32, y: i32) -> i32;
     pub fn GetCursorPos(point: *mut Point) -> i32;
     pub fn GetSystemMetrics(index: i32) -> i32;
+    pub fn WindowFromPoint(point: Point) -> Window;
+    pub fn GetAncestor(window: Window, flags: u32) -> Window;
+    pub fn GetWindowTextW(window: Window, buffer: *mut u16, max: i32) -> i32;
 }
 
 #[link(name = "dwmapi")]

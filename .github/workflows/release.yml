@@ -86,6 +86,12 @@ jobs:
           test -n "$installer"
           signtool sign /fd SHA256 /f "$pfx" /p "$WINDOWS_PFX_PASSWORD" /tr http://timestamp.digicert.com /td SHA256 "$installer"
 
+      - name: Build software bill of materials
+        shell: bash
+        run: |
+          mkdir -p release
+          python scripts/sbom.py Cargo.lock engines/cascade/requirements.txt release/sbom.cdx.json
+
       - name: Package release assets
         shell: bash
         run: |
@@ -98,6 +104,23 @@ jobs:
           test -s release/SHA256SUMS.txt
           cd release
           sha256sum -c SHA256SUMS.txt
+
+      - name: Sign checksums with the Murmur update key
+        shell: bash
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "::error::The UPDATE_SIGNING_KEY repository secret is missing. Add the Ed25519 private key before releasing."
+            exit 1
+          fi
+          key="$RUNNER_TEMP/murmur-update-key.pem"
+          (umask 077 && printf '%s' "$UPDATE_SIGNING_KEY" > "$key")
+          openssl pkeyutl -sign -rawin -inkey "$key" -in release/SHA256SUMS.txt -out "$RUNNER_TEMP/update.sig"
+          base64 -w0 "$RUNNER_TEMP/update.sig" > release/SHA256SUMS.txt.ed25519
+          rm -f "$key" "$RUNNER_TEMP/update.sig"
+          test -s release/SHA256SUMS.txt.ed25519
 
       - name: Sign checksums with Sigstore
         uses: sigstore/cosign-installer@v3
@@ -127,6 +150,8 @@ jobs:
             release/Murmur-Windows-Setup.exe \
             release/dictate-windows.zip \
             release/SHA256SUMS.txt \
+            release/SHA256SUMS.txt.ed25519 \
+            release/sbom.cdx.json \
             release/SHA256SUMS.txt.sig \
             release/SHA256SUMS.txt.pem \
             --title "$GITHUB_REF_NAME" \

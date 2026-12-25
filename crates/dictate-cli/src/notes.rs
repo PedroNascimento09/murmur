@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -9,8 +10,12 @@ pub struct Note {
     pub at: u64,
 }
 
-fn path() -> std::path::PathBuf {
-    crate::config::data_root().join("notes.json")
+fn path_in(root: &Path) -> PathBuf {
+    root.join("notes.json")
+}
+
+fn path() -> PathBuf {
+    path_in(&crate::config::data_root())
 }
 
 fn now() -> u64 {
@@ -29,13 +34,17 @@ pub fn list() -> Vec<Note> {
     notes
 }
 
-fn write(notes: &[Note]) -> Result<(), String> {
-    let file = path();
+fn write_in(root: &Path, notes: &[Note]) -> Result<(), String> {
+    let file = path_in(root);
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
     }
     let text = serde_json::to_string_pretty(notes).map_err(|error| error.to_string())?;
     fs::write(&file, text).map_err(|error| format!("{}: {error}", file.display()))
+}
+
+fn write(notes: &[Note]) -> Result<(), String> {
+    write_in(&crate::config::data_root(), notes)
 }
 
 pub fn add(text: &str) -> Result<Note, String> {
@@ -81,8 +90,12 @@ pub fn remove(id: &str) -> Result<(), String> {
     write(&notes)
 }
 
+pub(crate) fn clear_in(root: &Path) -> Result<(), String> {
+    write_in(root, &[])
+}
+
 pub fn clear() -> Result<(), String> {
-    write(&[])
+    clear_in(&crate::config::data_root())
 }
 
 pub fn as_json() -> String {

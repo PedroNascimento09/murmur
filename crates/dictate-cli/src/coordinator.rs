@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use std::cell::RefCell;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
@@ -179,6 +178,15 @@ pub(crate) struct Status {
 }
 
 static STEP: Mutex<Option<String>> = Mutex::new(None);
+static ACTIVE_EVENTS: Mutex<Option<EventSender>> = Mutex::new(None);
+
+pub(crate) fn annotate(scene: serde_json::Value) {
+    if let Ok(slot) = ACTIVE_EVENTS.lock() {
+        if let Some(sender) = slot.as_ref() {
+            let _ = sender.send(AgentEvent::Annotation(scene));
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 enum UserInput {
@@ -334,20 +342,22 @@ trait Backend: Send {
         request: &str,
     ) -> Context;
     fn chat(
-        &mut self,
+        &self,
         system: &str,
         turns: &[(&str, &str)],
         keep: &dyn Fn() -> bool,
         emit: &mut dyn FnMut(&str),
     ) -> Result<String, String>;
     fn chat_json(
-        &mut self,
+        &self,
         system: &str,
         turns: &[(&str, &str)],
         keep: &dyn Fn() -> bool,
         emit: &mut dyn FnMut(&str),
     ) -> Result<String, String>;
-    fn execute(&mut self, call: &Call, state: &mut RunState, keep: &dyn Fn() -> bool) -> Outcome;
+    /// Takes `&self` so a tool can run from the model's emit callback while
+    /// the reply is still streaming.
+    fn execute(&self, call: &Call, state: &mut RunState, keep: &dyn Fn() -> bool) -> Outcome;
     fn confirm(&mut self) -> Result<String, String>;
     fn decline(&mut self) -> String;
 }
@@ -364,15 +374,18 @@ impl Backend for LiveBackend {
         window: Option<usize>,
         request: &str,
     ) -> Context {
-        if resuming {
+        let started = Instant::now();
+        let context = if resuming {
             crate::writer::collect_resume(app.to_string(), request)
         } else {
             crate::writer::collect(app.to_string(), window, request)
-        }
+        };
+        crate::perf::record("context_ms", started.elapsed().as_millis() as u64);
+        context
     }
 
     fn chat(
-        &mut self,
+        &self,
         system: &str,
         turns: &[(&str, &str)],
         keep: &dyn Fn() -> bool,
@@ -382,7 +395,7 @@ impl Backend for LiveBackend {
     }
 
     fn chat_json(
-        &mut self,
+        &self,
         system: &str,
         turns: &[(&str, &str)],
         keep: &dyn Fn() -> bool,
@@ -391,7 +404,7 @@ impl Backend for LiveBackend {
         crate::writer::provider::chat_json(system, turns, keep, emit)
     }
 
-    fn execute(&mut self, call: &Call, state: &mut RunState, _keep: &dyn Fn() -> bool) -> Outcome {
+    fn execute(&self, call: &Call, state: &mut RunState, _keep: &dyn Fn() -> bool) -> Outcome {
         self.hands.tool(call, state)
     }
 
@@ -807,7 +820,7 @@ impl Coordinator {
     }
 
     fn stop_task() -> serde_json::Value {
-        crate::task::set_status(|state| state.stop());
+        crate::task::set_status(|state| state.stop_with("Stopped by you."));
         task_state_json()
     }
 
@@ -875,6 +888,15 @@ impl Coordinator {
                             false,
                         );
                     }
+                } else if let Err(error) = &confirmed {
+                    let active = crate::task::current().is_some_and(|state| state.is_active());
+                    if active {
+                        crate::task::update(|state| {
+                            state.log_action("confirmation", "confirm", error, false);
+                            state.stop_with(&format!("Stopped: {error}"));
+                        });
+                        self.end_active(Phase::Stopped, false, true);
+                    }
                 }
                 let _ = reply.send(confirmed);
             }
@@ -885,7 +907,7 @@ impl Coordinator {
                 if active {
                     crate::task::update(|state| {
                         state.log_action("confirmation", "decline", &text, false);
-                        state.stop();
+                        state.stop_with(&format!("Declined. {text}"));
                     });
                     self.end_active(Phase::Stopped, false, true);
                 }
@@ -934,7 +956,8 @@ impl Coordinator {
                     let _ = reply.send(UserReply::Ack);
                 }
                 UserInput::Stop => {
-                    let changed = crate::task::set_status(|state| state.stop());
+                    let changed =
+                        crate::task::set_status(|state| state.stop_with("Stopped by you."));
                     if changed {
                         self.control.paused.store(false, Ordering::Relaxed);
                         self.control.stopped.store(true, Ordering::Relaxed);
@@ -1107,13 +1130,9 @@ impl Coordinator {
                 )
             }
             Ok(Turn::Answer(_)) => {
-                crate::task::set_status(|state| state.complete());
-                (
-                    AgentEvent::Error("the writer gave no words back. Try again.".to_string()),
-                    Phase::Completed,
-                    false,
-                    false,
-                )
+                let message = "the writer gave no words back. Try again.".to_string();
+                stop_with_error(&message);
+                (AgentEvent::Error(message), Phase::Stopped, false, true)
             }
             Ok(Turn::Written(full)) if !full.trim().is_empty() => {
                 crate::task::set_status(|state| state.complete());
@@ -1125,13 +1144,9 @@ impl Coordinator {
                 )
             }
             Ok(Turn::Written(_)) => {
-                crate::task::set_status(|state| state.complete());
-                (
-                    AgentEvent::Error("the writer gave no words back. Try again.".to_string()),
-                    Phase::Completed,
-                    false,
-                    false,
-                )
+                let message = "the writer gave no words back. Try again.".to_string();
+                stop_with_error(&message);
+                (AgentEvent::Error(message), Phase::Stopped, false, true)
             }
             Ok(Turn::Done { text, action }) => {
                 crate::task::set_status(|state| state.complete());
@@ -1150,8 +1165,8 @@ impl Coordinator {
                 (AgentEvent::Confirm(text), Phase::Paused, true, false)
             }
             Ok(Turn::Error(message)) => {
-                crate::task::set_status(|state| state.complete());
-                (AgentEvent::Error(message), Phase::Completed, false, false)
+                stop_with_error(&message);
+                (AgentEvent::Error(message), Phase::Stopped, false, true)
             }
             Err(error) => {
                 crate::task::update(|state| {
@@ -1171,16 +1186,10 @@ impl Coordinator {
             }
         };
         self.end_active(phase, paused, stopped);
-        match &event {
-            AgentEvent::Done(text, _) => crate::voice::speak(text),
-            AgentEvent::Error(_) | AgentEvent::Confirm(_) => crate::voice::stop(),
-            _ => {}
-        }
         let _ = events.send(event);
     }
 
     fn run_turn(&mut self, turn: StartTurn, rx: &Receiver<Command>) {
-        crate::voice::stop();
         let control = Arc::clone(&self.control);
         control.begin_turn(Arc::clone(&turn.keep));
         crate::desktop::forget();
@@ -1202,7 +1211,6 @@ impl Coordinator {
                 }
             });
         } else if crate::reflex::is_undo_task(&turn.text) {
-            crate::voice::stop();
             control.set_phase(Phase::Completed);
             match crate::task_undo::undo_last(&|| control.keep_going()) {
                 Ok(text) => {
@@ -1236,12 +1244,11 @@ impl Coordinator {
         let mut hooks = SessionHooks {
             sender: turn.events.clone(),
         };
-        let backend = RefCell::new(self.backend.as_mut());
+        let backend: &dyn Backend = &*self.backend;
         let keep = Arc::clone(&turn.keep);
         let chat_control = Arc::clone(&control);
         let mut chat = |system: &str, turns: &[(&str, &str)], emit: &mut dyn FnMut(&str)| {
             let guard = crate::writer::take_json_mode();
-            let mut backend = backend.borrow_mut();
             let keep_fn = &|| keep.load(Ordering::Relaxed) && chat_control.keep_going();
             if guard {
                 backend.chat_json(system, turns, keep_fn, emit)
@@ -1257,7 +1264,7 @@ impl Coordinator {
                     watcher.hold();
                     exec_control.set_phase(Phase::Acting);
                 }
-                let outcome = backend.borrow_mut().execute(call, state, keep_fn);
+                let outcome = backend.execute(call, state, keep_fn);
                 if acting {
                     exec_control.set_phase(Phase::Generating);
                     watcher.retarget(state.window);
@@ -1308,12 +1315,15 @@ impl Client {
         self.control.paused.store(false, Ordering::Relaxed);
         self.control.stopped.store(false, Ordering::Relaxed);
         self.control.clear_cut();
+        if let Ok(mut slot) = ACTIVE_EVENTS.lock() {
+            *slot = Some(turn.events.clone());
+        }
         if self.tx.send(Command::Start(turn)).is_err() {
             self.control.busy.store(false, Ordering::SeqCst);
             return false;
         }
         let config = crate::config::load();
-        if config.writer_actions {
+        if config.writer_actions && crate::writer::provider::screen_vision_allowed() {
             crate::generate::vision::warm();
         }
         true
@@ -1407,6 +1417,14 @@ impl Client {
         }
         rx.recv_timeout(REPLY_TIMEOUT).unwrap_or_default()
     }
+}
+
+fn stop_with_error(message: &str) {
+    crate::task::update(|state| {
+        if state.is_active() {
+            state.stop_with(&format!("Stopped: {message}"));
+        }
+    });
 }
 
 fn spawn_with(
@@ -1504,6 +1522,11 @@ pub(crate) fn decline() -> String {
 pub(crate) fn speech_caption(state: &str, text: &str, at_ms: u64) {
     global().caption(state, text, at_ms);
     crate::early_intent::observe(text);
+    if state.trim() == "final" {
+        if let Some(staged) = crate::early_intent::take_staged() {
+            let _ = crate::insert::focus_window(staged.window);
+        }
+    }
 }
 
 pub(crate) fn speech_command(action: &str) {

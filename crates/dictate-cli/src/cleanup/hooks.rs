@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 
 pub fn run(text: &str, command: &str, timeout: Duration) -> Option<String> {

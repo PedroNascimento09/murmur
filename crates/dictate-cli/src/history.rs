@@ -85,6 +85,10 @@ pub fn append(entry: &Entry) -> Result<String, String> {
     append_to(&path(), entry)
 }
 
+pub fn export_sealed(days: u32) -> Result<String, String> {
+    Ok(crate::secure::seal(&export(days)?))
+}
+
 pub fn export(days: u32) -> Result<String, String> {
     let mut entries = entries_at(&path());
     if days > 0 {
@@ -98,7 +102,7 @@ pub fn markdown(entries: &[Entry]) -> String {
     if entries.is_empty() {
         return "No dictations yet.\n".to_string();
     }
-    let mut out = String::from("# Dictate dictations\n\n");
+    let mut out = String::from("# Murmur dictations\n\n");
     for entry in entries {
         let program = if entry.app.is_empty() {
             "another program"
@@ -193,6 +197,11 @@ pub fn recent(limit: usize) -> Vec<Entry> {
 pub fn clear() -> Result<(), String> {
     let _writing = writing();
     clear_at(&path())
+}
+
+pub(crate) fn clear_in(root: &Path) -> Result<(), String> {
+    let _writing = writing();
+    clear_at(&root.join("history.jsonl"))
 }
 
 pub fn favourite(id: &str, value: bool) -> Result<Entry, String> {
@@ -384,7 +393,8 @@ fn append_to(path: &Path, entry: &Entry) -> Result<String, String> {
         fresh.id = new_id();
     }
     let id = fresh.id.clone();
-    let line = serde_json::to_string(&fresh).map_err(|error| error.to_string())?;
+    let line =
+        crate::secure::seal(&serde_json::to_string(&fresh).map_err(|error| error.to_string())?);
     let existing = fs::read(path).unwrap_or_default();
     let missing_newline = existing.last().is_some_and(|byte| *byte != b'\n');
     let mut file = fs::OpenOptions::new()
@@ -411,7 +421,9 @@ fn append_to(path: &Path, entry: &Entry) -> Result<String, String> {
 fn write_entries(path: &Path, entries: &[Entry]) -> Result<(), String> {
     let mut text = String::new();
     for entry in entries {
-        text.push_str(&serde_json::to_string(entry).map_err(|error| error.to_string())?);
+        text.push_str(&crate::secure::seal(
+            &serde_json::to_string(entry).map_err(|error| error.to_string())?,
+        ));
         text.push('\n');
     }
     let temporary = path.with_extension("jsonl.tmp");
@@ -423,7 +435,8 @@ fn entries_at(path: &Path) -> Vec<Entry> {
     let mut entries: Vec<Entry> = fs::read_to_string(path)
         .map(|text| {
             text.lines()
-                .filter_map(|line| serde_json::from_str::<Entry>(line).ok())
+                .filter_map(crate::secure::unseal)
+                .filter_map(|line| serde_json::from_str::<Entry>(&line).ok())
                 .collect()
         })
         .unwrap_or_default();

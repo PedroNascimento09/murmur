@@ -284,6 +284,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53"
 dependencies = [
  "aws-lc-sys",
+ "untrusted 0.7.1",
  "zeroize",
 ]
 
@@ -855,7 +856,7 @@ dependencies = [
 
 [[package]]
 name = "dictate-app"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "dictate-core",
  "getrandom 0.3.4",
@@ -867,9 +868,10 @@ dependencies = [
 
 [[package]]
 name = "dictate-cli"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "arboard",
+ "aws-lc-rs",
  "base64 0.22.1",
  "dictate-core",
  "flate2",
@@ -888,7 +890,7 @@ dependencies = [
 
 [[package]]
 name = "dictate-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -3157,7 +3159,7 @@ dependencies = [
  "cfg-if",
  "getrandom 0.2.17",
  "libc",
- "untrusted",
+ "untrusted 0.9.0",
  "windows-sys 0.52.0",
 ]
 
@@ -3222,7 +3224,7 @@ dependencies = [
  "aws-lc-rs",
  "ring",
  "rustls-pki-types",
- "untrusted",
+ "untrusted 0.9.0",
 ]
 
 [[package]]
@@ -4396,6 +4398,12 @@ name = "unicode-segmentation"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
+
+[[package]]
+name = "untrusted"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a156c684c91ea7d62626509bce3cb4e1d9ed5c4d978f7b4352658f96a4c26b4a"
 
 [[package]]
 name = "untrusted"

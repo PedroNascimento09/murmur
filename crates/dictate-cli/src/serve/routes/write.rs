@@ -15,6 +15,12 @@ enum Landing {
     Draft,
 }
 
+fn install_vision_if_allowed() {
+    if crate::writer::provider::screen_vision_allowed() {
+        let _ = crate::generate::vision::auto_install();
+    }
+}
+
 fn landing_plan(lands: bool, has_text: bool, review: bool, same_window: bool) -> Landing {
     if !lands || !has_text {
         return Landing::Skip;
@@ -141,11 +147,18 @@ pub(super) fn agent_state() -> serde_json::Value {
                 .is_some_and(|state| state.status == crate::task::Status::Stopped)
     );
     body["phase"] = serde_json::json!(status.phase);
+    body["mode"] = serde_json::json!(crate::config::load().agent_mode());
     if let Some(detail) = status.detail {
         body["detail"] = serde_json::json!(detail);
     }
     if let Some(speech) = status.speech {
         body["speech"] = speech;
+    }
+    let confirm_in = crate::screen::confirm_remaining()
+        .or_else(crate::desktop::confirm_remaining)
+        .or_else(crate::pc::confirm_remaining);
+    if let Some(seconds) = confirm_in {
+        body["confirm_in"] = serde_json::json!(seconds);
     }
     body
 }
@@ -157,6 +170,15 @@ pub(super) fn pause() -> serde_json::Value {
 
 pub(super) fn stop() -> serde_json::Value {
     crate::coordinator::stop();
+    crate::pointer::hide();
+    agent_state()
+}
+
+pub(super) fn panic_stop() -> serde_json::Value {
+    crate::coordinator::stop();
+    crate::early_intent::clear_staged();
+    crate::eyes::clear_ring();
+    crate::coordinator::clear_annotations();
     crate::pointer::hide();
     agent_state()
 }
@@ -192,6 +214,7 @@ pub(crate) fn route(
             | ("POST", "/write/prepare")
             | ("POST", "/write/tool-models")
             | ("POST", "/write/install")
+            | ("POST", "/write/setup")
             | ("POST", "/write/use")
             | ("POST", "/write/cancel")
             | ("POST", "/write/confirm")
@@ -253,9 +276,7 @@ fn handle(
         if !crate::writer::provider::is_local() {
             return match crate::writer::provider::prepare() {
                 Ok(()) => {
-                    std::thread::spawn(|| {
-                        let _ = crate::generate::vision::auto_install();
-                    });
+                    std::thread::spawn(install_vision_if_allowed);
                     respond_json(stream, "200 OK", "{\"ready\":true}").map(|()| Flow::Serve)
                 }
                 Err(reason) => {
@@ -274,7 +295,7 @@ fn handle(
         if crate::generate::state()["ready"].as_bool().unwrap_or(false) {
             std::thread::spawn(|| {
                 let _ = crate::generate::warm_prefix(&crate::writer::warm_prompt());
-                let _ = crate::generate::vision::auto_install();
+                install_vision_if_allowed();
             });
             return respond_json(stream, "200 OK", "{\"ready\":true}").map(|()| Flow::Serve);
         }
@@ -286,10 +307,80 @@ fn handle(
         std::thread::spawn(move || {
             if crate::generate::ensure_for(target).is_ok() {
                 let _ = crate::generate::warm_prefix(&crate::writer::warm_prompt());
-                let _ = crate::generate::vision::auto_install();
+                install_vision_if_allowed();
             }
         });
         return respond_json(stream, "202 Accepted", "{\"started\":true}").map(|()| Flow::Serve);
+    }
+    if path == "/write/setup" {
+        let entry = crate::generate::model(crate::generate::recommended())
+            .ok_or_else(|| "the recommended writer model is missing".to_string())?;
+        if crate::generate::installed(entry.id).0 {
+            if let Err(error) = crate::generate::set_active(entry.id) {
+                return respond_json(stream, "409 Conflict", &error_json(&error))
+                    .map(|()| Flow::Serve);
+            }
+            let id = entry.id;
+            std::thread::spawn(move || {
+                if crate::generate::ensure_for(id).is_ok() {
+                    let _ = crate::generate::warm_prefix(&crate::writer::warm_prompt());
+                    install_vision_if_allowed();
+                }
+            });
+            return respond_json(
+                stream,
+                "200 OK",
+                &serde_json::json!({
+                    "id": entry.id,
+                    "name": entry.name,
+                    "installing": false,
+                })
+                .to_string(),
+            )
+            .map(|()| Flow::Serve);
+        }
+        if crate::models::installing().is_some() {
+            return respond_json(
+                stream,
+                "409 Conflict",
+                &serde_json::json!({ "error": "another download is already running" }).to_string(),
+            )
+            .map(|()| Flow::Serve);
+        }
+        let target = entry.id;
+        match crate::generate::reserve_download(target) {
+            Ok(true) => {
+                std::thread::spawn(move || {
+                    if crate::generate::download_reserved(target).is_ok() {
+                        let _ = crate::generate::set_active(target);
+                        if crate::generate::ensure_for(target).is_ok() {
+                            let _ = crate::generate::warm_prefix(&crate::writer::warm_prompt());
+                        }
+                        install_vision_if_allowed();
+                    }
+                });
+            }
+            Ok(false) => {}
+            Err(reason) => {
+                return respond_json(
+                    stream,
+                    "409 Conflict",
+                    &serde_json::json!({ "error": reason }).to_string(),
+                )
+                .map(|()| Flow::Serve);
+            }
+        }
+        return respond_json(
+            stream,
+            "202 Accepted",
+            &serde_json::json!({
+                "id": entry.id,
+                "name": entry.name,
+                "installing": true,
+            })
+            .to_string(),
+        )
+        .map(|()| Flow::Serve);
     }
     if path == "/write/install" {
         let asked: serde_json::Value =
@@ -327,7 +418,7 @@ fn handle(
             Ok(true) => {
                 std::thread::spawn(move || {
                     if crate::generate::download_reserved(target).is_ok() {
-                        let _ = crate::generate::vision::auto_install();
+                        install_vision_if_allowed();
                     }
                 });
             }
@@ -359,7 +450,7 @@ fn handle(
             Ok(()) => {
                 std::thread::spawn(|| {
                     if crate::generate::ensure().is_ok() {
-                        let _ = crate::generate::vision::auto_install();
+                        install_vision_if_allowed();
                     }
                 });
                 return respond_json(

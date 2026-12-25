@@ -55,9 +55,9 @@ fn record_in(root: &Path, action: &str, target: &str, result: &str, ok: bool) {
         0,
         Entry {
             at: now(),
-            action: clean(action),
-            target: clean(target),
-            result: clean(result),
+            action: clean(&crate::secure::redact_log(action)),
+            target: clean(&crate::secure::redact_log(target)),
+            result: clean(&crate::secure::redact_log(result)),
             ok,
         },
     );
@@ -74,6 +74,15 @@ pub fn record(action: &str, target: &str, result: &str, ok: bool) {
 
 pub fn list(limit: usize) -> Vec<Entry> {
     list_in(&crate::config::data_root(), limit.clamp(1, LIMIT))
+}
+
+pub(crate) fn clear_in(root: &Path) -> Result<(), String> {
+    let file = path_in(root);
+    match fs::remove_file(&file) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("{}: {error}", file.display())),
+    }
 }
 
 pub fn as_json() -> String {

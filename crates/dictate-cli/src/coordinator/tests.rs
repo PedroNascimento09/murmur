@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::serve::events::{self, AgentEvent, EventReceiver};
 use crate::task::{self, Status, TaskState};
@@ -47,7 +48,7 @@ impl Backend for FakeBackend {
     }
 
     fn chat(
-        &mut self,
+        &self,
         system: &str,
         turns: &[(&str, &str)],
         keep: &dyn Fn() -> bool,
@@ -106,7 +107,7 @@ impl Backend for FakeBackend {
     }
 
     fn chat_json(
-        &mut self,
+        &self,
         system: &str,
         turns: &[(&str, &str)],
         keep: &dyn Fn() -> bool,
@@ -115,7 +116,7 @@ impl Backend for FakeBackend {
         Backend::chat(self, system, turns, keep, emit)
     }
 
-    fn execute(&mut self, call: &Call, state: &mut RunState, keep: &dyn Fn() -> bool) -> Outcome {
+    fn execute(&self, call: &Call, state: &mut RunState, keep: &dyn Fn() -> bool) -> Outcome {
         self.state
             .lock()
             .expect("fake state")
@@ -393,6 +394,31 @@ fn screen_change_pauses_before_a_pending_action_runs() {
         .is_some_and(|checkpoint| checkpoint.note.contains("window changed")));
     assert!(!fixture.client.control.busy.load(Ordering::SeqCst));
     assert_eq!(fixture.client.status().phase, "paused");
+
+    drop(fixture);
+    task::test_path(None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_error_stops_the_task_instead_of_completing_it() {
+    let _guard = task::TEST_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let dir = isolate("error");
+    let fixture = fixture();
+    fixture.state.lock().expect("fake state").mode = Some(Mode::Answer(String::new()));
+    let (receiver, _keep) = begin(&fixture.client, "Do something");
+    let events = collect_events(&receiver, Duration::from_secs(2));
+    assert!(tags(&events).contains(&"error"), "{:?}", tags(&events));
+    let state = task::current().expect("task");
+    assert_eq!(state.status, Status::Stopped);
+    assert!(state
+        .checkpoint
+        .as_ref()
+        .is_some_and(|checkpoint| checkpoint.note.contains("Stopped")));
+    assert_eq!(fixture.client.status().phase, "stopped");
+    assert!(!fixture.client.control.busy.load(Ordering::SeqCst));
 
     drop(fixture);
     task::test_path(None);

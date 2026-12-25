@@ -8,6 +8,7 @@ pub struct Latest {
     pub notes_url: String,
     pub archive_url: Option<String>,
     pub checksum_url: Option<String>,
+    pub signature_url: Option<String>,
 }
 pub fn archive_name() -> &'static str {
     if cfg!(target_os = "windows") {

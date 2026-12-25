@@ -98,6 +98,13 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
 
     for (key, value) in fields {
         match key.as_str() {
+            "agent_mode" => {
+                if let Some(text) = value.as_str() {
+                    if let Err(message) = config.set_agent_mode(text.trim()) {
+                        return fail(stream, "400 Bad Request", &message);
+                    }
+                }
+            }
             "engine" => {
                 if let Some(text) = value.as_str() {
                     let text = text.trim();
@@ -165,6 +172,73 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
                 }
                 config.app_styles = updated;
             }
+            "app_instructions" => {
+                let Some(map) = value.as_object() else {
+                    return fail(
+                        stream,
+                        "400 Bad Request",
+                        "app_instructions must be an object",
+                    );
+                };
+                let mut updated = std::collections::BTreeMap::new();
+                for (process, note) in map {
+                    let key = process.trim().to_ascii_lowercase();
+                    let Some(text) = note.as_str() else {
+                        return fail(
+                            stream,
+                            "400 Bad Request",
+                            "app instruction values must be text",
+                        );
+                    };
+                    let text = text.trim();
+                    if key.is_empty()
+                        || key.chars().count() > 120
+                        || key.chars().any(char::is_control)
+                        || text.chars().count() > 2000
+                    {
+                        return fail(
+                            stream,
+                            "400 Bad Request",
+                            "app_instructions needs process names with notes up to 2000 characters",
+                        );
+                    }
+                    if !text.is_empty() {
+                        updated.insert(key, text.to_string());
+                    }
+                }
+                config.app_instructions = updated;
+            }
+            "excluded_apps" => {
+                let Some(list) = value.as_array() else {
+                    return fail(
+                        stream,
+                        "400 Bad Request",
+                        "excluded_apps must be a list of names",
+                    );
+                };
+                let mut updated = Vec::new();
+                for app in list {
+                    let Some(text) = app.as_str() else {
+                        return fail(stream, "400 Bad Request", "excluded app names must be text");
+                    };
+                    let text = text.trim();
+                    if !text.is_empty()
+                        && text.chars().count() <= 120
+                        && !text.chars().any(char::is_control)
+                        && !updated.contains(&text.to_string())
+                    {
+                        updated.push(text.to_string());
+                    }
+                }
+                if updated.len() > 50 {
+                    return fail(
+                        stream,
+                        "400 Bad Request",
+                        "excluded_apps takes up to 50 names",
+                    );
+                }
+                config.excluded_apps = updated;
+            }
             "shortcut" | "hands_free" | "command" | "undo" => {
                 if let Some(text) = value.as_str() {
                     if let Err(message) = dictate_core::Shortcut::parse(text) {
@@ -177,6 +251,14 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
                         "command" => config.command = text,
                         _ => config.undo = text,
                     }
+                }
+            }
+            "panic_stop_shortcut" => {
+                if let Some(text) = value.as_str() {
+                    if let Err(message) = dictate_core::Shortcut::optional(text) {
+                        return fail(stream, "400 Bad Request", &message);
+                    }
+                    config.panic_stop_shortcut = text.trim().to_string();
                 }
             }
             "copy_shortcut" => {
@@ -227,7 +309,28 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
             }
             "writer_vision" => {
                 if let Some(text) = value.as_str() {
-                    config.writer_vision = text.trim().to_ascii_lowercase();
+                    let mode = text.trim().to_ascii_lowercase();
+                    if !matches!(mode.as_str(), "" | "auto" | "on" | "off") {
+                        return fail(
+                            stream,
+                            "400 Bad Request",
+                            "the screen vision setting needs auto, on or off",
+                        );
+                    }
+                    config.writer_vision = mode;
+                }
+            }
+            "vision_model" => {
+                if let Some(text) = value.as_str() {
+                    let id = text.trim().to_ascii_lowercase();
+                    if !id.is_empty() && crate::generate::vision::profile(&id).is_none() {
+                        return fail(
+                            stream,
+                            "400 Bad Request",
+                            "there is no screen vision model called that",
+                        );
+                    }
+                    config.vision_model = id;
                 }
             }
             "writer_instructions" => {
@@ -246,6 +349,19 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
                         );
                     }
                     config.cursor_speed = text;
+                }
+            }
+            "pointer_tolerance" => {
+                if let Some(text) = value.as_str() {
+                    let text = text.trim().to_ascii_lowercase();
+                    if !["normal", "assistive"].contains(&text.as_str()) {
+                        return fail(
+                            stream,
+                            "400 Bad Request",
+                            "pointer_tolerance needs normal or assistive",
+                        );
+                    }
+                    config.pointer_tolerance = text;
                 }
             }
             "writer_api_key" => {
@@ -308,12 +424,18 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
                     }
                 }
             }
+            "screen_memory" => {
+                if let Some(flag) = value.as_bool() {
+                    config.screen_memory = flag;
+                    config.screen_memory_consent = true;
+                }
+            }
             "auto_language" | "always_on" | "trailing_space" | "submit" | "mute_playing"
             | "tap_records" | "live_type" | "start_hidden" | "dictation_enabled"
             | "remove_fillers" | "apply_corrections" | "preserve_technical" | "echo_cancel"
             | "compact_island" | "writer" | "writer_review" | "writer_actions" | "skydive_mode"
-            | "guide_mode" | "manage_memory" | "onboarding_done" | "show_tips"
-            | "screen_memory" | "voice_replies" | "silent_actions" => {
+            | "guide_mode" | "dry_run" | "manage_memory" | "onboarding_done" | "show_tips"
+            | "silent_actions" | "ui_sounds" | "frontier_consent" | "early_focus" | "call_mute" => {
                 if let Some(flag) = value.as_bool() {
                     match key.as_str() {
                         "auto_language" => config.auto_language = flag,
@@ -335,10 +457,13 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
                         "writer_actions" => config.writer_actions = flag,
                         "skydive_mode" => config.skydive_mode = flag,
                         "guide_mode" => config.guide_mode = flag,
+                        "dry_run" => config.dry_run = flag,
                         "show_tips" => config.show_tips = flag,
-                        "screen_memory" => config.screen_memory = flag,
-                        "voice_replies" => config.voice_replies = flag,
+                        "ui_sounds" => config.ui_sounds = flag,
                         "silent_actions" => config.silent_actions = flag,
+                        "early_focus" => config.early_focus = flag,
+                        "call_mute" => config.call_mute = flag,
+                        "frontier_consent" => config.frontier_consent = flag,
                         "onboarding_done" => config.onboarding_done = flag,
                         _ => config.manage_memory = flag,
                     }
@@ -430,6 +555,10 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
             config.writer_api_key = dictate_core::settings::writer_key(&provider);
         }
     }
+    config.agent_mode = config.agent_mode().to_string();
+    if !config.skydive_mode {
+        config.frontier_consent = false;
+    }
 
     let shortcuts = [
         ("Dictate", config.shortcut.as_str()),
@@ -437,6 +566,7 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
         ("Undo last dictation", config.undo.as_str()),
         ("Copy last dictation", config.copy_shortcut.as_str()),
         ("Murmur command mode", config.command.as_str()),
+        ("Emergency stop", config.panic_stop_shortcut.as_str()),
     ];
     if let Some((first, second, shortcut)) = dictate_core::shortcut::conflict(&shortcuts) {
         return fail(
@@ -460,6 +590,13 @@ fn save_settings(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Res
             stream,
             "400 Bad Request",
             "Frontier mode needs a cloud AI provider. Pick one on the AI Writer page first.",
+        );
+    }
+    if config.skydive_mode && !config.frontier_consent {
+        return fail(
+            stream,
+            "400 Bad Request",
+            "Frontier mode sends your screen and voice to your cloud AI. Confirm that first.",
         );
     }
     if let Err(message) = crate::config::save(&config) {

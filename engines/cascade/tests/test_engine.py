@@ -219,5 +219,28 @@ class WarmupTest(unittest.TestCase):
             CascadeEngine().warmup_stage("nonsense")
 
 
+class HotwordsTest(unittest.TestCase):
+    def test_hotwords_from_profile_keeps_short_correct_terms(self):
+        from dictate_cascade.transcribe import hotwords_from
+
+        profile = {
+            "terms": {"murmur": "Murmur", "framer": "Freimer"},
+            "abbreviations": {"pr": "pull request"},
+            "snippets": {"sig": "a long saved signature that is not a hotword"},
+        }
+        self.assertEqual(hotwords_from(profile), "Murmur, Freimer, pull request")
+        self.assertEqual(hotwords_from({}), "")
+        self.assertEqual(hotwords_from({"terms": {"x": "  "}}), "")
+
+    def test_the_engine_reads_hotwords_from_the_vocabulary(self):
+        from dictate_cascade import vocabulary
+
+        with patch.object(
+            vocabulary, "load", return_value={"terms": {"murmur": "Murmur"}, "abbreviations": {}, "snippets": {}}
+        ):
+            engine = CascadeEngine.__new__(CascadeEngine)
+            self.assertEqual(engine._hotwords(), "Murmur")
+
+
 if __name__ == "__main__":
     unittest.main()

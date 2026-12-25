@@ -134,6 +134,16 @@ pub fn cancel(id: &str) -> Result<(), String> {
     cancel_in(&crate::config::data_root(), id)
 }
 
+pub(crate) fn clear_in(root: &Path) -> Result<(), String> {
+    let _guard = lock_file();
+    let file = path_in(root);
+    match fs::remove_file(&file) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("{}: {error}", file.display())),
+    }
+}
+
 fn take_due_in(root: &Path, at: u64) -> Vec<Reminder> {
     let _guard = lock_file();
     let mut list = read_in(root);

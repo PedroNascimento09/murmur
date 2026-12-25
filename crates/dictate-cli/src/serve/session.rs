@@ -189,12 +189,16 @@ impl Session {
                     *slot = None;
                 }
             }
+            if let Some(window) = self.captured_window() {
+                crate::screen::prefetch(window);
+            }
             return Ok(kept);
         }
         refuse_password_field()?;
         if let Ok(mut slot) = self.target.lock() {
             *slot = Some(Target { window, app });
         }
+        crate::screen::prefetch(window);
         Ok(true)
     }
 

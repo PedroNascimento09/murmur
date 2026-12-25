@@ -29,6 +29,7 @@ pub enum Launch {
     Shortcut(PathBuf),
     Folder(PathBuf),
     Url(String),
+    Mailto(String),
     Search(String),
 }
 
@@ -214,6 +215,346 @@ pub fn approved(prepared: &PreparedOpen, request: &str) -> bool {
     !negated(request) && mentions(prepared, request)
 }
 
+fn prepared_url(url: String) -> PreparedOpen {
+    if url
+        .get(..7)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("mailto:"))
+    {
+        let rest = &url[7..];
+        let (address, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let mut mentions = vec![url.clone(), address.to_string()];
+        if let Some(host) = address.split('@').nth(1) {
+            mentions.push(host.to_string());
+        }
+        for pair in query.split('&') {
+            if let Some((name, value)) = pair.split_once('=') {
+                if name.eq_ignore_ascii_case("subject") || name.eq_ignore_ascii_case("body") {
+                    let decoded = crate::writer::web::percent_decode(value);
+                    if !decoded.trim().is_empty() {
+                        mentions.push(decoded);
+                    }
+                }
+            }
+        }
+        return PreparedOpen {
+            label: format!("an email draft to {address}"),
+            launch: Launch::Mailto(url),
+            mentions,
+        };
+    }
+    let lower = url.to_ascii_lowercase();
+    let host = lower
+        .split("://")
+        .nth(1)
+        .unwrap_or("")
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let mut names = vec![url.clone(), host.clone()];
+    let plain = host.strip_prefix("www.").unwrap_or(&host);
+    if plain != host {
+        names.push(plain.to_string());
+    }
+    if let Some(label) = plain.split('.').next() {
+        if label != plain && label.chars().count() >= 3 {
+            names.push(label.to_string());
+        }
+    }
+    names.extend(search_terms(&url));
+    PreparedOpen {
+        label: url.clone(),
+        launch: Launch::Url(url),
+        mentions: names,
+    }
+}
+
+const TLDS: &[&str] = &[
+    "com",
+    "org",
+    "net",
+    "edu",
+    "gov",
+    "mil",
+    "int",
+    "info",
+    "biz",
+    "name",
+    "pro",
+    "io",
+    "ai",
+    "dev",
+    "co",
+    "me",
+    "tv",
+    "cc",
+    "xyz",
+    "online",
+    "site",
+    "store",
+    "shop",
+    "tech",
+    "cloud",
+    "blog",
+    "news",
+    "live",
+    "life",
+    "world",
+    "today",
+    "email",
+    "agency",
+    "digital",
+    "media",
+    "studio",
+    "design",
+    "games",
+    "group",
+    "solutions",
+    "services",
+    "systems",
+    "software",
+    "network",
+    "host",
+    "space",
+    "website",
+    "wiki",
+    "work",
+    "zone",
+    "link",
+    "page",
+    "top",
+    "club",
+    "art",
+    "travel",
+    "health",
+    "finance",
+    "bank",
+    "law",
+    "school",
+    "academy",
+    "education",
+    "community",
+    "social",
+    "team",
+    "tools",
+    "market",
+    "deals",
+    "chat",
+    "forum",
+    "support",
+    "help",
+    "care",
+    "center",
+    "global",
+    "one",
+    "plus",
+    "best",
+    "cool",
+    "fun",
+    "vip",
+    "gold",
+    "eco",
+    "green",
+    "energy",
+    "auto",
+    "cars",
+    "bike",
+    "fitness",
+    "coffee",
+    "food",
+    "pizza",
+    "bar",
+    "house",
+    "estate",
+    "rentals",
+    "photo",
+    "photography",
+    "video",
+    "film",
+    "music",
+    "radio",
+    "stream",
+    "show",
+    "events",
+    "gifts",
+    "family",
+    "kids",
+    "love",
+    "dating",
+    "pets",
+    "dog",
+    "cat",
+    "fashion",
+    "style",
+    "beauty",
+    "shoes",
+    "watches",
+    "jewelry",
+    "tickets",
+    "hotel",
+    "tours",
+    "taxi",
+    "golf",
+    "tennis",
+    "soccer",
+    "football",
+    "hockey",
+    "dance",
+    "theatre",
+    "museum",
+    "legal",
+    "tax",
+    "credit",
+    "loan",
+    "money",
+    "insurance",
+    "security",
+    "protection",
+    "safe",
+    "engineering",
+    "construction",
+    "build",
+    "industries",
+    "company",
+    "business",
+    "enterprise",
+    "consulting",
+    "vote",
+    "army",
+    "navy",
+    "police",
+    "fire",
+    "earth",
+    "water",
+    "air",
+    "pt",
+    "br",
+    "es",
+    "fr",
+    "de",
+    "it",
+    "nl",
+    "be",
+    "ch",
+    "at",
+    "se",
+    "no",
+    "dk",
+    "fi",
+    "ie",
+    "uk",
+    "us",
+    "ca",
+    "mx",
+    "ar",
+    "cl",
+    "pe",
+    "uy",
+    "ru",
+    "ua",
+    "pl",
+    "cz",
+    "sk",
+    "hu",
+    "ro",
+    "bg",
+    "gr",
+    "tr",
+    "il",
+    "sa",
+    "ae",
+    "eg",
+    "za",
+    "ng",
+    "ke",
+    "ma",
+    "in",
+    "pk",
+    "bd",
+    "th",
+    "vn",
+    "id",
+    "my",
+    "sg",
+    "ph",
+    "hk",
+    "tw",
+    "jp",
+    "kr",
+    "cn",
+    "au",
+    "nz",
+    "lu",
+    "is",
+    "lt",
+    "lv",
+    "ee",
+    "si",
+    "hr",
+    "rs",
+    "ba",
+    "mk",
+    "al",
+    "ge",
+    "kz",
+    "by",
+    "az",
+    "am",
+    "md",
+    "cy",
+    "mt",
+];
+
+/// A bare web domain such as github.com becomes an https link. Names with a
+/// file or app suffix stay names, so Notes.app and report.txt are not sites.
+pub(crate) fn bare_url(name: &str) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 200 {
+        return None;
+    }
+    if name.chars().any(|ch| {
+        ch.is_whitespace()
+            || matches!(
+                ch,
+                '/' | '\\' | ':' | '@' | '?' | '#' | '!' | ',' | ';' | '"' | '<' | '>'
+            )
+    }) {
+        return None;
+    }
+    let lower = name.to_ascii_lowercase();
+    let labels: Vec<&str> = lower.split('.').collect();
+    if labels.len() < 2 {
+        return None;
+    }
+    let tld = *labels.last()?;
+    if !TLDS.contains(&tld) {
+        return None;
+    }
+    const FILE_SUFFIXES: &[&str] = &[
+        "app", "exe", "txt", "md", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv",
+        "json", "html", "htm", "js", "py", "rs", "zip", "png", "jpg", "jpeg", "mp3", "mp4",
+    ];
+    if FILE_SUFFIXES.contains(&tld) {
+        return None;
+    }
+    for label in &labels {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+        {
+            return None;
+        }
+    }
+    Some(format!("https://{name}"))
+}
+
 fn checked_url(input: &str) -> Result<String, String> {
     let url = input.trim();
     if url.is_empty() {
@@ -226,11 +567,16 @@ fn checked_url(input: &str) -> Result<String, String> {
         return Err("A web address cannot contain spaces or line breaks.".to_string());
     }
     let lower = url.to_ascii_lowercase();
+    if lower.starts_with("mailto:") {
+        checked_mailto(url)?;
+        return Ok(url.to_string());
+    }
     let rest = lower
         .strip_prefix("https://")
         .or_else(|| lower.strip_prefix("http://"))
         .ok_or_else(|| {
-            "Use a full web address that starts with https:// or http://.".to_string()
+            "Use a full web address that starts with https:// or http://, or a mailto: draft."
+                .to_string()
         })?;
     let host = rest.split('/').next().unwrap_or("");
     let host = host.split(':').next().unwrap_or("");
@@ -249,6 +595,69 @@ fn checked_url(input: &str) -> Result<String, String> {
         return Err(format!("\"{url}\" is not a web address Murmur can open."));
     }
     Ok(url.to_string())
+}
+
+fn valid_email(address: &str) -> bool {
+    let Some((local, domain)) = address.split_once('@') else {
+        return false;
+    };
+    if local.is_empty()
+        || local.len() > 64
+        || domain.is_empty()
+        || domain.len() > 253
+        || !domain.contains('.')
+        || domain.starts_with('.')
+        || domain.ends_with('.')
+        || domain.contains("..")
+    {
+        return false;
+    }
+    if !local
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '+' | '-'))
+    {
+        return false;
+    }
+    domain
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-')
+}
+
+fn checked_mailto(url: &str) -> Result<(), String> {
+    const BAD: &str = "Use a mail draft like mailto:name@example.com?subject=Hello&body=Text.";
+    let rest = &url[7..];
+    if rest.is_empty() || rest.starts_with("//") || rest.contains('#') {
+        return Err(BAD.to_string());
+    }
+    let (address, query) = rest.split_once('?').unwrap_or((rest, ""));
+    if !valid_email(address) {
+        return Err(BAD.to_string());
+    }
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        let Some((name, value)) = pair.split_once('=') else {
+            return Err(BAD.to_string());
+        };
+        if !matches!(name.to_ascii_lowercase().as_str(), "subject" | "body") {
+            return Err(BAD.to_string());
+        }
+        let raw = value.as_bytes();
+        for (index, byte) in raw.iter().enumerate() {
+            if *byte == b'%'
+                && (index + 2 >= raw.len()
+                    || !raw[index + 1].is_ascii_hexdigit()
+                    || !raw[index + 2].is_ascii_hexdigit())
+            {
+                return Err(BAD.to_string());
+            }
+        }
+        if crate::writer::web::percent_decode(value)
+            .chars()
+            .any(char::is_control)
+        {
+            return Err(BAD.to_string());
+        }
+    }
+    Ok(())
 }
 
 fn folder_home() -> Result<PathBuf, String> {
@@ -645,6 +1054,9 @@ pub fn prepare_open(
         return Err("open needs exactly one of app, url or folder.".to_string());
     }
     if let Some(app) = app {
+        if let Some(url) = bare_url(app) {
+            return Ok(prepared_url(url));
+        }
         let name = checked_app_name(app)?;
         let wanted = normalize(&name);
         if let Some((label, aliases, program)) = APPS.iter().find(|(label, aliases, _)| {
@@ -682,34 +1094,7 @@ pub fn prepare_open(
     }
     if let Some(url) = url {
         let url = checked_url(url)?;
-        let lower = url.to_ascii_lowercase();
-        let host = lower
-            .split("://")
-            .nth(1)
-            .unwrap_or("")
-            .split('/')
-            .next()
-            .unwrap_or("")
-            .split(':')
-            .next()
-            .unwrap_or("")
-            .to_string();
-        let mut names = vec![url.clone(), host.clone()];
-        let plain = host.strip_prefix("www.").unwrap_or(&host);
-        if plain != host {
-            names.push(plain.to_string());
-        }
-        if let Some(label) = plain.split('.').next() {
-            if label != plain && label.chars().count() >= 3 {
-                names.push(label.to_string());
-            }
-        }
-        names.extend(search_terms(&url));
-        return Ok(PreparedOpen {
-            label: url.clone(),
-            launch: Launch::Url(url),
-            mentions: names,
-        });
+        return Ok(prepared_url(url));
     }
     let folder = folder.unwrap_or("");
     let home = folder_home()?;
@@ -794,7 +1179,7 @@ pub fn forget() {
     }
 }
 
-pub fn ask_open(prepared: &PreparedOpen) -> String {
+fn stash_open(prepared: &PreparedOpen) {
     forget();
     crate::pc::forget();
     crate::screen::forget();
@@ -804,7 +1189,21 @@ pub fn ask_open(prepared: &PreparedOpen) -> String {
             at: Instant::now(),
         }));
     }
+}
+
+pub fn ask_open(prepared: &PreparedOpen) -> String {
+    stash_open(prepared);
     format!("Open {}?", prepared.label)
+}
+
+/// Asks before opening a web address or mail draft that carries something
+/// that looks like a password, key or token.
+pub fn ask_open_secret(prepared: &PreparedOpen) -> String {
+    stash_open(prepared);
+    format!(
+        "This web address or draft looks like it carries a password, key or token. Open {} anyway?",
+        prepared.label
+    )
 }
 
 pub fn ask_close(window: usize, label: &str) -> String {
@@ -878,6 +1277,16 @@ pub fn decline_open() -> Option<String> {
         })
 }
 
+pub fn confirm_remaining() -> Option<u64> {
+    let slot = PENDING.lock().ok()?;
+    let at = match slot.as_ref()? {
+        Pending::Open(open) => open.at,
+        Pending::Close(close) => close.at,
+    };
+    let left = PENDING_FOR.checked_sub(at.elapsed())?;
+    Some(left.as_secs_f64().ceil() as u64)
+}
+
 pub fn confirm_open() -> Result<String, String> {
     let pending = PENDING
         .lock()
@@ -889,7 +1298,10 @@ pub fn confirm_open() -> Result<String, String> {
         Pending::Close(close) => close.at,
     };
     if at.elapsed() > PENDING_FOR {
-        return Err("The confirmation expired. Ask again.".to_string());
+        return Err(format!(
+            "The confirmation expired after {} s, so nothing was done. Ask again to try it.",
+            PENDING_FOR.as_secs()
+        ));
     }
     if !crate::screen::allowed() {
         return Err(crate::screen::OFF.to_string());
@@ -1123,6 +1535,12 @@ pub fn perform(prepared: &PreparedOpen) -> Result<OpenOutcome, String> {
     let browser_front = front_window.is_some_and(|window| browser_app(&window.app));
     let explorer_front = front_window.is_some_and(|window| explorer_app(&window.app));
     launch(&prepared.launch)?;
+    if matches!(prepared.launch, Launch::Mailto(_)) {
+        return Ok(OpenOutcome {
+            message: opened_message(prepared),
+            window: None,
+        });
+    }
     if matches!(prepared.launch, Launch::Url(_)) && browser_front {
         let old_title = front_window.map(|window| window.title.clone());
         let deadline = Instant::now() + Duration::from_millis(900);
@@ -1229,13 +1647,17 @@ pub fn perform(prepared: &PreparedOpen) -> Result<OpenOutcome, String> {
 fn opened_message(prepared: &PreparedOpen) -> String {
     match prepared.launch {
         Launch::Url(_) => format!("Opened {} in the browser.", prepared.label),
+        Launch::Mailto(_) => "Started an email draft in the default mail app.".to_string(),
         Launch::Search(_) => format!("Opened {} from Windows Search.", prepared.label),
         _ => format!("Opened {}.", prepared.label),
     }
 }
 
 fn same_app_window(prepared: &PreparedOpen, window: &WindowInfo) -> bool {
-    if matches!(prepared.launch, Launch::Url(_) | Launch::Folder(_)) {
+    if matches!(
+        prepared.launch,
+        Launch::Url(_) | Launch::Folder(_) | Launch::Mailto(_)
+    ) {
         return false;
     }
     let label = normalize(&prepared.label);
@@ -1270,7 +1692,7 @@ fn launch(target: &Launch) -> Result<(), String> {
     let command = match target {
         Launch::Program(program) => program.clone(),
         Launch::Shortcut(path) | Launch::Folder(path) => path.to_string_lossy().to_string(),
-        Launch::Url(url) => url.clone(),
+        Launch::Url(url) | Launch::Mailto(url) => url.clone(),
         Launch::Search(_) => return Err("The app name could not be searched.".to_string()),
     };
     shell_open(&command)

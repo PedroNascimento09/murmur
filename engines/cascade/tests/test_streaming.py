@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from dictate_cascade import streaming
 from dictate_cascade.streaming import (
     StabilityPolicy,
     StreamingSession,
@@ -239,6 +240,43 @@ class StreamingSessionTest(unittest.TestCase):
         session = self.session(["bom dia"])
         self.assertEqual(session.mode, "stream")
         self.assertEqual(session.policy, "local-agreement")
+
+    def test_a_finished_sentence_closes_sooner(self):
+        session = self.session(
+            ["bom dia.", "bom dia.", "bom dia."],
+            silence_seconds=0.4,
+            segment_seconds=30.0,
+        )
+        session.feed([0.3] * 500)
+        events = session.feed([0.0] * 300)
+        self.assertIn("final", [event.state for event in events])
+
+    def test_a_mid_sentence_pause_does_not_cut_the_speaker_off(self):
+        session = self.session(
+            ["bom dia,", "bom dia,", "bom dia,"],
+            silence_seconds=0.2,
+            segment_seconds=30.0,
+        )
+        session.feed([0.3] * 500)
+        events = session.feed([0.0] * 250)
+        self.assertNotIn("final", [event.state for event in events])
+
+    def test_a_joining_word_keeps_the_microphone_open(self):
+        session = self.session(
+            ["bom dia e", "bom dia e", "bom dia e"],
+            silence_seconds=0.2,
+            segment_seconds=30.0,
+        )
+        session.feed([0.3] * 500)
+        events = session.feed([0.0] * 250)
+        self.assertNotIn("final", [event.state for event in events])
+
+    def test_end_silence_never_drops_below_the_floor_or_above_the_cap(self):
+        self.assertEqual(streaming.end_silence_seconds(0.45, []), 0.45)
+        self.assertEqual(streaming.end_silence_seconds(0.45, ["fim?"]), 0.27)
+        self.assertEqual(streaming.end_silence_seconds(0.2, ["fim."]), 0.2)
+        self.assertEqual(streaming.end_silence_seconds(1.4, ["fim,"]), 1.5)
+        self.assertEqual(streaming.end_silence_seconds(0.4, ["e"]), 0.6)
 
 
 class TimedScripted:

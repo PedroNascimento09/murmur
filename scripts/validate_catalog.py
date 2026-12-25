@@ -32,8 +32,27 @@ def load(path: Path):
         return json.load(fh)
 
 
+def version_of(text: str) -> str | None:
+    match = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
+    return match.group(1) if match else None
+
+
 def main():
     errors = []
+    cargo_version = version_of((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+    citation = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
+    citation_version = None
+    for line in citation.splitlines():
+        if line.startswith("version:"):
+            citation_version = line.split(":", 1)[1].strip()
+    sidecar_version = version_of(
+        (ROOT / "engines" / "cascade" / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    if not cargo_version or cargo_version != citation_version or cargo_version != sidecar_version:
+        errors.append(
+            f"version mismatch: Cargo.toml {cargo_version!r}, CITATION.cff {citation_version!r}, "
+            f"engines/cascade/pyproject.toml {sidecar_version!r}"
+        )
     models = load(CATALOG / "models.json")
     hashes = load(CATALOG / "hashes.json")
     artifacts = models.get("artifacts", [])

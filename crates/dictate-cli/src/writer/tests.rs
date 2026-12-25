@@ -1,6 +1,9 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{
-    fast_click_intent, fast_intent, fast_web_intent, fast_write, parse_mode, route_intent,
-    write_with, Gate, Mode, Tool, Turn, MAX_ACTIONS, MAX_STEPS, ROUTE_INTENT,
+    fast_click_intent, fast_intent, fast_scroll_intent, fast_shortcut_intent, fast_tab_intent,
+    fast_web_intent, fast_window_intent, fast_write, parse_mode, remember_scroll,
+    repeat_scroll_intent, route_intent, write_with, Gate, Mode, Tool, Turn, MAX_ACTIONS, MAX_STEPS,
+    ROUTE_INTENT,
 };
 use crate::writer::Context;
 fn feed(gate: &mut Gate, emissions: &mut Vec<String>, token: &str) {
@@ -188,6 +191,49 @@ fn a_repeated_tool_call_is_not_run_forever() {
     assert!(matches!(turn, Turn::Answer(text) if text == "The window is empty."));
 }
 #[test]
+fn repeating_the_same_typing_or_drawing_step_stops_the_task() {
+    struct Quiet;
+    impl super::Hooks for Quiet {}
+    let mut hooks = Quiet;
+    let mut calls = 0;
+    let mut seen: Vec<String> = Vec::new();
+    let mut chat = |system: &str, turns: &[(&str, &str)], emit: &mut dyn FnMut(&str)| {
+        if system == ROUTE_INTENT {
+            return Ok("{\"mode\":\"act\"}".to_string());
+        }
+        calls += 1;
+        let call = match calls {
+            1 => r#"{"tool":"type_text","args":{"text":"hello"}}"#.to_string(),
+            2 => r#"{"tool":"sketch","args":{"lines":[[[1,2],[3,4]]]}}"#.to_string(),
+            3 => r#"{"tool":"type_text","args":{"text":"hello"}}"#.to_string(),
+            _ => {
+                seen = turns.iter().map(|(_, text)| text.to_string()).collect();
+                emit("Stopped.");
+                return Ok("Stopped.".to_string());
+            }
+        };
+        emit(&call);
+        Ok(call)
+    };
+    let mut execute =
+        |_call: &super::Call, _state: &mut super::RunState, _keep: &dyn Fn() -> bool| {
+            super::Outcome::Reply("Done.".to_string())
+        };
+    let turn = super::write_run(
+        "type hello and draw",
+        &Context::default(),
+        &|| true,
+        &mut hooks,
+        &mut chat,
+        &mut execute,
+    )
+    .unwrap();
+    assert_eq!(calls, 4);
+    assert!(seen.iter().any(|text| text.contains("repeated")));
+    assert!(matches!(turn, Turn::Done { text, .. } if text == "Stopped."));
+}
+
+#[test]
 fn a_failed_action_is_reported_as_an_error_instead_of_done() {
     let mut calls = 0;
     let mut emitted = String::new();
@@ -245,6 +291,172 @@ fn invalid_json_that_starts_with_a_brace_is_retried_once() {
     assert!(emitted.is_empty());
     assert!(matches!(turn, Turn::Answer(text) if text == "I could not read the screen."));
 }
+#[test]
+fn again_and_a_little_more_repeat_the_last_scroll_without_the_model() {
+    let down = fast_scroll_intent("scroll down 4").expect("scroll");
+    remember_scroll(&down);
+    let again = repeat_scroll_intent("again").expect("again");
+    assert_eq!(again.tool, Tool::Scroll);
+    assert_eq!(again.args["direction"], "down");
+    assert_eq!(again.args["amount"], 4);
+    let more = repeat_scroll_intent("A little more").expect("more");
+    assert_eq!(more.args["direction"], "down");
+    assert_eq!(more.args["amount"], 1);
+    let outra = repeat_scroll_intent("outra vez").expect("outra vez");
+    assert_eq!(outra.args["amount"], 4);
+    assert!(repeat_scroll_intent("again and open the file").is_none());
+    assert!(repeat_scroll_intent("n\u{e3}o outra vez").is_none());
+}
+
+#[test]
+fn scroll_window_and_address_bar_requests_skip_the_model() {
+    let down = fast_scroll_intent("scroll down 4").expect("scroll");
+    assert_eq!(down.tool, Tool::Scroll);
+    assert_eq!(down.args["direction"], "down");
+    assert_eq!(down.args["amount"], 4);
+    let page = fast_scroll_intent("page up").expect("page up");
+    assert_eq!(page.args["direction"], "up");
+    assert_eq!(page.args["amount"], 6);
+    let little = fast_scroll_intent("desce um pouco").expect("a little");
+    assert_eq!(little.args["direction"], "down");
+    assert_eq!(little.args["amount"], 1);
+    assert!(fast_scroll_intent("scroll down and read the next item").is_none());
+    assert!(fast_scroll_intent("desce a página e clica").is_none());
+    assert!(fast_scroll_intent("scroll down 99").is_none());
+    let top = fast_scroll_intent("volta ao topo").expect("top");
+    assert_eq!(top.tool, Tool::PressKey);
+    assert_eq!(top.args["keys"], "ctrl+home");
+    let end = fast_scroll_intent("go to the bottom").expect("bottom");
+    assert_eq!(end.args["keys"], "ctrl+end");
+    let minimize = fast_window_intent("minimiza a janela").expect("minimize");
+    assert_eq!(minimize.tool, Tool::PressKey);
+    assert_eq!(minimize.args["keys"], "win+down");
+    let maximize = fast_window_intent("Maximizar a janela").expect("maximize");
+    assert_eq!(maximize.args["keys"], "win+up");
+    assert!(fast_window_intent("minimiza o texto da resposta").is_none());
+    let browser = Context {
+        app: "Chrome".to_string(),
+        ..Context::default()
+    };
+    let address = fast_tab_intent("foca a barra de endereço", &browser).expect("address bar");
+    assert_eq!(address.args["keys"], "ctrl+l");
+    assert!(fast_tab_intent("foca a barra de endereço", &Context::default()).is_none());
+}
+#[test]
+fn editing_media_system_and_more_browser_shortcuts_skip_the_model() {
+    for (request, keys) in [
+        ("Copia isto", "ctrl+c"),
+        ("cola aqui", "ctrl+v"),
+        ("corta o texto", "ctrl+x"),
+        ("seleciona tudo", "ctrl+a"),
+        ("desfaz", "ctrl+z"),
+        ("Guarda o ficheiro", "ctrl+s"),
+        ("imprime a página", "ctrl+p"),
+        ("pausa a música", "playpause"),
+        ("toca", "playpause"),
+        ("próxima faixa", "nexttrack"),
+        ("música anterior", "prevtrack"),
+        ("para a música", "stopmedia"),
+        ("aumenta o volume", "volumeup"),
+        ("baixa o volume", "volumedown"),
+        ("silencia", "volumemute"),
+        ("mostra o ambiente de trabalho", "win+d"),
+        ("abre o explorador de ficheiros", "win+e"),
+        ("abre as definições", "win+i"),
+        ("muda de janela", "alt+tab"),
+        ("janela anterior", "alt+shift+tab"),
+    ] {
+        let call = fast_shortcut_intent(request).unwrap_or_else(|| panic!("{request}"));
+        assert_eq!(call.tool, Tool::PressKey, "{request}");
+        assert_eq!(call.args["keys"], keys, "{request}");
+    }
+    assert!(fast_shortcut_intent("copia o ficheiro para a pasta").is_none());
+    assert!(fast_shortcut_intent("aumenta o volume e fecha a janela").is_none());
+    assert!(fast_shortcut_intent("não bloqueia o ecrã").is_none());
+    assert!(fast_shortcut_intent("bloqueia o ecrã").is_none());
+    assert!(fast_shortcut_intent("bloquear o computador").is_none());
+    assert!(fast_shortcut_intent("lock the screen").is_none());
+    assert!(fast_shortcut_intent("guarda o texto num ficheiro").is_none());
+    let browser = Context {
+        app: "Chrome".to_string(),
+        window: Some(1),
+        ..Context::default()
+    };
+    for (request, keys) in [
+        ("reabre o separador", "ctrl+shift+t"),
+        ("reopen closed tab", "ctrl+shift+t"),
+        ("abre as transferências", "ctrl+j"),
+        ("abre o histórico", "ctrl+h"),
+        ("janela privada", "ctrl+shift+n"),
+    ] {
+        let call = fast_tab_intent(request, &browser).unwrap_or_else(|| panic!("{request}"));
+        assert_eq!(call.args["keys"], keys, "{request}");
+    }
+    assert!(fast_tab_intent("reabre o separador", &Context::default()).is_none());
+    assert!(fast_tab_intent("abre o histórico e fecha a aba", &browser).is_none());
+}
+
+#[test]
+fn browser_shortcuts_skip_the_model_and_complex_requests_do_not() {
+    let browser = Context {
+        app: "Chrome".to_string(),
+        window: Some(1),
+        ..Context::default()
+    };
+    for (request, keys) in [
+        ("Recarrega a página", "ctrl+r"),
+        ("reload", "ctrl+r"),
+        ("volta atrás", "alt+left"),
+        ("go back", "alt+left"),
+        ("avançar", "alt+right"),
+        ("find in page", "ctrl+f"),
+        ("localizar na página", "ctrl+f"),
+        ("zoom in", "ctrl+equals"),
+        ("aumenta o zoom", "ctrl+equals"),
+        ("zoom out", "ctrl+minus"),
+        ("reduzir", "ctrl+minus"),
+    ] {
+        let call = fast_tab_intent(request, &browser).unwrap_or_else(|| panic!("{request}"));
+        assert_eq!(call.tool, Tool::PressKey, "{request}");
+        assert_eq!(call.args["keys"], keys, "{request}");
+    }
+    assert!(fast_tab_intent("Recarrega a página e abre o email", &browser).is_none());
+    assert!(fast_tab_intent("find the report on my computer", &browser).is_none());
+    assert!(fast_tab_intent("volta atrás e fecha a aba", &browser).is_none());
+    assert!(fast_tab_intent("zoom in", &Context::default()).is_none());
+}
+#[test]
+fn a_bare_domain_opens_the_site_without_the_model() {
+    let site = fast_intent("Abre github.com").expect("bare domain");
+    assert_eq!(site.tool, Tool::Open);
+    assert_eq!(site.args["url"], "https://github.com");
+    let polite =
+        fast_intent("Podes abrir o site www.example.pt, por favor?").expect("polite domain");
+    assert_eq!(polite.args["url"], "https://www.example.pt");
+    assert!(fast_intent("Abre um poema sobre o mar").is_none());
+    assert!(fast_intent("open a poem about the sea").is_none());
+    assert!(fast_intent("Abre o bloco de notas").is_some());
+    let file = fast_intent("abre report.txt");
+    assert!(file.is_none() || file.unwrap().args.get("url").is_none());
+}
+#[test]
+fn browser_tabs_skip_the_model() {
+    let browser = Context {
+        app: "Chrome".to_string(),
+        window: Some(1),
+        ..Context::default()
+    };
+    let open = fast_tab_intent("Abre um separador novo", &browser).expect("new tab");
+    assert_eq!(open.tool, Tool::PressKey);
+    assert_eq!(open.args["keys"], "ctrl+t");
+    let close = fast_tab_intent("Fecha a aba", &browser).expect("close tab");
+    assert_eq!(close.args["keys"], "ctrl+w");
+    let next = fast_tab_intent("Proxima aba", &browser).expect("next tab");
+    assert_eq!(next.args["keys"], "ctrl+tab");
+    assert!(fast_tab_intent("Abre um separador novo", &Context::default()).is_none());
+    assert!(fast_tab_intent("Nao fecha a aba", &browser).is_none());
+}
+
 #[test]
 fn simple_open_close_requests_skip_the_model() {
     let open = fast_intent("Abre o bloco de notas").expect("open intent");
@@ -757,4 +969,92 @@ fn route_intent_uses_an_act_fallback_when_the_router_replies_with_nonsense() {
     let mode = route_intent("limpa-me o bloco de notas", &Context::default(), &mut chat).unwrap();
     assert_eq!(mode, Mode::Act);
     assert_eq!(calls, 2);
+}
+#[test]
+fn limits_keep_the_negated_clauses_of_the_request() {
+    let kept = super::limits(
+        "Abre o email e responde ao João. Não envies nada. Sem anexos. Nunca apagues o rascunho.",
+    );
+    assert_eq!(
+        kept,
+        vec![
+            "Não envies nada".to_string(),
+            "Sem anexos".to_string(),
+            "Nunca apagues o rascunho".to_string(),
+        ]
+    );
+    let english = super::limits("Reply to the thread but do not send it. Keep it short.");
+    assert_eq!(
+        english,
+        vec!["Reply to the thread but do not send it".to_string()]
+    );
+    assert!(super::limits("Abre o bloco de notas e escreve olá").is_empty());
+}
+#[test]
+fn streamed_calls_close_one_by_one() {
+    use super::StreamCalls;
+    let mut stream = StreamCalls::new();
+    assert!(stream.push(r#"{"tool":"read_screen","#).is_empty());
+    let first = stream.push(r#""args":{}}"#);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].tool, Tool::ReadScreen);
+    let second = stream.push(r#",{"tool":"wait","args":{"seconds":1}}"#);
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].tool, Tool::Wait);
+    assert!(!stream.failed());
+    let mut array = StreamCalls::new();
+    assert!(array
+        .push(r#"[{"tool":"read_screen","args":{"name":"}"}"#)
+        .is_empty());
+    let calls = array.push(r#"},{"tool":"wait","args":{"seconds":1}}]"#);
+    assert_eq!(calls.len(), 2);
+    assert!(!array.failed());
+    let mut bad = StreamCalls::new();
+    assert!(bad.push("not json").is_empty());
+    assert!(bad.failed());
+    assert!(!bad.is_tool_like());
+}
+#[test]
+fn array_calls_run_while_the_reply_is_still_streaming() {
+    struct Quiet;
+    impl super::Hooks for Quiet {}
+    let executed = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let seen = executed.clone();
+    let mut steps = 0;
+    let mut chat = |system: &str, _turns: &[(&str, &str)], emit: &mut dyn FnMut(&str)| {
+        if system == ROUTE_INTENT {
+            return Ok("{\"mode\":\"act\"}".to_string());
+        }
+        steps += 1;
+        if steps == 1 {
+            emit(r#"{"tool":"read_screen","args":{}},"#);
+            emit(r#"{"tool":"wait","args":{"seconds":1}}"#);
+            assert_eq!(seen.get(), 2);
+            Ok(
+                r#"{"tool":"read_screen","args":{}},{"tool":"wait","args":{"seconds":1}}"#
+                    .to_string(),
+            )
+        } else {
+            emit("Finished reading.");
+            Ok("Finished reading.".to_string())
+        }
+    };
+    let count = executed.clone();
+    let mut execute =
+        |_call: &super::Call, _state: &mut super::RunState, _keep: &dyn Fn() -> bool| {
+            count.set(count.get() + 1);
+            super::Outcome::Reply("Read the window.".to_string())
+        };
+    let mut hooks = Quiet;
+    let _ = super::write_run(
+        "read the screen and wait",
+        &Context::default(),
+        &|| true,
+        &mut hooks,
+        &mut chat,
+        &mut execute,
+    )
+    .unwrap();
+    assert_eq!(executed.get(), 2);
+    assert_eq!(steps, 2);
 }

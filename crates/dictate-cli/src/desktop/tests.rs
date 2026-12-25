@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 fn window(handle: usize, app: &str, title: &str) -> WindowInfo {
     WindowInfo {
@@ -108,6 +109,52 @@ fn urls_are_approved_only_when_the_request_mentions_the_host() {
     let page = prepare_open(None, Some(&search_url("Ronaldo")), None).unwrap();
     assert!(approved(&page, "Abre uma página do Ronaldo."));
     assert!(!approved(&page, "Abre uma página do Messi."));
+}
+#[test]
+fn bare_domains_become_https_links_and_file_names_do_not() {
+    assert_eq!(
+        bare_url("github.com").as_deref(),
+        Some("https://github.com")
+    );
+    assert_eq!(
+        bare_url("www.example.pt").as_deref(),
+        Some("https://www.example.pt")
+    );
+    assert_eq!(
+        bare_url("news.ycombinator.com").as_deref(),
+        Some("https://news.ycombinator.com")
+    );
+    assert_eq!(bare_url("notepad"), None);
+    assert_eq!(bare_url("report.txt"), None);
+    assert_eq!(bare_url("setup.exe"), None);
+    assert_eq!(bare_url("Notes.app"), None);
+    assert_eq!(bare_url("https://github.com"), None);
+    assert_eq!(bare_url("github.com/user"), None);
+    assert_eq!(bare_url("two words.com"), None);
+    let site = prepare_open(Some("github.com"), None, None).unwrap();
+    assert_eq!(site.launch, Launch::Url("https://github.com".to_string()));
+    assert!(approved(&site, "abre github.com"));
+    let app = prepare_open(Some("notepad"), None, None).unwrap();
+    assert_eq!(app.launch, Launch::Program("notepad.exe".to_string()));
+}
+#[test]
+fn mail_drafts_are_checked_and_need_the_address_in_the_request() {
+    let draft = "mailto:ana@exemplo.pt?subject=Ol%C3%A1&body=Teste";
+    assert_eq!(checked_url(draft).unwrap(), draft);
+    assert!(checked_url("mailto:ana@exemplo.pt").is_ok());
+    assert!(checked_url("mailto://ana@exemplo.pt").is_err());
+    assert!(checked_url("mailto:ana@exemplo.pt?cc=joao@exemplo.pt").is_err());
+    assert!(checked_url("mailto:ana@exemplo.pt?subject=bad%zz").is_err());
+    assert!(checked_url("mailto:without-at").is_err());
+    assert!(checked_url("mailto:ana@exemplo.pt#frag").is_err());
+    let prepared = prepare_open(None, Some(draft), None).unwrap();
+    assert!(matches!(prepared.launch, Launch::Mailto(_)));
+    assert_eq!(prepared.label, "an email draft to ana@exemplo.pt");
+    assert!(approved(
+        &prepared,
+        "manda um email para ana@exemplo.pt sobre o projeto"
+    ));
+    assert!(!approved(&prepared, "open notepad"));
 }
 #[test]
 fn search_urls_encode_words_and_accents() {

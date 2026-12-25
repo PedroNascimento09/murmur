@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, Stdio};
@@ -419,6 +420,10 @@ fn vision_for(config: &Config) -> bool {
     }
 }
 
+pub fn screen_vision_allowed() -> bool {
+    vision_for(&crate::config::load())
+}
+
 pub fn capabilities_for(config: &Config) -> ProviderCapabilities {
     let name = normalize(&config.writer_provider);
     let context_window = context_window_for(config);
@@ -522,7 +527,7 @@ pub fn prepare() -> Result<(), String> {
     if normalize(&config.writer_provider) == "local" {
         return crate::generate::ensure();
     }
-    if config.skydive_mode {
+    if config.skydive_mode && vision_for(&config) {
         crate::generate::vision::warm();
     }
     missing().map_or(Ok(()), Err)
@@ -753,6 +758,38 @@ pub fn state() -> serde_json::Value {
     })
 }
 
+fn remote_warm_url(config: &Config) -> Option<String> {
+    let name = normalize(&config.writer_provider);
+    if !matches!(
+        name.as_str(),
+        "openai" | "anthropic" | "gemini" | "groq" | "openrouter"
+    ) {
+        return None;
+    }
+    let base = base_url(config, &name);
+    Some(match name.as_str() {
+        "anthropic" => anthropic_endpoint(&base),
+        "gemini" => {
+            let model = if config.writer_model.trim().is_empty() {
+                suggestions(&name)
+                    .first()
+                    .copied()
+                    .unwrap_or("gemini-2.5-flash")
+            } else {
+                config.writer_model.trim()
+            };
+            gemini_endpoint(&base, model, true)
+        }
+        _ => endpoint(&base),
+    })
+}
+
+pub(crate) fn prewarm(config: &Config) {
+    if let Some(url) = remote_warm_url(config) {
+        warm_http(&url);
+    }
+}
+
 pub fn active_provider(config: &Config) -> Result<Box<dyn AgentProvider>, String> {
     let name = normalize(&config.writer_provider);
     if name == "local" {
@@ -890,10 +927,19 @@ pub fn chat(
     static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let config = crate::config::load();
     let provider = active_provider(&config)?;
-    match retry_chat(&*provider, system, turns, keep, emit, false, &NONCE) {
+    let started = std::time::Instant::now();
+    let mut first = false;
+    let mut timed = |token: &str| {
+        if !first {
+            first = true;
+            crate::perf::record("llm_ttft_ms", started.elapsed().as_millis() as u64);
+        }
+        emit(token);
+    };
+    match retry_chat(&*provider, system, turns, keep, &mut timed, false, &NONCE) {
         Ok(text) => Ok(text),
         Err(error) if external_fallback(&config, &error) => LocalDriver
-            .chat(system, turns, keep, emit)
+            .chat(system, turns, keep, &mut timed)
             .map_err(|_| error),
         Err(error) => Err(error),
     }
@@ -908,10 +954,19 @@ pub fn chat_json(
     static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let config = crate::config::load();
     let provider = active_provider(&config)?;
-    match retry_chat(&*provider, system, turns, keep, emit, true, &NONCE) {
+    let started = std::time::Instant::now();
+    let mut first = false;
+    let mut timed = |token: &str| {
+        if !first {
+            first = true;
+            crate::perf::record("llm_ttft_ms", started.elapsed().as_millis() as u64);
+        }
+        emit(token);
+    };
+    match retry_chat(&*provider, system, turns, keep, &mut timed, true, &NONCE) {
         Ok(text) => Ok(text),
         Err(error) if external_fallback(&config, &error) => LocalDriver
-            .chat_json(system, turns, keep, emit)
+            .chat_json(system, turns, keep, &mut timed)
             .map_err(|_| error),
         Err(error) => Err(error),
     }
@@ -949,7 +1004,10 @@ pub fn look(
 }
 
 mod http;
-use http::{messages, run_anthropic, run_gemini, run_openai_messages, run_openai_request};
+use http::{
+    messages, prewarm as warm_http, run_anthropic, run_gemini, run_openai_messages,
+    run_openai_request,
+};
 
 mod drivers;
 use drivers::{AnthropicDriver, CliDriver, GeminiDriver, LocalDriver, OpenAiDriver};
@@ -985,25 +1043,146 @@ fn cli_label(command: &str) -> &'static str {
 fn preset_args(name: &str, model: &str) -> Vec<String> {
     let base: &[&str] = match name {
         "claude" => &["-p", "--output-format", "text"],
-        "codex" => &["exec", "--skip-git-repo-check"],
         "opencode" => &["run"],
         "kilocode" => &["run"],
         _ => &[],
     };
     let mut args: Vec<String> = base.iter().map(|value| (*value).to_string()).collect();
-    if !model.is_empty()
-        && matches!(
-            name,
-            "claude" | "codex" | "opencode" | "kilocode" | "gemini"
-        )
-    {
+    if !model.is_empty() && matches!(name, "claude" | "opencode" | "kilocode" | "gemini") {
         args.push("--model".to_string());
         args.push(model.to_string());
     }
-    if name == "codex" {
-        args.push("-".to_string());
-    }
     args
+}
+
+const CODEX_LOCKED_ARGS: &[&str] = &[
+    "exec",
+    "--skip-git-repo-check",
+    "--sandbox",
+    "read-only",
+    "--ephemeral",
+    "--ignore-user-config",
+    "-c",
+    "web_search=\"disabled\"",
+];
+
+const CODEX_LOCKED_FEATURES: &[&str] = &[
+    "shell_tool",
+    "unified_exec",
+    "apps",
+    "plugins",
+    "browser_use",
+    "browser_use_external",
+    "computer_use",
+    "in_app_browser",
+    "image_generation",
+    "view_image",
+    "multi_agent",
+    "multi_agent_v2",
+    "memories",
+    "hooks",
+    "goals",
+    "request_permissions_tool",
+    "skill_mcp_dependency_install",
+    "standalone_web_search",
+    "web_search_request",
+    "web_search_cached",
+    "sleep_tool",
+    "tool_suggest",
+];
+
+fn codex_args(model: &str, features: &[String]) -> Result<Vec<String>, String> {
+    if !features.iter().any(|feature| feature == "shell_tool") {
+        return Err(
+            "Murmur could not lock down this Codex version. Update Codex, or pick another provider."
+                .to_string(),
+        );
+    }
+    let mut args: Vec<String> = CODEX_LOCKED_ARGS
+        .iter()
+        .map(|value| (*value).to_string())
+        .collect();
+    for feature in CODEX_LOCKED_FEATURES {
+        if features.iter().any(|known| known == feature) {
+            args.push("--disable".to_string());
+            args.push((*feature).to_string());
+        }
+    }
+    if !model.is_empty() {
+        args.push("--model".to_string());
+        args.push(model.to_string());
+    }
+    args.push("-".to_string());
+    Ok(args)
+}
+
+fn codex_features(program: &str) -> Option<Vec<String>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Vec<String>>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    if let Some(found) = cache.lock().ok().and_then(|map| map.get(program).cloned()) {
+        return Some(found);
+    }
+    let path = program_path(program)?;
+    let mut command = build_command(
+        &path.to_string_lossy(),
+        &["features".to_string(), "list".to_string()],
+    )
+    .ok()?;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command.spawn().ok()?;
+    let guard = ChildGuard::attach(&child);
+    let mut stdout = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut out = String::new();
+        if let Some(pipe) = stdout.take() {
+            let _ = pipe.take(1024 * 1024).read_to_string(&mut out);
+        }
+        out
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => {
+                let _ = reader.join();
+                return None;
+            }
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            _ => {
+                stop_child(&mut child, &guard);
+                let _ = reader.join();
+                return None;
+            }
+        }
+    }
+    let out = reader.join().ok()?;
+    let mut features: Vec<String> = out
+        .lines()
+        .filter_map(|line| line.split_whitespace().next().map(str::to_string))
+        .collect();
+    features.sort();
+    features.dedup();
+    if features.is_empty() {
+        return None;
+    }
+    if let Ok(mut map) = cache.lock() {
+        map.insert(program.to_string(), features.clone());
+    }
+    Some(features)
+}
+
+fn codex_preset(program: &str, model: &str) -> Result<Vec<String>, String> {
+    let features = codex_features(program).ok_or_else(|| {
+        "Murmur could not check which Codex tools can be turned off. Update Codex, or pick another provider."
+            .to_string()
+    })?;
+    codex_args(model, &features)
 }
 
 /// Models that a CLI tool reports for itself. Empty when the tool cannot list them.
@@ -1440,6 +1619,7 @@ fn run_cli_with_image(
     let args = if args.is_empty() {
         let chosen = crate::config::load().writer_model.trim().to_string();
         match known {
+            Some("codex") => codex_preset(&program, &chosen)?,
             Some(name) => preset_args(name, &chosen),
             None => Vec::new(),
         }

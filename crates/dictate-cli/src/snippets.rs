@@ -7,7 +7,7 @@ pub fn command(args: &[String]) -> Result<(), String> {
         None | Some("list") => {
             if stored.snippets.is_empty() {
                 println!(
-                    "no saved phrases yet: dictate snippet add \"my address\" \"12 Rua das Flores, Lisboa\""
+                    "no saved phrases yet: murmur snippet add \"my address\" \"12 Rua das Flores, Lisboa\""
                 );
             }
             for (cue, value) in &stored.snippets {

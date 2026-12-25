@@ -7,7 +7,7 @@ pub(super) fn typed(value: Option<&str>) -> String {
             "Typed the text. The field now reads: \"{}\"",
             clip(value, MAX_VALUE)
         ),
-        _ => "Typed the text into the focused field. Dictate could not read it back.".to_string(),
+        _ => "Typed the text into the focused field. Murmur could not read it back.".to_string(),
     }
 }
 
@@ -372,7 +372,7 @@ pub(super) fn visible(controls: &[Control]) -> String {
 }
 
 pub fn is_destructive(name: &str) -> bool {
-    let folded = fold(name);
+    let folded = crate::desktop::normalize(name);
     let tokens: Vec<&str> = folded
         .split(|character: char| !character.is_alphanumeric())
         .filter(|token| !token.is_empty())
@@ -381,9 +381,152 @@ pub fn is_destructive(name: &str) -> bool {
         if is_unspaced(cue) {
             folded.contains(cue)
         } else {
-            tokens.iter().any(|token| token == cue)
+            let cue = crate::desktop::normalize(cue);
+            tokens.iter().any(|token| *token == cue)
         }
-    })
+    }) || DESTRUCTIVE_PHRASES
+        .iter()
+        .any(|phrase| crate::desktop::has_phrase(&folded, phrase))
+}
+
+const DESTRUCTIVE_PHRASES: &[&str] = &[
+    "log in",
+    "sign in",
+    "place order",
+    "iniciar sessao",
+    "finalizar compra",
+];
+
+/// Fields where typing can sign in, prove identity or move money, so the
+/// agent asks the person before it types there.
+pub fn is_sensitive_field(name: &str) -> bool {
+    let folded = crate::desktop::normalize(name);
+    if folded.is_empty() {
+        return false;
+    }
+    const WORDS: &[&str] = &[
+        "password",
+        "passwd",
+        "passcode",
+        "senha",
+        "cvv",
+        "cvc",
+        "otp",
+        "pin",
+        "username",
+        "login",
+        "utilizador",
+        "usuario",
+        "utilisateur",
+        "contrasena",
+        "passwort",
+        "kennwort",
+        "benutzername",
+        "kartennummer",
+        "sicherheitscode",
+        "bestatigungscode",
+    ];
+    const PHRASES: &[&str] = &[
+        "palavra passe",
+        "user name",
+        "nome de utilizador",
+        "nome de usuario",
+        "card number",
+        "numero do cartao",
+        "numero de cartao",
+        "verification code",
+        "codigo de verificacao",
+        "codigo de verificacion",
+        "one time code",
+        "one time password",
+        "security code",
+        "codigo de seguranca",
+        "codigo de seguridad",
+        "numero de tarjeta",
+        "mot de passe",
+        "nom dutilisateur",
+        "numero de carte",
+        "code de verification",
+        "code de securite",
+        "nome utente",
+        "numero di carta",
+        "codice di verifica",
+        "codice di sicurezza",
+        "iniciar sessao",
+        "sign in",
+    ];
+    let tokens: Vec<&str> = folded
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .collect();
+    WORDS.iter().any(|word| tokens.contains(word))
+        || PHRASES
+            .iter()
+            .any(|phrase| crate::desktop::has_phrase(&folded, phrase))
+}
+
+const ENTER_SEND_EXCEPTIONS: &[&str] = &[
+    "search",
+    "pesquisa",
+    "pesquisar",
+    "find",
+    "procurar",
+    "address",
+    "endereco",
+    "url",
+    "subject",
+    "assunto",
+    "name",
+    "nome",
+    "title",
+    "titulo",
+    "contact",
+    "contacto",
+    "to",
+    "para",
+    "cc",
+    "bcc",
+];
+
+pub fn blocks_enter_send(name: &str) -> bool {
+    let folded = crate::desktop::normalize(name);
+    ENTER_SEND_EXCEPTIONS
+        .iter()
+        .any(|cue| crate::desktop::has_phrase(&folded, cue))
+}
+
+pub fn is_send_field(name: &str) -> bool {
+    if blocks_enter_send(name) {
+        return false;
+    }
+    let folded = crate::desktop::normalize(name);
+    const CUES: &[&str] = &[
+        "message", "mensagem", "reply", "resposta", "chat", "compose",
+    ];
+    CUES.iter()
+        .any(|cue| crate::desktop::has_phrase(&folded, cue))
+}
+
+pub fn is_chat_window(title: &str) -> bool {
+    let folded = crate::desktop::normalize(title);
+    const APPS: &[&str] = &[
+        "whatsapp",
+        "telegram",
+        "discord",
+        "slack",
+        "teams",
+        "messenger",
+        "signal",
+        "outlook",
+        "gmail",
+        "mail",
+        "thunderbird",
+        "mensagens",
+        "messages",
+        "chat",
+    ];
+    APPS.iter()
+        .any(|app| crate::desktop::has_phrase(&folded, app))
 }
 
 pub(super) fn is_unspaced(cue: &str) -> bool {
@@ -396,6 +539,9 @@ pub(super) fn is_unspaced(cue: &str) -> bool {
 
 const DESTRUCTIVE: &[&str] = &[
     "send",
+    "login",
+    "signin",
+    "checkout",
     "submit",
     "delete",
     "remove",
@@ -454,6 +600,9 @@ const DESTRUCTIVE: &[&str] = &[
     "finish",
     "save",
     "enviar",
+    "entrar",
+    "encomendar",
+    "submeter",
     "eliminar",
     "apagar",
     "excluir",

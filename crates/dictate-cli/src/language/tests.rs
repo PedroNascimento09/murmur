@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{check_list, detect, guess, split};
 fn codes(list: &[&str]) -> Vec<String> {
     list.iter().map(|code| code.to_string()).collect()
@@ -76,4 +77,41 @@ fn a_second_script_is_kept_beside_the_main_language() {
     let detection = detect("The meeting is at noon こんにちは", &codes(&["en", "ja"]));
     assert!(detection.languages.contains(&"en".to_string()));
     assert!(detection.languages.contains(&"ja".to_string()));
+}
+
+#[test]
+fn short_phrases_with_technical_loanwords_keep_the_usual_language() {
+    let preferred = vec!["pt".to_string(), "en".to_string()];
+    for phrase in [
+        "faz deploy",
+        "deploy",
+        "pull request",
+        "abre o ficheiro",
+        "faz o commit da branch",
+    ] {
+        let guess = super::guess(phrase, &preferred).expect("a language");
+        assert_eq!(guess.language, "pt", "phrase: {phrase}");
+    }
+}
+
+#[test]
+fn short_phrases_with_english_structure_switch_to_english() {
+    let preferred = vec!["pt".to_string(), "en".to_string()];
+    for phrase in [
+        "where is the error",
+        "click continue",
+        "open the pull request",
+        "write it for me",
+    ] {
+        let guess = super::guess(phrase, &preferred).expect("a language");
+        assert_eq!(guess.language, "en", "phrase: {phrase}");
+    }
+}
+
+#[test]
+fn mixed_portuguese_with_technical_terms_stays_portuguese() {
+    let preferred = vec!["pt".to_string(), "en".to_string()];
+    let detection = super::detect("faz o deploy da branch e abre o pull request", &preferred);
+    let primary = detection.primary.expect("primary");
+    assert_eq!(primary.language, "pt");
 }

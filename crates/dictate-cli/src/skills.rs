@@ -118,11 +118,40 @@ fn save_at(path: &Path, skills: &[Skill]) -> Result<(), String> {
 
 /// Keeps only replay-safe calls of a finished task and stores the sequence
 /// under its app and normalized request.
+fn mentions_password(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::String(text) => text == crate::screen::PASSWORD_MASK,
+        serde_json::Value::Array(items) => items.iter().any(mentions_password),
+        serde_json::Value::Object(map) => map.iter().any(|(key, item)| {
+            (key == "password" && item.as_bool() == Some(true)) || mentions_password(item)
+        }),
+        _ => false,
+    }
+}
+
+fn redact_value(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::String(text) => serde_json::Value::String(crate::secure::redact(text)),
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(redact_value).collect())
+        }
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.iter()
+                .map(|(key, item)| (key.clone(), redact_value(item)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 pub fn learn(process: &str, request: &str, actions: &[serde_json::Value]) -> bool {
     learn_at(&skills_path(), process, request, actions)
 }
 
 fn learn_at(path: &Path, process: &str, request: &str, actions: &[serde_json::Value]) -> bool {
+    if actions.iter().any(mentions_password) {
+        return false;
+    }
     let process = normalize(process);
     let intent = normalize(request);
     if process.is_empty() || intent.is_empty() {
@@ -137,7 +166,7 @@ fn learn_at(path: &Path, process: &str, request: &str, actions: &[serde_json::Va
                 .is_some_and(|tool| LEARNABLE.contains(&tool))
         })
         .take(MAX_ACTIONS)
-        .cloned()
+        .map(redact_value)
         .collect();
     let mutates = kept.iter().any(|action| {
         action
@@ -199,6 +228,17 @@ fn best_hint_at(path: &Path, process: &str, request: &str) -> Option<Skill> {
 
 pub fn find(process: &str, request: &str) -> Option<Skill> {
     find_at(&skills_path(), process, request)
+}
+
+pub(crate) fn clear_at(path: &Path) -> Result<(), String> {
+    let _guard = LOCK
+        .lock()
+        .map_err(|_| "The learned recipes could not be cleared.".to_string())?;
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
 }
 
 /// One line the model can follow when the window changed slightly and the
@@ -628,5 +668,39 @@ mod tests {
             .actions
             .iter()
             .all(|action| action["tool"] != "run_command"));
+    }
+
+    #[test]
+    fn password_actions_are_never_learned() {
+        let masked = vec![serde_json::json!({
+            "tool": "type_text",
+            "args": { "text": "[password]" }
+        })];
+        assert!(mentions_password(&masked[0]));
+        let flagged = [serde_json::json!({
+            "tool": "type_text",
+            "args": { "text": "secret", "password": true }
+        })];
+        assert!(mentions_password(&flagged[0]));
+        let normal = [serde_json::json!({
+            "tool": "type_text",
+            "args": { "text": "hello" }
+        })];
+        assert!(!mentions_password(&normal[0]));
+        assert!(!learn("notepad", "type secret", &masked));
+    }
+
+    #[test]
+    fn secrets_are_redacted_before_a_recipe_is_saved() {
+        let path = temp("redact");
+        let calls = vec![
+            serde_json::json!({"tool": "click_control", "args": {"name": "Field"}}),
+            serde_json::json!({"tool": "type_text", "args": {"text": "key sk-abcdefgh12345678"}}),
+        ];
+        assert!(learn_at(&path, "notepad", "paste key", &calls));
+        let saved = find_at(&path, "notepad", "paste key").unwrap();
+        let text = serde_json::to_string(&saved.actions).unwrap();
+        assert!(text.contains("[redacted]"), "{text}");
+        assert!(!text.contains("abcdefgh12345678"), "{text}");
     }
 }

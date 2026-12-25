@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::http::{host_is_local, origin_allowed};
 use super::*;
 use std::time::Instant;
@@ -108,6 +109,15 @@ pub(super) fn handle(
         return answer;
     }
     if let Some(answer) = routes::logs::route(method, path, stream, &headers, token) {
+        return answer;
+    }
+    if let Some(answer) = routes::memory::route(method, path, stream, &headers, token) {
+        return answer;
+    }
+    if let Some(answer) = routes::doctor::route(method, path, stream, &headers, token) {
+        return answer;
+    }
+    if let Some(answer) = routes::demo::route(method, path, stream, &headers, token) {
         return answer;
     }
     if let Some(answer) = routes::computer::route(method, path, stream, &headers, token, &body) {

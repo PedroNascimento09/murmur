@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 

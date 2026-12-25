@@ -87,10 +87,10 @@ pub fn check_microphone(value: &str) -> Result<String, String> {
         return Ok(String::new());
     }
     if wanted.chars().count() > 120 {
-        return Err("that microphone name is longer than Dictate can store".to_string());
+        return Err("that microphone name is longer than Murmur can store".to_string());
     }
     if wanted.chars().any(char::is_control) {
-        return Err("that microphone name has characters Dictate cannot use".to_string());
+        return Err("that microphone name has characters Murmur cannot use".to_string());
     }
     Ok(wanted.to_string())
 }

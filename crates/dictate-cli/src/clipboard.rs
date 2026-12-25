@@ -13,11 +13,19 @@ pub use receipts::start_paste;
 
 pub const LEASE_SECONDS: u64 = 10;
 const LEASE: Duration = Duration::from_secs(LEASE_SECONDS);
+const RAW_LIMIT: usize = 16 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RawFormat {
+    format: u32,
+    bytes: Vec<u8>,
+}
 
 #[derive(Clone)]
 struct Snapshot {
     text: Option<String>,
     image: Option<Picture>,
+    formats: Vec<RawFormat>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +53,12 @@ trait Backend {
     fn image(&mut self) -> Option<Picture>;
     fn set_text(&mut self, text: &str) -> Result<(), String>;
     fn set_image(&mut self, image: &Picture) -> Result<(), String>;
+    fn raw_formats(&mut self) -> Vec<RawFormat> {
+        Vec::new()
+    }
+    fn set_raw_formats(&mut self, _raw: &[RawFormat]) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 impl Backend for Clipboard {
@@ -74,6 +88,16 @@ impl Backend for Clipboard {
             },
         )
         .map_err(|error| error.to_string())
+    }
+
+    #[cfg(windows)]
+    fn raw_formats(&mut self) -> Vec<RawFormat> {
+        windows_formats::read()
+    }
+
+    #[cfg(windows)]
+    fn set_raw_formats(&mut self, raw: &[RawFormat]) -> Result<(), String> {
+        windows_formats::write(raw)
     }
 }
 
@@ -208,16 +232,28 @@ fn capture(backend: &mut dyn Backend) -> Snapshot {
     Snapshot {
         text: backend.text(),
         image: backend.image(),
+        formats: backend.raw_formats(),
     }
 }
 
 fn restore_snapshot(backend: &mut dyn Backend, snapshot: &Snapshot) -> Result<(), String> {
+    if !snapshot.formats.is_empty() && backend.set_raw_formats(&snapshot.formats).is_ok() {
+        return Ok(());
+    }
     if let Some(image) = &snapshot.image {
         return backend.set_image(image);
     }
     match &snapshot.text {
         Some(text) => backend.set_text(text),
         None => Ok(()),
+    }
+}
+
+fn take_lease(stored: &mut Option<Lease>, generation: u64) -> Option<Lease> {
+    if stored.as_ref().map(|active| active.generation) == Some(generation) {
+        stored.take()
+    } else {
+        None
     }
 }
 
@@ -252,17 +288,105 @@ fn restore_after(snapshot: Snapshot, generation: u64, expected: String, after: D
         thread::sleep(remaining.min(Duration::from_millis(100)));
     }
     let mut lease = match state().lock() {
-        Ok(lease) => lease,
-        Err(error) => error.into_inner(),
+        Ok(mut lease) => take_lease(&mut lease, generation),
+        Err(error) => take_lease(&mut error.into_inner(), generation),
     };
-    if lease.as_ref().map(|active| active.generation) != Some(generation) {
+    let Some(active) = lease.take() else {
         return;
-    }
+    };
     let mut clipboard = match Clipboard::new() {
         Ok(clipboard) => clipboard,
         Err(_) => return,
     };
-    let _ = restore_if_current(&mut clipboard, &mut lease, &snapshot, generation, &expected);
+    let _ = restore_if_current(
+        &mut clipboard,
+        &mut Some(active),
+        &snapshot,
+        generation,
+        &expected,
+    );
+}
+
+#[cfg(windows)]
+mod windows_formats {
+    use super::{RawFormat, RAW_LIMIT};
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, OpenClipboard,
+        SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+    };
+
+    struct Open;
+
+    impl Drop for Open {
+        fn drop(&mut self) {
+            let _ = unsafe { CloseClipboard() };
+        }
+    }
+
+    fn open() -> Option<Open> {
+        unsafe { OpenClipboard(None) }.ok().map(|()| Open)
+    }
+
+    pub fn read() -> Vec<RawFormat> {
+        let Some(_guard) = open() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut total = 0usize;
+        let mut format = 0u32;
+        loop {
+            format = unsafe { EnumClipboardFormats(format) };
+            if format == 0 {
+                break;
+            }
+            let Ok(handle) = (unsafe { GetClipboardData(format) }) else {
+                continue;
+            };
+            if handle.0.is_null() {
+                continue;
+            }
+            let global = HGLOBAL(handle.0);
+            let size = unsafe { GlobalSize(global) };
+            if size == 0 || total.saturating_add(size) > RAW_LIMIT {
+                continue;
+            }
+            let ptr = unsafe { GlobalLock(global) } as *const u8;
+            if ptr.is_null() {
+                continue;
+            }
+            let bytes = unsafe { std::slice::from_raw_parts(ptr, size) }.to_vec();
+            let _ = unsafe { GlobalUnlock(global) };
+            out.push(RawFormat { format, bytes });
+            total += size;
+        }
+        out
+    }
+
+    pub fn write(raw: &[RawFormat]) -> Result<(), String> {
+        let _guard = open().ok_or_else(|| "the system clipboard did not open".to_string())?;
+        unsafe { EmptyClipboard() }
+            .map_err(|error| format!("the system clipboard refused the restore: {error}"))?;
+        for item in raw {
+            let Ok(handle) = (unsafe { GlobalAlloc(GMEM_MOVEABLE, item.bytes.len()) }) else {
+                continue;
+            };
+            let ptr = unsafe { GlobalLock(handle) } as *mut u8;
+            if ptr.is_null() {
+                let _ = unsafe { GlobalFree(Some(handle)) };
+                continue;
+            }
+            unsafe { std::ptr::copy_nonoverlapping(item.bytes.as_ptr(), ptr, item.bytes.len()) };
+            let _ = unsafe { GlobalUnlock(handle) };
+            if unsafe { SetClipboardData(item.format, Some(HANDLE(handle.0))) }.is_err() {
+                let _ = unsafe { GlobalFree(Some(handle)) };
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(windows)]
@@ -302,6 +426,7 @@ mod tests {
     struct Memory {
         text: Option<String>,
         image: Option<Picture>,
+        formats: Vec<RawFormat>,
         writes: usize,
     }
 
@@ -325,6 +450,18 @@ mod tests {
             self.writes += 1;
             self.image = Some(image.clone());
             self.text = None;
+            Ok(())
+        }
+
+        fn raw_formats(&mut self) -> Vec<RawFormat> {
+            self.formats.clone()
+        }
+
+        fn set_raw_formats(&mut self, raw: &[RawFormat]) -> Result<(), String> {
+            self.writes += 1;
+            self.formats = raw.to_vec();
+            self.text = None;
+            self.image = None;
             Ok(())
         }
     }
@@ -376,6 +513,7 @@ mod tests {
         let snapshot = Snapshot {
             text: Some("older".into()),
             image: None,
+            formats: Vec::new(),
         };
         let mut lease = Some(Lease {
             generation: 7,
@@ -393,6 +531,7 @@ mod tests {
         let mut board = Memory {
             text: None,
             image: Some(picture()),
+            formats: Vec::new(),
             writes: 0,
         };
         let snapshot = capture(&mut board);
@@ -442,5 +581,49 @@ mod tests {
         restore_snapshot(&mut pixels, &saved.snapshot).unwrap();
         assert_eq!(pixels.image, Some(picture()));
         assert_eq!(pixels.text, None);
+    }
+
+    #[test]
+    fn multi_format_clipboard_round_trips_through_a_snapshot() {
+        let rich = vec![
+            RawFormat {
+                format: 49161,
+                bytes: b"<b>Hi</b>".to_vec(),
+            },
+            RawFormat {
+                format: 15,
+                bytes: vec![0, 0, 0, 0, 1, 0, 0, 0],
+            },
+        ];
+        let mut board = Memory {
+            text: Some("Hello".into()),
+            formats: rich.clone(),
+            ..Memory::default()
+        };
+        let snapshot = capture(&mut board);
+        assert_eq!(snapshot.formats, rich);
+        board.set_text("temporary paste").unwrap();
+        restore_snapshot(&mut board, &snapshot).unwrap();
+        assert_eq!(board.formats, rich);
+        assert_eq!(snapshot.formats.len(), 2);
+        assert_eq!(RAW_LIMIT, 16 * 1024 * 1024);
+    }
+
+    #[test]
+    fn expired_lease_is_taken_and_freed() {
+        let snapshot = Snapshot {
+            text: Some("old".into()),
+            image: None,
+            formats: Vec::new(),
+        };
+        let mut stored = Some(Lease {
+            generation: 4,
+            snapshot,
+            sequence: None,
+        });
+        let taken = take_lease(&mut stored, 4).expect("a lease");
+        assert_eq!(taken.generation, 4);
+        assert!(stored.is_none());
+        assert!(take_lease(&mut stored, 4).is_none());
     }
 }

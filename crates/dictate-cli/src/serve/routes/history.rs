@@ -59,9 +59,21 @@ pub(crate) fn route(
         },
         ("GET", "/history/export") => {
             let days = crate::config::load().history_days;
-            match crate::history::export(days) {
-                Ok(text) => respond_named(stream, "dictate-dictations.md", text.as_bytes())
-                    .map(|()| Flow::Serve),
+            let plain = parameter(query, "plain") == "1";
+            let exported = if plain {
+                crate::history::export(days)
+            } else {
+                crate::history::export_sealed(days)
+            };
+            match exported {
+                Ok(text) => {
+                    let name = if plain {
+                        "dictate-dictations.md"
+                    } else {
+                        "dictate-dictations.sealed.txt"
+                    };
+                    respond_named(stream, name, text.as_bytes()).map(|()| Flow::Serve)
+                }
                 Err(message) => error(stream, "500 Internal Server Error", &message),
             }
         }

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
-mod capture;
+pub(crate) mod capture;
 mod dirty;
 #[cfg(windows)]
 mod duplication;
@@ -52,6 +52,7 @@ struct State {
     mode: Option<Source>,
     frames: u64,
     error: Option<String>,
+    private: bool,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -90,6 +91,20 @@ pub(crate) struct Mark {
 pub(crate) struct Visual {
     pub(crate) changed: bool,
     pub(crate) opened: bool,
+}
+
+pub(crate) fn action_effect(
+    before: Option<&crate::screen::UiState>,
+    after: Option<&crate::screen::UiState>,
+    visual: &Visual,
+) -> &'static str {
+    if visual.changed || visual.opened {
+        return "confirmed";
+    }
+    match (before, after) {
+        (Some(left), Some(right)) if left != right => "confirmed",
+        _ => "no_visible_change",
+    }
 }
 
 pub(crate) fn mark(window: usize) -> Mark {
@@ -259,6 +274,167 @@ pub(crate) fn settled(mark: &Mark, region: Option<Rect>, wait_ms: u64) -> Visual
     }
 }
 
+pub(crate) fn frame_text(window: usize) -> Option<String> {
+    let shot = match RING.lock() {
+        Ok(ring) => ring
+            .latest()
+            .filter(|shot| shot.window == window || window == 0),
+        Err(_) => None,
+    }?;
+    let capture =
+        crate::vision::capture_from_jpeg((*shot.full).clone(), 0, 0, shot.width, shot.height)
+            .ok()?;
+    let lines = crate::vision::ocr(&capture).ok()?;
+    let text = lines
+        .into_iter()
+        .map(|line| line.text.trim().to_string())
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<String>>()
+        .join("\n");
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+pub(crate) const WAIT_CAP_MS: u64 = 15_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WaitResult {
+    Found,
+    Timeout,
+    Cancelled(&'static str),
+}
+
+fn text_has(haystack: &str, needle: &str) -> bool {
+    haystack.to_lowercase().contains(needle)
+}
+
+fn uia_has(window: usize, target: &str) -> bool {
+    if window == 0 {
+        return false;
+    }
+    let Ok(screen) = crate::screen::read(window) else {
+        return false;
+    };
+    if text_has(&screen.title, target) || text_has(&screen.text, target) {
+        return true;
+    }
+    screen
+        .controls
+        .iter()
+        .any(|control| text_has(&control.name, target) || text_has(&control.value, target))
+}
+
+fn ocr_has(target: &str) -> bool {
+    let shot = match RING.lock() {
+        Ok(ring) => ring.latest(),
+        Err(_) => None,
+    };
+    let Some(shot) = shot else {
+        return false;
+    };
+    let Ok(capture) =
+        crate::vision::capture_from_jpeg((*shot.full).clone(), 0, 0, shot.width, shot.height)
+    else {
+        return false;
+    };
+    let Ok(lines) = crate::vision::ocr(&capture) else {
+        return false;
+    };
+    lines.iter().any(|line| text_has(&line.text, target))
+}
+
+pub(crate) fn wait_loop(
+    target: &str,
+    timeout_ms: u64,
+    events: &Receiver<Signal>,
+    keep: &dyn Fn() -> bool,
+    foreground: &dyn Fn() -> Option<String>,
+    probe: &dyn Fn() -> bool,
+) -> WaitResult {
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms.min(WAIT_CAP_MS));
+    if !keep() {
+        return WaitResult::Cancelled("stopped");
+    }
+    if probe() {
+        return WaitResult::Found;
+    }
+    let baseline = foreground();
+    let mut expected_new = false;
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return WaitResult::Timeout;
+        }
+        let remaining = deadline.saturating_duration_since(now);
+        match events.recv_timeout(remaining) {
+            Ok(signal) => {
+                if !keep() {
+                    return WaitResult::Cancelled("stopped");
+                }
+                if let Signal::Uia(event) = &signal {
+                    if event.kind == UiaKind::WindowOpened
+                        && (text_has(&event.name, target) || text_has(&event.detail, target))
+                    {
+                        expected_new = true;
+                    }
+                }
+                if probe() {
+                    return WaitResult::Found;
+                }
+                let current = foreground();
+                if !expected_new && baseline != current && current.is_some() {
+                    return WaitResult::Cancelled("foreground_changed");
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if !keep() {
+                    return WaitResult::Cancelled("stopped");
+                }
+                return if probe() {
+                    WaitResult::Found
+                } else {
+                    WaitResult::Timeout
+                };
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return if probe() {
+                    WaitResult::Found
+                } else {
+                    WaitResult::Timeout
+                };
+            }
+        }
+    }
+}
+
+pub(crate) fn wait_for(target: &str, timeout_ms: u64, keep_going: &dyn Fn() -> bool) -> WaitResult {
+    let needle = target.trim().to_lowercase();
+    if needle.is_empty() {
+        return WaitResult::Cancelled("empty_target");
+    }
+    let events = subscribe();
+    let keep = || {
+        keep_going()
+            && !crate::task::current()
+                .is_some_and(|state| state.status == crate::task::Status::Paused)
+    };
+    let foreground = || {
+        crate::insert::foreground()
+            .ok()
+            .map(|(handle, app)| format!("{handle}:{app}"))
+    };
+    let probe = || {
+        let window = crate::insert::foreground()
+            .map(|(handle, _)| handle)
+            .unwrap_or(0);
+        uia_has(window, &needle) || ocr_has(&needle)
+    };
+    wait_loop(&needle, timeout_ms, &events, &keep, &foreground, &probe)
+}
+
 pub(crate) fn start() {
     START.call_once(|| {
         if let Ok(mut state) = STATE.lock() {
@@ -267,6 +443,7 @@ pub(crate) fn start() {
                 mode: None,
                 frames: 0,
                 error: None,
+                private: false,
             });
         }
         let _ = std::thread::Builder::new()
@@ -308,6 +485,14 @@ pub(super) fn set_error(error: String) {
     }
 }
 
+fn set_private(private: bool) {
+    if let Ok(mut state) = STATE.lock() {
+        if let Some(state) = state.as_mut() {
+            state.private = private;
+        }
+    }
+}
+
 fn set_mode(source: Option<Source>) {
     if let Ok(mut state) = STATE.lock() {
         if let Some(state) = state.as_mut() {
@@ -325,10 +510,15 @@ fn count_frame() {
     }
 }
 
-fn clear_ring() {
+pub(crate) fn clear_ring() {
     if let Ok(mut ring) = RING.lock() {
         ring.clear();
     }
+}
+
+pub(crate) fn forget() {
+    clear_ring();
+    router::clear();
 }
 
 pub(crate) fn set_tip(offer: Offer) {
@@ -386,14 +576,14 @@ fn capture_loop() {
     let mut seq = 0u64;
     let mut full_at: Option<Instant> = None;
     let mut last_check = Instant::now();
-    let mut allowed = crate::config::load().screen_memory;
+    let mut allowed = crate::config::load().screen_memory_on();
     if !allowed {
         set_mode(None);
     }
     loop {
         if last_check.elapsed() >= Duration::from_millis(500) {
             last_check = Instant::now();
-            allowed = crate::config::load().screen_memory;
+            allowed = crate::config::load().screen_memory_on();
             if !allowed {
                 clear_ring();
                 full_at = None;
@@ -405,6 +595,19 @@ fn capture_loop() {
             continue;
         }
         let front = foreground_window();
+        let display = capture::monitor_rect(front).or(monitor);
+        let hidden = (front != 0 && crate::screen::private_window(front))
+            || display.is_some_and(|(x, y, width, height)| {
+                crate::screen::private_window_on(x, y, width, height)
+            });
+        if hidden {
+            clear_ring();
+            full_at = None;
+            set_private(true);
+            std::thread::sleep(Duration::from_millis(120));
+            continue;
+        }
+        set_private(false);
         let wanted = capture::monitor_rect(front);
         if front != 0 && wanted.is_some() && wanted != monitor {
             monitor = wanted;
@@ -462,12 +665,18 @@ fn capture_loop() {
 }
 
 pub(crate) fn status() -> serde_json::Value {
-    let (running, mode, frames, error) = match STATE.lock() {
+    let (running, mode, frames, error, private) = match STATE.lock() {
         Ok(state) => match state.as_ref() {
-            Some(state) => (state.running, state.mode, state.frames, state.error.clone()),
-            None => (false, None, 0, None),
+            Some(state) => (
+                state.running,
+                state.mode,
+                state.frames,
+                state.error.clone(),
+                state.private,
+            ),
+            None => (false, None, 0, None, false),
         },
-        Err(_) => (false, None, 0, None),
+        Err(_) => (false, None, 0, None, false),
     };
     let (bytes, recent, last) = match RING.lock() {
         Ok(ring) => {
@@ -524,7 +733,7 @@ pub(crate) fn status() -> serde_json::Value {
         }
         None => serde_json::Value::Null,
     };
-    let enabled = crate::config::load().screen_memory;
+    let enabled = crate::config::load().screen_memory_on();
     serde_json::json!({
         "enabled": enabled,
         "running": running && enabled,
@@ -533,6 +742,7 @@ pub(crate) fn status() -> serde_json::Value {
         "recent": recent,
         "bytes": bytes,
         "error": error,
+        "private": private,
         "last": last,
         "tip": tip,
     })
@@ -562,6 +772,28 @@ mod tests {
     }
 
     #[test]
+    fn forgetting_memory_clears_the_screen_ring() {
+        let shot = Arc::new(ring::Shot {
+            seq: 1,
+            at: Instant::now(),
+            source: Source::Dxgi,
+            window: 1,
+            width: 8,
+            height: 8,
+            hash: 0,
+            dirty: Vec::new(),
+            crops: Vec::new(),
+            full: Arc::new(vec![1, 2, 3]),
+        });
+        if let Ok(mut ring) = RING.lock() {
+            ring.push(shot);
+        }
+        assert!(RING.lock().ok().and_then(|ring| ring.latest()).is_some());
+        forget();
+        assert!(RING.lock().ok().and_then(|ring| ring.latest()).is_none());
+    }
+
+    #[test]
     fn a_mark_without_a_watched_frame_never_triggers_a_fallback() {
         let mark = Mark {
             at: Instant::now(),
@@ -572,6 +804,44 @@ mod tests {
         let visual = settled(&mark, None, 0);
         assert!(visual.changed);
         assert!(!visual.opened);
+    }
+
+    #[test]
+    fn the_effect_of_an_action_needs_a_visual_or_uia_change() {
+        use super::action_effect;
+        use crate::screen::UiState;
+        let quiet = Visual {
+            changed: false,
+            opened: false,
+        };
+        let moved = Visual {
+            changed: true,
+            opened: false,
+        };
+        let before = UiState {
+            title: "Notes".to_string(),
+            controls: 4,
+            focused: "Name".to_string(),
+            value: String::new(),
+        };
+        let kept = before.clone();
+        let edited = UiState {
+            value: "Hello".to_string(),
+            ..before.clone()
+        };
+        assert_eq!(
+            action_effect(Some(&before), Some(&kept), &moved),
+            "confirmed"
+        );
+        assert_eq!(
+            action_effect(Some(&before), Some(&edited), &quiet),
+            "confirmed"
+        );
+        assert_eq!(
+            action_effect(Some(&before), Some(&kept), &quiet),
+            "no_visible_change"
+        );
+        assert_eq!(action_effect(None, None, &quiet), "no_visible_change");
     }
 
     #[test]
@@ -590,5 +860,97 @@ mod tests {
         };
         assert!(touches(a, a));
         assert!(!touches(a, b));
+    }
+
+    #[test]
+    fn wait_for_wakes_on_signals_and_cancels_cleanly() {
+        use super::{wait_loop, Signal, UiaEvent, UiaKind, WaitResult};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let (sender, events) = mpsc::channel();
+        let seen = Arc::new(AtomicBool::new(false));
+        let flag = seen.clone();
+        let feed = sender.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(25));
+            flag.store(true, Ordering::SeqCst);
+            let _ = feed.send(Signal::Uia(UiaEvent {
+                kind: UiaKind::StructureChanged,
+                window: 5,
+                name: "Export complete".to_string(),
+                detail: String::new(),
+            }));
+        });
+        let started = Instant::now();
+        let outcome = wait_loop(
+            "export complete",
+            1000,
+            &events,
+            &|| true,
+            &|| Some("1:notes".to_string()),
+            &|| seen.load(Ordering::SeqCst),
+        );
+        assert_eq!(outcome, WaitResult::Found);
+        assert!(started.elapsed() < Duration::from_millis(800));
+
+        let (_idle, silent) = mpsc::channel();
+        assert_eq!(
+            wait_loop(
+                "missing",
+                30,
+                &silent,
+                &|| true,
+                &|| Some("1:notes".to_string()),
+                &|| false,
+            ),
+            WaitResult::Timeout
+        );
+
+        let (cancel_tx, cancel_events) = mpsc::channel();
+        let allow = Arc::new(AtomicBool::new(true));
+        let gate = allow.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(15));
+            gate.store(false, Ordering::SeqCst);
+            let _ = cancel_tx.send(Signal::Changed);
+        });
+        assert_eq!(
+            wait_loop(
+                "nothing",
+                1000,
+                &cancel_events,
+                &|| allow.load(Ordering::SeqCst),
+                &|| Some("1:notes".to_string()),
+                &|| false,
+            ),
+            WaitResult::Cancelled("stopped")
+        );
+
+        let (front_tx, front_events) = mpsc::channel();
+        let moved = Arc::new(AtomicBool::new(false));
+        let swapped = moved.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(15));
+            swapped.store(true, Ordering::SeqCst);
+            let _ = front_tx.send(Signal::Changed);
+        });
+        assert_eq!(
+            wait_loop(
+                "nothing",
+                1000,
+                &front_events,
+                &|| true,
+                &|| {
+                    Some(if moved.load(Ordering::SeqCst) {
+                        "2:other".to_string()
+                    } else {
+                        "1:notes".to_string()
+                    })
+                },
+                &|| false,
+            ),
+            WaitResult::Cancelled("foreground_changed")
+        );
     }
 }

@@ -66,7 +66,7 @@ fn copy(stream: &mut dyn Stream, session: &Session) -> Result<Flow, String> {
             return respond_json(
                 stream,
                 "400 Bad Request",
-                &error_json("Dictate has no window to read from"),
+                &error_json("Murmur has no window to read from"),
             )
             .map(|()| Flow::Serve);
         }

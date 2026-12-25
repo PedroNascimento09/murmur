@@ -71,7 +71,7 @@ impl Log {
     }
 
     pub fn begin(&self) -> Session {
-        let id = now_millis();
+        let id = next_id();
         CURRENT.with(|current| current.set(id));
         self.append(&Record {
             event: "start".to_string(),
@@ -339,24 +339,66 @@ fn now_millis() -> u64 {
         .unwrap_or_default()
 }
 
+static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Session ids must never repeat, even when two sessions begin inside the
+/// same millisecond. A repeated id merges two sessions into one report.
+fn next_id() -> u64 {
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    now_millis()
+        .saturating_mul(1_000_000)
+        .saturating_add(seq % 1_000_000)
+        .max(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Mutex;
 
+    /// Session tests share the global panic hook and the thread-local
+    /// current id, so they must never run side by side.
+    static LOCK: Mutex<()> = Mutex::new(());
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-    fn temporary() -> PathBuf {
+    /// A private directory per test. It deletes itself when the test ends,
+    /// so a later run can never read a previous run's records.
+    struct Guard {
+        dir: PathBuf,
+    }
+
+    impl Guard {
+        fn path(&self) -> PathBuf {
+            self.dir.join("log").join("sessions.jsonl")
+        }
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn temporary() -> Guard {
         let unique = COUNTER.fetch_add(1, Ordering::SeqCst);
-        std::env::temp_dir().join(format!(
-            "dictate-sessions-{}-{unique}/log",
-            std::process::id()
-        ))
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or_default();
+        Guard {
+            dir: std::env::temp_dir().join(format!(
+                "dictate-sessions-{}-{unique}-{stamp}",
+                std::process::id()
+            )),
+        }
     }
 
     #[test]
     fn clearing_the_log_removes_what_it_held_without_failing_twice() {
-        let log = Log::at(temporary().join("sessions.jsonl"));
+        let _lock = LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let dir = temporary();
+        let log = Log::at(dir.path());
         log.crash(7, "the engine stopped", "engine.rs:12");
         assert_eq!(log.recent(10).len(), 1);
         log.clear().expect("the log was cleared");
@@ -366,7 +408,9 @@ mod tests {
 
     #[test]
     fn a_panic_is_recorded_as_a_crashed_session() {
-        let log = Log::at(temporary().join("sessions.jsonl"));
+        let _lock = LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let dir = temporary();
+        let log = Log::at(dir.path());
         install_hook(log.clone());
         let session = log.begin();
         let outcome = std::panic::catch_unwind(|| panic!("boom in the session log test"));
@@ -382,12 +426,13 @@ mod tests {
         assert!(last.location.contains("sessions.rs"), "{last:?}");
         CURRENT.with(|current| current.set(0));
         drop(session);
-        let _ = fs::remove_dir_all(temporary().parent().unwrap_or(&temporary()));
     }
 
     #[test]
     fn a_clean_session_is_not_counted_as_a_crash() {
-        let log = Log::at(temporary().join("sessions.jsonl"));
+        let _lock = LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let dir = temporary();
+        let log = Log::at(dir.path());
         let session = log.begin();
         session.finish();
         let report = log.report(None);
@@ -402,7 +447,9 @@ mod tests {
 
     #[test]
     fn a_corrupt_log_does_not_stop_the_startup_or_the_report() {
-        let path = temporary().join("sessions.jsonl");
+        let _lock = LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let dir = temporary();
+        let path = dir.path();
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(
             &path,
@@ -416,9 +463,23 @@ mod tests {
         assert_eq!(report.sessions, 2, "{report:?}");
         assert_eq!(report.crashed, 1, "{report:?}");
         assert_eq!(report.clean, 1, "{report:?}");
-        let created = Log::at(temporary().join("missing/sessions.jsonl"));
+        let missing = temporary();
+        let created = Log::at(missing.path().join("../missing/sessions.jsonl"));
         created.begin().finish();
         assert_eq!(created.report(None).clean, 1);
+    }
+
+    #[test]
+    fn two_sessions_in_the_same_millisecond_never_share_an_id() {
+        let _lock = LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let dir = temporary();
+        let log = Log::at(dir.path());
+        let first = log.begin();
+        let second = log.begin();
+        assert_ne!(first.id(), second.id());
+        first.finish();
+        second.finish();
+        assert_eq!(log.report(None).sessions, 2);
     }
 
     #[test]
@@ -447,7 +508,9 @@ mod tests {
 
     #[test]
     fn the_log_keeps_only_the_newest_records() {
-        let log = Log::at(temporary().join("sessions.jsonl"));
+        let _lock = LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let dir = temporary();
+        let log = Log::at(dir.path());
         for _ in 0..(MAX_RECORDS / 2 + 20) {
             log.begin().finish();
         }

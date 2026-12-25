@@ -58,6 +58,33 @@ fn fit(image: &RgbImage, max_side: u32) -> RgbImage {
         .unwrap_or_else(|| RgbImage::new(scaled_width, scaled_height))
 }
 
+pub(crate) fn dhash(image: &RgbImage) -> u64 {
+    dhash_rgb(image.width(), image.height(), image.as_raw())
+}
+
+pub(crate) fn dhash_rgb(width: u32, height: u32, rgb: &[u8]) -> u64 {
+    if width == 0 || height == 0 || rgb.len() < (width as usize * height as usize * 3) {
+        return 0;
+    }
+    let sample = |col: u32, row: u32| -> u32 {
+        let x = (((2 * col + 1) * width) / 18).min(width - 1);
+        let y = (((2 * row + 1) * height) / 16).min(height - 1);
+        let at = (y as usize * width as usize + x as usize) * 3;
+        (u32::from(rgb[at]) * 77 + u32::from(rgb[at + 1]) * 150 + u32::from(rgb[at + 2]) * 29) >> 8
+    };
+    let mut bits = 0u64;
+    for row in 0..8 {
+        for col in 0..8 {
+            bits = (bits << 1) | u64::from(sample(col, row) > sample(col + 1, row));
+        }
+    }
+    bits
+}
+
+pub(crate) fn hamming(a: u64, b: u64) -> u32 {
+    (a ^ b).count_ones()
+}
+
 pub(super) fn build_shot(
     raw: RawFrame,
     seq: u64,
@@ -65,8 +92,10 @@ pub(super) fn build_shot(
     source: Source,
     reuse_full: Option<Arc<Vec<u8>>>,
 ) -> Result<Shot, String> {
-    let image = RgbImage::from_raw(raw.width, raw.height, raw.rgb)
+    let mut image = RgbImage::from_raw(raw.width, raw.height, raw.rgb)
         .ok_or_else(|| "the screen frame has the wrong size".to_string())?;
+    crate::vision::blackout_rgb(&mut image, window, raw.origin_x, raw.origin_y);
+    let hash = dhash(&image);
     let bounds = Rect {
         x: raw.origin_x,
         y: raw.origin_y,
@@ -109,6 +138,7 @@ pub(super) fn build_shot(
         window,
         width: raw.width,
         height: raw.height,
+        hash,
         dirty,
         crops,
         full,
@@ -134,6 +164,22 @@ mod tests {
             dirty: Vec::new(),
             rgb,
         }
+    }
+
+    #[test]
+    fn dhash_is_stable_for_flat_frames_and_counts_near_duplicates() {
+        let flat = RgbImage::from_pixel(90, 80, image::Rgb([120, 120, 120]));
+        assert_eq!(dhash(&flat), 0);
+        let rising = RgbImage::from_fn(90, 80, |x, _| image::Rgb([(x * 2) as u8, 0, 0]));
+        let falling = RgbImage::from_fn(90, 80, |x, _| image::Rgb([((89 - x) * 2) as u8, 0, 0]));
+        assert_eq!(dhash(&rising), 0);
+        assert_eq!(dhash(&falling), u64::MAX);
+        assert_eq!(hamming(dhash(&rising), dhash(&falling)), 64);
+        let mut one_cell = rising.clone();
+        one_cell.put_pixel(85, 5, image::Rgb([0, 0, 0]));
+        let distance = hamming(dhash(&rising), dhash(&one_cell));
+        assert!((1..=2).contains(&distance), "distance {distance}");
+        assert_eq!(hamming(0b1010, 0b1000), 1);
     }
 
     #[test]

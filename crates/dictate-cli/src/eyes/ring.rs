@@ -34,6 +34,7 @@ pub(super) struct Shot {
     pub(super) window: usize,
     pub(super) width: u32,
     pub(super) height: u32,
+    pub(super) hash: u64,
     pub(super) dirty: Vec<Rect>,
     pub(super) crops: Vec<Crop>,
     pub(super) full: Arc<Vec<u8>>,
@@ -74,7 +75,21 @@ impl Ring {
     }
 
     pub(super) fn clear(&mut self) {
+        for shot in self.items.drain(..) {
+            let mut shot = shot;
+            if let Some(inner) = Arc::get_mut(&mut shot) {
+                if let Some(full) = Arc::get_mut(&mut inner.full) {
+                    full.shrink_to_fit();
+                }
+                for crop in &mut inner.crops {
+                    if let Some(jpeg) = Arc::get_mut(&mut crop.jpeg) {
+                        jpeg.shrink_to_fit();
+                    }
+                }
+            }
+        }
         self.items.clear();
+        self.items.shrink_to_fit();
     }
 
     pub(super) fn bytes(&self) -> usize {
@@ -99,6 +114,7 @@ mod tests {
             window: 1,
             width: 8,
             height: 8,
+            hash: 0,
             dirty: Vec::new(),
             crops: vec![Crop {
                 rect: Rect {
@@ -141,6 +157,19 @@ mod tests {
         assert_eq!(recent[0].seq, 2);
         ring.clear();
         assert!(ring.latest().is_none());
+        assert_eq!(ring.bytes(), 0);
+    }
+
+    #[test]
+    fn clear_releases_reserved_buffer_capacity() {
+        let start = Instant::now();
+        let mut ring = Ring::new();
+        for seq in 1..=(CAPACITY as u64) {
+            ring.push(shot(seq, start));
+        }
+        assert!(ring.items.capacity() >= CAPACITY);
+        ring.clear();
+        assert!(ring.items.capacity() < CAPACITY);
         assert_eq!(ring.bytes(), 0);
     }
 }

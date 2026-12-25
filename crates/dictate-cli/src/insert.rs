@@ -71,7 +71,7 @@ pub fn extend_recorded(window: usize, previous: &str, text: &str) -> Result<(), 
         .is_some_and(|record| record.target == window && record.text == previous);
     if !matches {
         return Err(
-            "Dictate cannot verify the previous text or cursor position, so it did not change the field."
+            "Murmur cannot verify the previous text or cursor position, so it did not change the field."
                 .to_string(),
         );
     }
@@ -109,7 +109,7 @@ pub fn replace_with(window: usize, raw: &str, cleaned: &str, mode: &str) -> Resu
         .as_ref()
         .is_some_and(|record| record.target == window && record.text == raw);
     if !matches {
-        return Err("Dictate cannot verify the previous text or cursor position, so it did not change the field.".to_string());
+        return Err("Murmur cannot verify the previous text or cursor position, so it did not change the field.".to_string());
     }
     delete_back(window, raw)?;
     if cleaned.is_empty() {
@@ -159,7 +159,7 @@ pub fn undo_last() -> Result<bool, String> {
         Some(record) => record,
         None => {
             let older = pop_stack().ok_or_else(|| {
-                "there is no dictation to undo; the last text Dictate typed is already gone"
+                "there is no dictation to undo; the last text Murmur typed is already gone"
                     .to_string()
             })?;
             delete_back(older.target, &older.text)?;
@@ -189,7 +189,7 @@ fn wait_modifiers_released() -> Result<(), String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(800);
     while !win::modifiers_released() {
         if std::time::Instant::now() >= deadline {
-            return Err("let go of the shortcut keys first, so Dictate can finish".to_string());
+            return Err("let go of the shortcut keys first, so Murmur can finish".to_string());
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -276,7 +276,7 @@ fn live_foreground() -> Result<usize, String> {
         GetWindowThreadProcessId(window, &mut process);
     }
     if own_process(process) {
-        return Err("Dictate itself has the focus, so the text would land in Dictate".to_string());
+        return Err("Murmur itself has the focus, so the text would land in Murmur".to_string());
     }
     Ok(window as usize)
 }
@@ -556,6 +556,76 @@ fn guard_click_point(window: win::Window, x: i32, y: i32) -> Result<(), String> 
             "The click point is outside the active monitors, so Murmur did not click.".to_string(),
         );
     }
+    check_covered(window, x, y)
+}
+
+fn occlusion_verdict(
+    target: usize,
+    target_process: u32,
+    hit_root: usize,
+    hit_process: u32,
+    hit_title: &str,
+    hit_is_own: bool,
+) -> Result<(), String> {
+    if hit_root == 0
+        || hit_root == target
+        || (target_process != 0 && hit_process == target_process)
+        || hit_is_own
+    {
+        return Ok(());
+    }
+    let label = if hit_title.trim().is_empty() {
+        "another window".to_string()
+    } else {
+        format!("\"{}\"", hit_title.trim())
+    };
+    Err(format!(
+        "The click point is covered by {label}, so Murmur did not click."
+    ))
+}
+
+#[cfg(windows)]
+fn check_covered(window: win::Window, x: i32, y: i32) -> Result<(), String> {
+    use win::*;
+    let hit = unsafe { WindowFromPoint(Point { x, y }) };
+    if hit.is_null() {
+        return Ok(());
+    }
+    let root = {
+        let ancestor = unsafe { GetAncestor(hit, 2) };
+        if ancestor.is_null() {
+            hit
+        } else {
+            ancestor
+        }
+    };
+    let mut target_process = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(window, &mut target_process);
+    }
+    let mut hit_process = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(root, &mut hit_process);
+    }
+    let mut buffer = [0u16; 160];
+    let copied = unsafe { GetWindowTextW(root, buffer.as_mut_ptr(), buffer.len() as i32) };
+    let title = if copied > 0 {
+        String::from_utf16_lossy(&buffer[..copied as usize])
+    } else {
+        String::new()
+    };
+    occlusion_verdict(
+        window as usize,
+        target_process,
+        root as usize,
+        hit_process,
+        &title,
+        own_process(hit_process),
+    )
+}
+
+#[cfg(not(windows))]
+fn check_covered(_window: usize, _x: i32, _y: i32) -> Result<(), String> {
     Ok(())
 }
 
@@ -565,6 +635,11 @@ pub fn click_point(target: usize, x: i32, y: i32, right: bool, count: u8) -> Res
     let window = target as Window;
     if unsafe { GetForegroundWindow() } != window {
         return Err("the window you were writing in is not in front any more".to_string());
+    }
+    if let Some(message) =
+        crate::screen::hung_block(target).or_else(|| crate::screen::elevation_block(target))
+    {
+        return Err(message);
     }
     guard_click_point(window, x, y)?;
     glide_cursor(window, x, y)?;
@@ -778,6 +853,12 @@ fn type_raw(target: usize, text: &str) -> Result<(), String> {
     let window = target as Window;
     wait_modifiers_released()?;
     ensure_front(window)?;
+    if let Some(message) =
+        crate::screen::hung_block(target).or_else(|| crate::screen::elevation_block(target))
+    {
+        return Err(message);
+    }
+    let _ = crate::screen::refocus_editable(target);
     let mut batch: Vec<Input> = Vec::new();
     for character in text.chars() {
         if character == '\n' {
@@ -813,6 +894,12 @@ fn paste_quick(target: usize, text: &str) -> Result<(), String> {
     let window = target as Window;
     wait_modifiers_released()?;
     ensure_front(window)?;
+    if let Some(message) =
+        crate::screen::hung_block(target).or_else(|| crate::screen::elevation_block(target))
+    {
+        return Err(message);
+    }
+    let _ = crate::screen::refocus_editable(target);
     crate::clipboard::copy_for(text, std::time::Duration::from_millis(80))?;
     send(&[Input::control(false), Input::key(VK_V, false)])?;
     std::thread::sleep(std::time::Duration::from_millis(100));
@@ -1263,7 +1350,7 @@ pub fn copy_selection(window: usize) -> Result<String, String> {
         }
         if terminal_window(window) {
             return Err(
-                "Dictate cannot copy a selection from a terminal. Copy the words yourself."
+                "Murmur cannot copy a selection from a terminal. Copy the words yourself."
                     .to_string(),
             );
         }
@@ -1336,7 +1423,7 @@ pub fn replace_span(
     cleaned: &str,
 ) -> Result<(), String> {
     if !raw.is_empty() {
-        return Err("Dictate cannot verify the previous text or cursor position, so it did not change the field.".to_string());
+        return Err("Murmur cannot verify the previous text or cursor position, so it did not change the field.".to_string());
     }
     if !cleaned.is_empty() {
         field.write(window, cleaned)?;

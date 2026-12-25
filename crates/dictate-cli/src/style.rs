@@ -52,6 +52,21 @@ pub fn app_style(process: &str, overrides: &std::collections::BTreeMap<String, S
         .unwrap_or_default()
 }
 
+/// The extra instructions saved for the process in front, or an empty string.
+pub fn app_instructions(
+    process: &str,
+    saved: &std::collections::BTreeMap<String, String>,
+) -> String {
+    let key = process_key(process);
+    if key.is_empty() {
+        return String::new();
+    }
+    saved
+        .get(&key)
+        .map(|text| text.trim().to_string())
+        .unwrap_or_default()
+}
+
 /// The tone that applies to a dictation or writer request in `app`: an
 /// explicit global style wins, then the per-app rule and user overrides.
 pub fn resolve(app: &str, stored: &dictate_core::settings::Config) -> String {
@@ -246,6 +261,19 @@ fn excited(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn app_instructions_follow_the_process_name() {
+        let mut saved = BTreeMap::new();
+        saved.insert("notepad.exe".to_string(), "Short sentences".to_string());
+        assert_eq!(
+            app_instructions("C:\\Apps\\Notepad.EXE", &saved),
+            "Short sentences"
+        );
+        assert_eq!(app_instructions("calc.exe", &saved), "");
+        assert_eq!(app_instructions("", &saved), "");
+    }
 
     #[test]
     fn formal_closes_the_sentence_and_capitalises_after_a_stop() {

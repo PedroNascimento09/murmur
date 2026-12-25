@@ -22,6 +22,10 @@ struct CacheEntry {
 }
 
 static CACHE: std::sync::Mutex<Option<CacheEntry>> = std::sync::Mutex::new(None);
+static PREFETCHED: std::sync::Mutex<Option<(std::time::Instant, usize, u64)>> =
+    std::sync::Mutex::new(None);
+static PREFETCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const PREFETCH_TTL: std::time::Duration = std::time::Duration::from_secs(2);
 static CACHE_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static ACTIONS: std::sync::Mutex<Option<(Option<std::time::SystemTime>, bool)>> =
     std::sync::Mutex::new(None);
@@ -77,6 +81,27 @@ fn input_tick() -> u64 {
 
 pub(crate) fn last_input_tick() -> u64 {
     input_tick()
+}
+
+/// Screen position of the pointer, in the same pixels as click_at.
+#[cfg(windows)]
+pub fn cursor_position() -> Option<(i32, i32)> {
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetCursorPos(point: *mut Point) -> i32;
+    }
+    let mut point = Point { x: 0, y: 0 };
+    (unsafe { GetCursorPos(&mut point) } != 0).then_some((point.x, point.y))
+}
+
+#[cfg(not(windows))]
+pub fn cursor_position() -> Option<(i32, i32)> {
+    None
 }
 
 #[cfg(windows)]
@@ -146,10 +171,32 @@ pub(crate) fn window_open(_window: usize) -> bool {
 }
 
 pub(crate) const NO_WINDOW: &str =
-    "Dictate has no window to act in. Start the dictation in the app you want it to use.";
+    "Murmur has no window to act in. Start the dictation in the app you want it to use.";
 const NOT_FRONT: &str = "The window you were writing in is not in front any more.";
 pub(crate) const OFF: &str =
     "Screen actions are off. Turn on \"Let Murmur act in the app window\" on the Murmur page.";
+pub(crate) const PRIVATE_APP: &str =
+    "Murmur does not look at password manager or excluded app windows. Continue in the app window you want it to use.";
+const PRIVATE_APPS: &[&str] = &[
+    "keepass",
+    "keepass64",
+    "keepassxc",
+    "keeweb",
+    "1password",
+    "1password7",
+    "bitwarden",
+    "dashlane",
+    "enpass",
+    "lastpass",
+    "nordpass",
+    "protonpass",
+    "keeper",
+    "roboform",
+    "stickypassword",
+    "consent",
+    "logonui",
+    "credentialuibroker",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Control {
@@ -158,7 +205,18 @@ pub struct Control {
     pub enabled: bool,
     pub offscreen: bool,
     pub focused: bool,
+    pub password: bool,
     pub value: String,
+}
+
+pub(crate) const PASSWORD_MASK: &str = "[password]";
+
+fn mask_value(is_password: bool, raw: &str) -> String {
+    if is_password {
+        PASSWORD_MASK.to_string()
+    } else {
+        raw.to_string()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -173,6 +231,36 @@ pub struct Screen {
     pub controls: Vec<Control>,
     pub scroll: Option<Scroll>,
     pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiState {
+    pub title: String,
+    pub controls: usize,
+    pub focused: String,
+    pub value: String,
+}
+
+pub fn ui_state(window: usize) -> Option<UiState> {
+    let screen = read(window).ok()?;
+    let focused = screen
+        .controls
+        .iter()
+        .find(|control| control.focused)
+        .map(|control| format!("{}:{}", control.name, control.kind))
+        .unwrap_or_default();
+    let value = screen
+        .controls
+        .iter()
+        .find(|control| control.focused)
+        .map(|control| control.value.clone())
+        .unwrap_or_default();
+    Some(UiState {
+        title: screen.title,
+        controls: screen.controls.len(),
+        focused,
+        value,
+    })
 }
 
 pub fn allowed() -> bool {
@@ -211,6 +299,12 @@ pub fn read(window: usize) -> Result<Screen, String> {
     if window == 0 {
         return Err(NO_WINDOW.to_string());
     }
+    if private_window(window) {
+        return Err(PRIVATE_APP.to_string());
+    }
+    if let Some(message) = hung_block(window) {
+        return Err(message);
+    }
     let version = CACHE_VERSION.load(std::sync::atomic::Ordering::SeqCst);
     let front = foreground_handle();
     let input = input_tick();
@@ -229,9 +323,14 @@ pub fn read(window: usize) -> Result<Screen, String> {
         }
     }
     if !enabled {
-        return answer(move || platform::read(window));
+        let started = std::time::Instant::now();
+        let result = answer(move || platform::read(window));
+        crate::perf::record("uia_ms", started.elapsed().as_millis() as u64);
+        return result;
     }
+    let started = std::time::Instant::now();
     let screen = answer(move || platform::read(window))?;
+    crate::perf::record("uia_ms", started.elapsed().as_millis() as u64);
     if let Ok(mut slot) = CACHE.lock() {
         if CACHE_VERSION.load(std::sync::atomic::Ordering::SeqCst) == version {
             *slot = Some(CacheEntry {
@@ -244,7 +343,57 @@ pub fn read(window: usize) -> Result<Screen, String> {
             });
         }
     }
+    if let Some(control) = screen.controls.iter().find(|control| {
+        control.focused && control.enabled && !control.offscreen && editable_control(control)
+    }) {
+        remember_editable(window, control);
+    }
     Ok(screen)
+}
+
+fn prefetch_due(
+    last: Option<&(std::time::Instant, usize, u64)>,
+    window: usize,
+    tick: u64,
+    now: std::time::Instant,
+) -> bool {
+    match last {
+        Some((at, kept, kept_tick)) => {
+            *kept != window
+                || *kept_tick != tick
+                || now.saturating_duration_since(*at) >= PREFETCH_TTL
+        }
+        None => true,
+    }
+}
+
+/// Reads the window controls ahead of the request, while the person is still
+/// speaking or typing the order, so the snapshot is warm when it arrives.
+pub fn prefetch(window: usize) {
+    use std::sync::atomic::Ordering;
+    if window == 0 || !allowed() || own_window(window) {
+        return;
+    }
+    let tick = input_tick();
+    let now = std::time::Instant::now();
+    if let Ok(mut slot) = PREFETCHED.lock() {
+        if !prefetch_due(slot.as_ref(), window, tick, now) {
+            return;
+        }
+        *slot = Some((now, window, tick));
+    }
+    if PREFETCHING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("murmur-screen-warm".to_string())
+        .spawn(move || {
+            let _ = read(window);
+            PREFETCHING.store(false, Ordering::Release);
+        });
+    if spawned.is_err() {
+        PREFETCHING.store(false, Ordering::Release);
+    }
 }
 
 /// Resolves a control reference (`#2` or a name) to the real control name.
@@ -270,6 +419,7 @@ pub fn control_of(window: usize, reference: &str) -> Result<Control, String> {
             enabled: true,
             offscreen: false,
             focused: false,
+            password: false,
             value: String::new(),
         }),
     }
@@ -326,11 +476,14 @@ fn check_focused_field(window: usize) -> Result<(), String> {
 }
 
 pub fn click_with(window: usize, reference: &str, silent: bool) -> Result<String, String> {
+    if let Some(message) = hung_block(window).or_else(|| elevation_block(window)) {
+        return Err(message);
+    }
     let wanted = checked_name(reference)?;
     if parse_id(&wanted).is_none() {
         if is_destructive(&wanted) {
             return Err(format!(
-                "Dictate will not press \"{wanted}\" on its own. Ask the person to confirm it."
+                "Murmur will not click \"{wanted}\" on its own. Click it only after the person confirms; nothing is done before that."
             ));
         }
         if !silent && (window == 0 || !platform::front(window)) {
@@ -346,7 +499,7 @@ pub fn click_with(window: usize, reference: &str, silent: bool) -> Result<String
     }
     if is_destructive(&control.name) {
         return Err(format!(
-            "Dictate will not press \"{}\" on its own. Ask the person to confirm it.",
+            "Murmur will not click \"{}\" on its own. Click it only after the person confirms; nothing is done before that.",
             control.name
         ));
     }
@@ -455,6 +608,14 @@ enum PendingAction {
         x2: i32,
         y2: i32,
     },
+    Type {
+        control: Option<Control>,
+        text: String,
+    },
+    Key {
+        control: Option<Control>,
+        keys: String,
+    },
 }
 
 fn pending_info(action: &PendingAction) -> (&'static str, String) {
@@ -462,7 +623,154 @@ fn pending_info(action: &PendingAction) -> (&'static str, String) {
         PendingAction::Control(control) => ("click_control", control.name.clone()),
         PendingAction::Point { x, y, .. } => ("click_at", format!("{x}, {y}")),
         PendingAction::Drag { x1, y1, x2, y2 } => ("drag", format!("{x1}, {y1} to {x2}, {y2}")),
+        PendingAction::Type { control, .. } => (
+            "type_text",
+            control
+                .as_ref()
+                .map(|control| control.name.clone())
+                .unwrap_or_else(|| "the field in front".to_string()),
+        ),
+        PendingAction::Key { control, keys } => (
+            "press_key",
+            control
+                .as_ref()
+                .map(|control| control.name.clone())
+                .unwrap_or_else(|| keys.clone()),
+        ),
     }
+}
+
+/// Asks the person before typing into a sign-in, verification or payment
+/// field, and before typing anything that looks like a password, key or
+/// token. Returns `None` when neither applies.
+pub fn ask_sensitive_type(window: usize, text: &str) -> Result<Option<String>, String> {
+    if !platform::front(window) {
+        return Err(NOT_FRONT.to_string());
+    }
+    let control = focused_control(window);
+    if let Some(control) = &control {
+        if control.password {
+            return Err(
+                "The field in front is a password field. Murmur will not type in it.".to_string(),
+            );
+        }
+    }
+    let sensitive = control
+        .as_ref()
+        .is_some_and(|control| describe::is_sensitive_field(&control.name));
+    let secret = crate::secure::secret_like(text);
+    if !sensitive && !secret {
+        return Ok(None);
+    }
+    forget();
+    crate::desktop::forget();
+    crate::pc::forget();
+    if let Ok(mut slot) = PENDING.lock() {
+        *slot = Some(Pending {
+            window,
+            action: PendingAction::Type {
+                control: control.clone(),
+                text: text.to_string(),
+            },
+            at: std::time::Instant::now(),
+        });
+    }
+    if sensitive {
+        let name = control
+            .as_ref()
+            .map(|control| control.name.clone())
+            .unwrap_or_default();
+        return Ok(Some(format!(
+            "Type into \"{name}\"? Nothing is typed until you confirm, within 60 seconds."
+        )));
+    }
+    let place = control
+        .as_ref()
+        .map(|control| format!(" into \"{}\"", control.name))
+        .unwrap_or_default();
+    Ok(Some(format!(
+        "This text looks like a password, key or token. Type it{place} anyway?"
+    )))
+}
+
+fn risky_combo(key: &Key) -> Option<&'static str> {
+    if key.mods.win && !key.mods.ctrl && !key.mods.alt && !key.mods.shift {
+        match key.vk {
+            0x4C => return Some("It locks this computer."),
+            0x52 => return Some("It opens the Run dialog."),
+            _ => {}
+        }
+    }
+    if key.mods.alt && !key.mods.ctrl && !key.mods.shift && !key.mods.win && key.vk == 0x73 {
+        return Some("It closes the window in front.");
+    }
+    if key.mods.ctrl && key.mods.shift && !key.mods.alt && !key.mods.win && key.vk == 0x1B {
+        return Some("It opens Task Manager.");
+    }
+    None
+}
+
+/// Asks the person before risky key combinations and before Enter in a message
+/// box, where it can send what was typed. Returns `None` for every other key.
+pub fn ask_send_key(window: usize, keys: &str) -> Result<Option<String>, String> {
+    let key = key_of(keys)?;
+    if let Some(reason) = risky_combo(&key) {
+        if !platform::front(window) {
+            return Err(NOT_FRONT.to_string());
+        }
+        forget();
+        crate::desktop::forget();
+        crate::pc::forget();
+        if let Ok(mut slot) = PENDING.lock() {
+            *slot = Some(Pending {
+                window,
+                action: PendingAction::Key {
+                    control: None,
+                    keys: keys.to_string(),
+                },
+                at: std::time::Instant::now(),
+            });
+        }
+        return Ok(Some(format!(
+            "Press {}? {reason} Nothing is done until you confirm, within 60 seconds.",
+            key.label
+        )));
+    }
+    if key.vk != 0x0D || key.mods.ctrl || key.mods.alt || key.mods.shift || key.mods.win {
+        return Ok(None);
+    }
+    if !platform::front(window) {
+        return Err(NOT_FRONT.to_string());
+    }
+    let Some(control) = focused_control(window) else {
+        return Ok(None);
+    };
+    if control.password || !editable_control(&control) {
+        return Ok(None);
+    }
+    let screen = read(window)?;
+    let sends = describe::is_send_field(&control.name)
+        || (describe::is_chat_window(&screen.title) && !describe::blocks_enter_send(&control.name));
+    if !sends {
+        return Ok(None);
+    }
+    forget();
+    crate::desktop::forget();
+    crate::pc::forget();
+    if let Ok(mut slot) = PENDING.lock() {
+        *slot = Some(Pending {
+            window,
+            action: PendingAction::Key {
+                control: Some(control.clone()),
+                keys: "enter".to_string(),
+            },
+            at: std::time::Instant::now(),
+        });
+    }
+    Ok(Some(format!(
+        "Press Enter in \"{}\"? It may send the message.",
+        control.name
+    )))
 }
 
 fn point_in(bounds: Rect, x: i32, y: i32) -> bool {
@@ -673,50 +981,6 @@ pub fn clear_requested(request: &str) -> bool {
     )
 }
 
-pub fn delete_requested(request: &str) -> bool {
-    mentions_action(
-        request,
-        &[
-            "clear", "erase", "delete", "apaga", "apagar", "apague", "limpa", "limpar", "limpe",
-            "esvazia", "esvaziar", "esvazie",
-        ],
-    )
-}
-
-pub fn write_requested(request: &str) -> bool {
-    mentions_action(
-        request,
-        &[
-            "escreve",
-            "escrever",
-            "escreva",
-            "digita",
-            "digitar",
-            "digite",
-            "type",
-            "write",
-            "acrescenta",
-            "acrescentar",
-            "adiciona",
-            "adicionar",
-            "insere",
-            "inserir",
-            "poe",
-            "mete",
-            "substitui",
-            "substituir",
-            "reescreve",
-            "reescrever",
-            "replace",
-            "overwrite",
-            "manda",
-            "mandar",
-            "envia",
-            "enviar",
-        ],
-    )
-}
-
 pub fn navigate_requested(request: &str) -> bool {
     mentions_action(
         request,
@@ -755,6 +1019,307 @@ pub fn navigate_requested(request: &str) -> bool {
 
 fn editable_control(control: &Control) -> bool {
     matches!(control.kind.as_str(), "document" | "field" | "combo box")
+}
+
+static LAST_EDITABLE: std::sync::Mutex<Vec<(usize, Control)>> = std::sync::Mutex::new(Vec::new());
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum FocusChoice {
+    Keep,
+    Restore(Control),
+    None,
+}
+
+fn focus_choice(editable: bool, remembered: Option<&Control>) -> FocusChoice {
+    if editable {
+        FocusChoice::Keep
+    } else if let Some(control) = remembered {
+        FocusChoice::Restore(control.clone())
+    } else {
+        FocusChoice::None
+    }
+}
+
+fn remember_editable(window: usize, control: &Control) {
+    if window == 0 || !editable_control(control) {
+        return;
+    }
+    if let Ok(mut list) = LAST_EDITABLE.lock() {
+        list.retain(|(kept, saved)| {
+            !(*kept == window && saved.name == control.name && saved.kind == control.kind)
+        });
+        if list.len() >= 32 {
+            list.remove(0);
+        }
+        list.push((window, control.clone()));
+    }
+}
+
+fn last_editable(window: usize) -> Option<Control> {
+    let list = LAST_EDITABLE.lock().ok()?;
+    list.iter()
+        .rev()
+        .find(|(kept, _)| *kept == window)
+        .map(|(_, control)| control.clone())
+}
+
+const ELEVATION_MESSAGE: &str =
+    "Target window is running as Administrator; run Murmur as Administrator or click it manually.";
+
+fn elevation_message(target_elevated: bool, self_elevated: bool) -> Option<&'static str> {
+    (target_elevated && !self_elevated).then_some(ELEVATION_MESSAGE)
+}
+
+#[cfg(windows)]
+mod elevation {
+    use std::ffi::c_void;
+    use std::sync::Mutex;
+
+    static CACHE: Mutex<Vec<(u32, bool)>> = Mutex::new(Vec::new());
+    static SELF: Mutex<Option<bool>> = Mutex::new(None);
+
+    #[repr(C)]
+    struct TokenElevation {
+        elevated: u32,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, process: u32) -> *mut c_void;
+        fn GetCurrentProcess() -> *mut c_void;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+        fn GetTokenInformation(
+            token: *mut c_void,
+            class: i32,
+            info: *mut c_void,
+            length: u32,
+            returned: *mut u32,
+        ) -> i32;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowThreadProcessId(window: *mut c_void, process: *mut u32) -> u32;
+    }
+
+    fn token_elevated(process: *mut c_void) -> bool {
+        const TOKEN_QUERY: u32 = 8;
+        const TOKEN_ELEVATION_CLASS: i32 = 20;
+        let mut token: *mut c_void = std::ptr::null_mut();
+        let opened = unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) };
+        if opened == 0 || token.is_null() {
+            return false;
+        }
+        let mut info = TokenElevation { elevated: 0 };
+        let mut returned = 0u32;
+        let read = unsafe {
+            GetTokenInformation(
+                token,
+                TOKEN_ELEVATION_CLASS,
+                std::ptr::from_mut::<TokenElevation>(&mut info).cast::<c_void>(),
+                std::mem::size_of::<TokenElevation>() as u32,
+                &mut returned,
+            )
+        };
+        unsafe {
+            CloseHandle(token);
+        }
+        read != 0 && info.elevated != 0
+    }
+
+    fn self_elevated() -> bool {
+        if let Ok(slot) = SELF.lock() {
+            if let Some(value) = *slot {
+                return value;
+            }
+        }
+        let elevated = token_elevated(unsafe { GetCurrentProcess() });
+        if let Ok(mut slot) = SELF.lock() {
+            *slot = Some(elevated);
+        }
+        elevated
+    }
+
+    fn process_elevated(pid: u32) -> bool {
+        if pid == 0 {
+            return false;
+        }
+        if let Ok(cache) = CACHE.lock() {
+            if let Some((_, value)) = cache.iter().find(|(kept, _)| *kept == pid) {
+                return *value;
+            }
+        }
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        let elevated = if process.is_null() {
+            false
+        } else {
+            let value = token_elevated(process);
+            unsafe {
+                CloseHandle(process);
+            }
+            value
+        };
+        if let Ok(mut cache) = CACHE.lock() {
+            if cache.len() >= 64 {
+                cache.remove(0);
+            }
+            cache.push((pid, elevated));
+        }
+        elevated
+    }
+
+    pub(super) fn blocked(window: usize) -> bool {
+        if window == 0 || self_elevated() {
+            return false;
+        }
+        let mut pid = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(window as *mut c_void, &mut pid);
+        }
+        process_elevated(pid)
+    }
+}
+
+#[cfg(not(windows))]
+mod elevation {
+    pub(super) fn blocked(_window: usize) -> bool {
+        false
+    }
+}
+
+fn hung_message(title: &str) -> String {
+    format!("Window '{title}' is not responding right now; waiting or try another window.")
+}
+
+#[cfg(windows)]
+mod hung {
+    use std::ffi::c_void;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn IsHungAppWindow(window: *mut c_void) -> i32;
+        fn GetWindowTextLengthW(window: *mut c_void) -> i32;
+        fn GetWindowTextW(window: *mut c_void, buffer: *mut u16, capacity: i32) -> i32;
+    }
+
+    pub(super) fn is_hung(window: usize) -> bool {
+        window != 0 && unsafe { IsHungAppWindow(window as *mut c_void) } != 0
+    }
+
+    pub(super) fn title(window: usize) -> String {
+        let raw = window as *mut c_void;
+        let length = unsafe { GetWindowTextLengthW(raw) };
+        if length <= 0 {
+            return "window".to_string();
+        }
+        let mut buffer = vec![0u16; (length as usize + 1).min(512)];
+        let written = unsafe { GetWindowTextW(raw, buffer.as_mut_ptr(), buffer.len() as i32) };
+        if written <= 0 {
+            return "window".to_string();
+        }
+        let title = String::from_utf16_lossy(&buffer[..written as usize]);
+        let title = title.trim();
+        if title.is_empty() {
+            "window".to_string()
+        } else {
+            title.to_string()
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod hung {
+    pub(super) fn is_hung(_window: usize) -> bool {
+        false
+    }
+
+    pub(super) fn title(_window: usize) -> String {
+        String::new()
+    }
+}
+
+/// Rejects a frozen window before UIA or SendInput can hang on it.
+pub(crate) fn hung_block(window: usize) -> Option<String> {
+    if !hung::is_hung(window) {
+        return None;
+    }
+    Some(hung_message(&hung::title(window)))
+}
+
+fn highlight_elevated(window: usize) {
+    let Some(bounds) = window_bounds(window) else {
+        return;
+    };
+    let scene = serde_json::json!({
+        "window": window,
+        "seconds": 8,
+        "items": [{
+            "x": bounds.x,
+            "y": bounds.y,
+            "width": bounds.width,
+            "height": bounds.height,
+            "label": "Administrator",
+            "shape": "circle",
+        }],
+    });
+    crate::coordinator::annotate(scene);
+}
+
+/// Returns a clear message when the target window is elevated and Murmur is
+/// not, so clicks are not sent blindly through UIPI.
+pub(crate) fn elevation_block(window: usize) -> Option<String> {
+    if !elevation::blocked(window) {
+        return None;
+    }
+    highlight_elevated(window);
+    elevation_message(true, false).map(str::to_string)
+}
+
+/// Returns true when the focused control accepts typing, restoring a fallen
+/// web input focus with UIA SetFocus when the window itself is still in front.
+pub(crate) fn refocus_editable(window: usize) -> bool {
+    if window == 0 {
+        return false;
+    }
+    let editable = platform::front(window) && platform::editable(window).unwrap_or(false);
+    match focus_choice(editable, last_editable(window).as_ref()) {
+        FocusChoice::Keep => true,
+        FocusChoice::Restore(control) => platform::focus_control(window, &control).is_ok(),
+        FocusChoice::None => false,
+    }
+}
+
+/// Focuses the document or the first non-navigation text field in the window,
+/// so a select-all shortcut edits text instead of selecting files or buttons.
+pub fn focus_text_target(window: usize) -> Result<bool, String> {
+    if window == 0 || !platform::front(window) {
+        return Ok(false);
+    }
+    if platform::editable(window).unwrap_or(false) {
+        return Ok(true);
+    }
+    let screen = read(window)?;
+    let entries = describe::indexed(&screen.controls);
+    let browser =
+        crate::insert::app_of_window(window).is_some_and(|app| crate::desktop::browser_app(&app));
+    let target = entries.iter().find(|(_, control)| {
+        control.enabled
+            && !control.offscreen
+            && ((control.kind == "document" && !page_document(control, &screen.title, browser))
+                || (editable_control(control) && !is_navigation_field(control)))
+    });
+    let Some((id, _)) = target else {
+        return Ok(false);
+    };
+    click(window, &format!("#{id}"))?;
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    Ok(platform::editable(window).unwrap_or(false))
 }
 
 pub fn clear_text(window: usize) -> Result<String, String> {
@@ -889,11 +1454,20 @@ pub fn focused_control(window: usize) -> Option<Control> {
     if window == 0 || !allowed() {
         return None;
     }
-    read(window)
+    let control = read(window)
         .ok()?
         .controls
         .into_iter()
-        .find(|control| control.focused && control.enabled && !control.offscreen)
+        .find(|control| control.focused && control.enabled && !control.offscreen)?;
+    remember_editable(window, &control);
+    Some(control)
+}
+
+pub fn focused_password(window: usize) -> bool {
+    if window == 0 || !allowed() {
+        return false;
+    }
+    focused_control(window).is_some_and(|control| control.password)
 }
 
 fn looks_like_url(value: &str) -> bool {
@@ -921,6 +1495,9 @@ pub fn is_navigation_field(control: &Control) -> bool {
 }
 
 pub fn click_now(window: usize, x: i32, y: i32, right: bool, count: u8) -> Result<String, String> {
+    if let Some(message) = hung_block(window).or_else(|| elevation_block(window)) {
+        return Err(message);
+    }
     if !(1..=2).contains(&count) {
         return Err("The click count must be 1 or 2.".to_string());
     }
@@ -963,6 +1540,20 @@ pub fn drag_now(window: usize, x1: i32, y1: i32, x2: i32, y2: i32) -> Result<Str
     result
 }
 
+fn expired_confirmation() -> String {
+    format!(
+        "The confirmation expired after {} s, so nothing was done. Ask again to try it.",
+        CONFIRM_FOR.as_secs()
+    )
+}
+
+pub fn confirm_remaining() -> Option<u64> {
+    let slot = PENDING.lock().ok()?;
+    let pending = slot.as_ref()?;
+    let left = CONFIRM_FOR.checked_sub(pending.at.elapsed())?;
+    Some(left.as_secs_f64().ceil() as u64)
+}
+
 pub fn confirm() -> Result<String, String> {
     let pending = PENDING
         .lock()
@@ -970,7 +1561,7 @@ pub fn confirm() -> Result<String, String> {
         .and_then(|mut slot| slot.take())
         .ok_or_else(|| "There is nothing waiting for a confirmation.".to_string())?;
     if pending.at.elapsed() > CONFIRM_FOR {
-        return Err("The confirmation expired. Ask again.".to_string());
+        return Err(expired_confirmation());
     }
     if !allowed() {
         return Err(OFF.to_string());
@@ -988,6 +1579,8 @@ pub fn confirm() -> Result<String, String> {
         PendingAction::Drag { x1, y1, x2, y2 } => {
             answer(move || platform::drag(window, x1, y1, x2, y2))
         }
+        PendingAction::Type { text, .. } => type_text_with(window, &text, false),
+        PendingAction::Key { keys, .. } => press_key(window, &keys),
     };
     invalidate();
     match &result {
@@ -1005,7 +1598,7 @@ pub fn pending_rect() -> Result<Rect, String> {
         .as_ref()
         .ok_or_else(|| "There is nothing waiting for a confirmation.".to_string())?;
     if pending.at.elapsed() > CONFIRM_FOR {
-        return Err("The confirmation expired. Ask again.".to_string());
+        return Err(expired_confirmation());
     }
     let window = pending.window;
     match &pending.action {
@@ -1025,6 +1618,25 @@ pub fn pending_rect() -> Result<Rect, String> {
             width: (x1 - x2).abs() + 24,
             height: (y1 - y2).abs() + 24,
         }),
+        PendingAction::Type {
+            control: Some(control),
+            ..
+        } => {
+            let control = control.clone();
+            answer(move || platform::rect(window, &control))
+        }
+        PendingAction::Type { control: None, .. } => window_bounds(window)
+            .ok_or_else(|| "The target field could not be located.".to_string()),
+        PendingAction::Key {
+            control: Some(control),
+            ..
+        } => {
+            let control = control.clone();
+            answer(move || platform::rect(window, &control))
+        }
+        PendingAction::Key { control: None, .. } => {
+            Err("That key has no control to point at.".to_string())
+        }
     }
 }
 
@@ -1132,6 +1744,113 @@ fn window_process(window: usize) -> Option<String> {
 #[cfg(not(windows))]
 fn window_process(_window: usize) -> Option<String> {
     None
+}
+
+fn private_name(process: &str) -> bool {
+    let key = process
+        .trim()
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let key = key.strip_suffix(".exe").unwrap_or(&key);
+    PRIVATE_APPS.contains(&key)
+}
+
+fn private_process(process: &str) -> bool {
+    private_name(process) || crate::config::load().is_excluded(process)
+}
+
+/// True for password manager and Windows security windows, which Murmur never
+/// captures or reads.
+pub(crate) fn private_window(window: usize) -> bool {
+    window != 0 && window_process(window).is_some_and(|process| private_process(&process))
+}
+
+fn rects_overlap(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
+    let (ax, ay, aw, ah) = a;
+    let (bx, by, bw, bh) = b;
+    aw > 0
+        && ah > 0
+        && bw > 0
+        && bh > 0
+        && ax < bx + bw
+        && ax + aw > bx
+        && ay < by + bh
+        && ay + ah > by
+}
+
+/// True when a visible password manager or Windows security window overlaps the
+/// screen area `(x, y, width, height)`, so capture must pause.
+#[cfg(windows)]
+pub(crate) fn private_window_on(x: i32, y: i32, width: i32, height: i32) -> bool {
+    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    };
+
+    struct Search {
+        area: (i32, i32, i32, i32),
+        found: bool,
+        excluded: dictate_core::settings::Config,
+    }
+
+    unsafe extern "system" fn visit(window: HWND, param: LPARAM) -> windows::core::BOOL {
+        let search = unsafe { &mut *(param.0 as *mut Search) };
+        if unsafe { IsWindowVisible(window) }.as_bool() && !unsafe { IsIconic(window) }.as_bool() {
+            let mut rect = RECT::default();
+            if unsafe { GetWindowRect(window, &mut rect) }.is_ok() {
+                let bounds = (
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                );
+                if rects_overlap(search.area, bounds) {
+                    let mut process = 0u32;
+                    unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
+                    if let Some(name) = crate::insert::app_name_of(process) {
+                        if private_name(&name) || search.excluded.is_excluded(&name) {
+                            search.found = true;
+                            return windows::core::BOOL(0);
+                        }
+                    }
+                }
+            }
+        }
+        windows::core::BOOL(1)
+    }
+
+    let mut search = Search {
+        area: (x, y, width, height),
+        found: false,
+        excluded: crate::config::load(),
+    };
+    unsafe {
+        let _ = EnumWindows(Some(visit), LPARAM((&raw mut search) as isize));
+    }
+    search.found
+}
+
+#[cfg(not(windows))]
+pub(crate) fn private_window_on(_x: i32, _y: i32, _width: i32, _height: i32) -> bool {
+    false
+}
+
+/// Screen rectangles of password fields in `window`, so captures can black
+/// them out before OCR or a vision model sees them.
+pub(crate) fn password_rects(window: usize) -> Vec<Rect> {
+    if window == 0 {
+        return Vec::new();
+    }
+    platform::password_rects(window)
+}
+
+/// True when a password manager or Windows security window is visible on the
+/// display of `window`, so nothing from that display may be captured.
+pub(crate) fn private_window_near(window: usize) -> bool {
+    crate::eyes::capture::monitor_rect(window)
+        .is_some_and(|(x, y, width, height)| private_window_on(x, y, width, height))
 }
 
 fn title_parts(title: &str) -> Vec<String> {
@@ -1358,6 +2077,33 @@ pub enum Way {
     Right,
 }
 
+fn covering_blocker(area: Rect, windows: &[(Rect, &str)]) -> Option<String> {
+    windows
+        .iter()
+        .find(|(rect, _)| {
+            rect.x <= area.x
+                && rect.y <= area.y
+                && rect.x.saturating_add(rect.width) >= area.x.saturating_add(area.width)
+                && rect.y.saturating_add(rect.height) >= area.y.saturating_add(area.height)
+        })
+        .map(|(_, title)| {
+            if title.trim().is_empty() {
+                "another window".to_string()
+            } else {
+                title.trim().to_string()
+            }
+        })
+}
+
+fn click_blocked(area: Rect, windows: &[(bool, Rect, &str)]) -> Option<String> {
+    let visible: Vec<(Rect, &str)> = windows
+        .iter()
+        .filter(|(click_through, _, _)| !click_through)
+        .map(|(_, rect, title)| (*rect, *title))
+        .collect();
+    covering_blocker(area, &visible)
+}
+
 impl Way {
     fn label(self) -> &'static str {
         match self {
@@ -1376,7 +2122,7 @@ pub struct Key {
     pub mods: crate::insert::KeyModifiers,
 }
 
-const KEY_LIST: &str = "letters, digits, F1 to F12, Tab, Enter, Escape, Space, Backspace, Delete, Insert, Home, End, Page Up, Page Down, the arrow keys, and combinations with Ctrl, Alt, Shift or Win";
+const KEY_LIST: &str = "letters, digits, F1 to F12, Tab, Enter, Escape, Space, Backspace, Delete, Insert, Home, End, Page Up, Page Down, the arrow keys, volume and media keys, plus, minus, comma, period, slash and the other punctuation keys, and combinations with Ctrl, Alt, Shift or Win";
 
 fn key_name(name: &str) -> Option<(u16, String)> {
     const NAMED: &[(&str, u16, &str)] = &[
@@ -1402,6 +2148,25 @@ fn key_name(name: &str) -> Option<(u16, String)> {
         ("down", 0x28, "Down"),
         ("left", 0x25, "Left"),
         ("right", 0x27, "Right"),
+        ("plus", 0xBB, "Plus"),
+        ("equals", 0xBB, "Equals"),
+        ("minus", 0xBD, "Minus"),
+        ("comma", 0xBC, "Comma"),
+        ("period", 0xBE, "Period"),
+        ("slash", 0xBF, "Slash"),
+        ("semicolon", 0xBA, "Semicolon"),
+        ("quote", 0xDE, "Quote"),
+        ("leftbracket", 0xDB, "Left Bracket"),
+        ("rightbracket", 0xDD, "Right Bracket"),
+        ("backslash", 0xDC, "Backslash"),
+        ("grave", 0xC0, "Grave"),
+        ("mute", 0xAD, "Mute"),
+        ("volumedown", 0xAE, "Volume Down"),
+        ("volumeup", 0xAF, "Volume Up"),
+        ("nexttrack", 0xB0, "Next Track"),
+        ("prevtrack", 0xB1, "Previous Track"),
+        ("stopmedia", 0xB2, "Stop Media"),
+        ("playpause", 0xB3, "Play/Pause"),
     ];
     if let Some((_, vk, label)) = NAMED.iter().find(|(key, _, _)| *key == name) {
         return Some((*vk, (*label).to_string()));
@@ -1436,14 +2201,12 @@ pub fn key_of(keys: &str) -> Result<Key, String> {
         .to_ascii_lowercase()
         .replace("arrow", "");
     if folded.is_empty() {
-        return Err(format!(
-            "press_key needs a key. Dictate presses {KEY_LIST}."
-        ));
+        return Err(format!("press_key needs a key. Murmur presses {KEY_LIST}."));
     }
     let parts: Vec<&str> = folded.split('+').collect();
     if parts.iter().any(|part| part.is_empty()) {
         return Err(format!(
-            "press_key does not understand \"{keys}\". Use a key or a combination like ctrl+a. Dictate presses {KEY_LIST}."
+            "press_key does not understand \"{keys}\". Use a key or a combination like ctrl+a. Murmur presses {KEY_LIST}."
         ));
     }
     let main = parts[parts.len() - 1];
@@ -1467,7 +2230,7 @@ pub fn key_of(keys: &str) -> Result<Key, String> {
     }
     let Some((vk, name)) = key_name(main) else {
         return Err(format!(
-            "press_key does not press \"{keys}\". Dictate presses {KEY_LIST}."
+            "press_key does not press \"{keys}\". Murmur presses {KEY_LIST}."
         ));
     };
     let mut label = String::new();
@@ -1509,10 +2272,25 @@ pub fn press_key(window: usize, keys: &str) -> Result<String, String> {
     Ok(format!("Pressed {}.", key.label))
 }
 
+pub(crate) fn browser_key(key: &crate::reflex::Key) -> bool {
+    use crate::reflex::Key;
+    matches!(
+        key,
+        Key::NextTab | Key::PrevTab | Key::ZoomIn | Key::ZoomOut | Key::NewTab
+    )
+}
+
 pub fn reflex_key(window: usize, key: crate::reflex::Key) -> Result<String, String> {
     use crate::reflex::Key;
     if !platform::front(window) {
         return Err(NOT_FRONT.to_string());
+    }
+    if browser_key(&key) {
+        let browser = crate::insert::app_of_window(window)
+            .is_some_and(|app| crate::desktop::browser_app(&app));
+        if !browser {
+            return Err("That key only works in a browser window.".to_string());
+        }
     }
     let label = match key {
         Key::Left => {
@@ -1555,6 +2333,15 @@ pub fn reflex_key(window: usize, key: crate::reflex::Key) -> Result<String, Stri
             crate::insert::press_key(window, 0x1B, crate::insert::KeyModifiers::default())?;
             "Escape"
         }
+        Key::Tab => return press_key(window, "tab"),
+        Key::Space => return press_key(window, "space"),
+        Key::Home => return press_key(window, "home"),
+        Key::End => return press_key(window, "end"),
+        Key::NextTab => return press_key(window, "ctrl+tab"),
+        Key::PrevTab => return press_key(window, "ctrl+shift+tab"),
+        Key::ZoomIn => return press_key(window, "ctrl+equals"),
+        Key::ZoomOut => return press_key(window, "ctrl+minus"),
+        Key::NewTab => return press_key(window, "ctrl+t"),
     };
     invalidate();
     Ok(format!("Pressed {label}."))
@@ -1668,7 +2455,7 @@ pub fn type_text_with(window: usize, text: &str, silent: bool) -> Result<String,
     }
     if text.lines().count() > MAX_LINES {
         return Err(format!(
-            "Dictate types up to {MAX_LINES} lines at a time; shorten the text."
+            "Murmur types up to {MAX_LINES} lines at a time; shorten the text."
         ));
     }
     if !platform::front(window) {
@@ -1677,7 +2464,7 @@ pub fn type_text_with(window: usize, text: &str, silent: bool) -> Result<String,
     check_focused_field(window)?;
     if crate::secure::focused_is_password() {
         return Err(
-            "The field in front is a password field. Dictate will not type in it.".to_string(),
+            "The field in front is a password field. Murmur will not type in it.".to_string(),
         );
     }
     if silent {
@@ -1734,6 +2521,103 @@ mod platform {
         fn GetWindowThreadProcessId(window: *mut core::ffi::c_void, process: *mut u32) -> u32;
         fn GetWindow(window: *mut core::ffi::c_void, command: u32) -> *mut core::ffi::c_void;
         fn GetWindowLongW(window: *mut core::ffi::c_void, index: i32) -> i32;
+        fn EnumWindows(
+            callback: unsafe extern "system" fn(*mut core::ffi::c_void, isize) -> i32,
+            param: isize,
+        ) -> i32;
+        fn GetWindowRect(window: *mut core::ffi::c_void, rect: *mut NativeRect) -> i32;
+        fn IsWindowVisible(window: *mut core::ffi::c_void) -> i32;
+        fn GetAncestor(window: *mut core::ffi::c_void, flags: u32) -> *mut core::ffi::c_void;
+        fn GetWindowTextLengthW(window: *mut core::ffi::c_void) -> i32;
+        fn GetWindowTextW(window: *mut core::ffi::c_void, buffer: *mut u16, capacity: i32) -> i32;
+    }
+
+    #[repr(C)]
+    struct NativeRect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TRANSPARENT: u32 = 0x20;
+    const GA_ROOT: u32 = 2;
+
+    struct BlockCtx {
+        target: *mut core::ffi::c_void,
+        target_process: u32,
+        windows: Vec<(bool, super::Rect, String)>,
+    }
+
+    unsafe extern "system" fn block_visit(hwnd: *mut core::ffi::c_void, param: isize) -> i32 {
+        let ctx = unsafe { &mut *(param as *mut BlockCtx) };
+        if hwnd == ctx.target {
+            return 0;
+        }
+        if unsafe { IsWindowVisible(hwnd) } == 0 {
+            return 1;
+        }
+        let mut process = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut process);
+        }
+        if process == ctx.target_process || crate::insert::own_process(process) {
+            return 1;
+        }
+        let mut rect = NativeRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+            return 1;
+        }
+        let area = super::Rect {
+            x: rect.left,
+            y: rect.top,
+            width: rect.right.saturating_sub(rect.left),
+            height: rect.bottom.saturating_sub(rect.top),
+        };
+        let length = unsafe { GetWindowTextLengthW(hwnd) };
+        let mut title = String::new();
+        if length > 0 {
+            let mut buffer = vec![0u16; (length as usize + 1).min(512)];
+            let written = unsafe { GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) };
+            if written > 0 {
+                title = String::from_utf16_lossy(&buffer[..written as usize]);
+            }
+        }
+        let style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+        ctx.windows
+            .push((style & WS_EX_TRANSPARENT != 0, area, title));
+        1
+    }
+
+    fn covering_window(window: usize, area: super::Rect) -> Option<String> {
+        if area.width <= 0 || area.height <= 0 {
+            return None;
+        }
+        unsafe {
+            let raw = window as *mut core::ffi::c_void;
+            let found = GetAncestor(raw, GA_ROOT);
+            let target = if found.is_null() { raw } else { found };
+            let mut process = 0u32;
+            GetWindowThreadProcessId(target, &mut process);
+            let mut ctx = BlockCtx {
+                target,
+                target_process: process,
+                windows: Vec::new(),
+            };
+            EnumWindows(block_visit, std::ptr::from_mut(&mut ctx) as isize);
+            let borrowed: Vec<(bool, super::Rect, &str)> = ctx
+                .windows
+                .iter()
+                .map(|(transparent, rect, title)| (*transparent, *rect, title.as_str()))
+                .collect();
+            super::click_blocked(area, &borrowed)
+        }
     }
 
     pub(super) fn front(window: usize) -> bool {
@@ -1825,6 +2709,58 @@ mod platform {
     fn walker(automation: &IUIAutomation) -> Result<IUIAutomationTreeWalker, String> {
         unsafe { automation.ControlViewWalker() }
             .map_err(|error| format!("The window could not be walked: {error}"))
+    }
+
+    pub(super) fn password_rects(window: usize) -> Vec<Rect> {
+        let Ok(automation) = automation() else {
+            return Vec::new();
+        };
+        let Ok(root) = root(&automation, window) else {
+            return Vec::new();
+        };
+        let Ok(walker) = walker(&automation) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut nodes = 0usize;
+        gather_passwords(&walker, &root, 0, &mut nodes, &mut out);
+        out
+    }
+
+    fn gather_passwords(
+        walker: &IUIAutomationTreeWalker,
+        parent: &IUIAutomationElement,
+        depth: usize,
+        nodes: &mut usize,
+        out: &mut Vec<Rect>,
+    ) {
+        if depth > MAX_DEPTH || *nodes >= MAX_NODES {
+            return;
+        }
+        let mut child = unsafe { walker.GetFirstChildElement(parent) };
+        while let Ok(element) = child {
+            *nodes += 1;
+            if *nodes >= MAX_NODES {
+                return;
+            }
+            if flag(&element, IUIAutomationElement::CurrentIsPassword) {
+                if let Ok(bounds) = unsafe { element.CurrentBoundingRectangle() } {
+                    let width = bounds.right - bounds.left;
+                    let height = bounds.bottom - bounds.top;
+                    if width > 0 && height > 0 {
+                        out.push(Rect {
+                            x: bounds.left,
+                            y: bounds.top,
+                            width,
+                            height,
+                        });
+                    }
+                }
+            } else {
+                gather_passwords(walker, &element, depth + 1, nodes, out);
+            }
+            child = unsafe { walker.GetNextSiblingElement(&element) };
+        }
     }
 
     pub(super) fn obstacles(window: usize) -> Result<Vec<Rect>, String> {
@@ -2303,6 +3239,15 @@ mod platform {
         Err("This control cannot be pressed from here.".to_string())
     }
 
+    pub(super) fn focus_control(window: usize, control: &Control) -> Result<(), String> {
+        let automation = automation()?;
+        let root = root(&automation, window)?;
+        let walker = walker(&automation)?;
+        let element = find_control(&walker, &root, control)?;
+        unsafe { element.SetFocus() }
+            .map_err(|error| format!("The field could not take focus: {error}"))
+    }
+
     pub(super) fn click_pattern(window: usize, control: &Control) -> Result<String, String> {
         let automation = automation()?;
         let root = root(&automation, window)?;
@@ -2313,6 +3258,17 @@ mod platform {
             || flag(&element, IUIAutomationElement::CurrentIsOffscreen)
         {
             return Err("This control cannot be used in the background.".to_string());
+        }
+        if let Ok(bounds) = unsafe { element.CurrentBoundingRectangle() } {
+            let area = super::Rect {
+                x: bounds.left,
+                y: bounds.top,
+                width: bounds.right.saturating_sub(bounds.left),
+                height: bounds.bottom.saturating_sub(bounds.top),
+            };
+            if let Some(title) = covering_window(window, area) {
+                return Err(format!("This control is covered by \"{title}\"."));
+            }
         }
         if press(&element).is_ok() {
             return Ok(format!("Pressed \"{}\" in the background.", control.name));
@@ -2439,11 +3395,17 @@ mod platform {
 
     fn control(element: &IUIAutomationElement, kind_id: UIA_CONTROLTYPE_ID) -> Option<Control> {
         let kind = kind_name(kind_id);
-        if kind.is_empty() || flag(element, IUIAutomationElement::CurrentIsPassword) {
+        if kind.is_empty() {
             return None;
         }
+        let password = flag(element, IUIAutomationElement::CurrentIsPassword);
         let name = clip(&clean(&name(element)), MAX_NAME);
-        let value = clip(&clean(&value(element)), MAX_VALUE);
+        let raw = if password {
+            String::new()
+        } else {
+            clean(&value(element))
+        };
+        let value = clip(&mask_value(password, &raw), MAX_VALUE);
         if name.is_empty() && value.is_empty() {
             return None;
         }
@@ -2453,6 +3415,7 @@ mod platform {
             enabled: flag(element, IUIAutomationElement::CurrentIsEnabled),
             offscreen: flag(element, IUIAutomationElement::CurrentIsOffscreen),
             focused: flag(element, IUIAutomationElement::CurrentHasKeyboardFocus),
+            password,
             value,
         })
     }
@@ -2477,8 +3440,11 @@ mod platform {
             return None;
         }
         let owner = unsafe { focused.CurrentProcessId() }.unwrap_or(0) as u32;
-        if owner != process || flag(&focused, IUIAutomationElement::CurrentIsPassword) {
+        if owner != process {
             return None;
+        }
+        if flag(&focused, IUIAutomationElement::CurrentIsPassword) {
+            return Some(super::PASSWORD_MASK.to_string());
         }
         let value =
             unsafe { focused.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }
@@ -2538,6 +3504,10 @@ mod platform {
 
     pub(super) fn front(_window: usize) -> bool {
         false
+    }
+
+    pub(super) fn password_rects(_window: usize) -> Vec<Rect> {
+        Vec::new()
     }
 
     pub(super) fn read(_window: usize) -> Result<Screen, String> {

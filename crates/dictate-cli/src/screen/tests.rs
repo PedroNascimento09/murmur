@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 
 fn control(name: &str, kind: &str) -> Control {
@@ -7,8 +8,20 @@ fn control(name: &str, kind: &str) -> Control {
         enabled: true,
         offscreen: false,
         focused: false,
+        password: false,
         value: String::new(),
     }
+}
+
+#[test]
+fn screen_rectangles_overlap_only_when_they_share_pixels() {
+    let screen = (0, 0, 1920, 1080);
+    assert!(rects_overlap(screen, (100, 100, 400, 300)));
+    assert!(rects_overlap(screen, (1800, 900, 500, 500)));
+    assert!(!rects_overlap(screen, (1920, 0, 400, 300)));
+    assert!(!rects_overlap(screen, (-400, 0, 400, 300)));
+    assert!(!rects_overlap(screen, (100, 100, 0, 50)));
+    assert!(!rects_overlap(screen, (-3000, -3000, 500, 500)));
 }
 
 #[test]
@@ -167,6 +180,96 @@ fn ordinary_controls_are_allowed() {
     ] {
         assert!(!is_destructive(name), "{name} should be allowed");
     }
+}
+
+#[test]
+fn signing_in_and_checking_out_always_ask_first() {
+    for name in [
+        "Log in",
+        "Sign in",
+        "Checkout",
+        "Entrar",
+        "Iniciar sessão",
+        "Encomendar",
+        "Finalizar compra",
+    ] {
+        assert!(is_destructive(name), "{name} should be refused");
+    }
+}
+
+#[test]
+fn sign_in_and_payment_fields_need_a_confirmation() {
+    for name in [
+        "Password",
+        "Palavra-passe",
+        "Senha",
+        "Username",
+        "Nome de utilizador",
+        "Verification code",
+        "Código de verificação",
+        "Card number",
+        "Número do cartão",
+        "CVV",
+        "OTP",
+        "PIN",
+        "Iniciar sessão",
+        "Contraseña",
+        "Nombre de usuario",
+        "Número de tarjeta",
+        "Código de verificación",
+        "Código de seguridad",
+        "Mot de passe",
+        "Nom d'utilisateur",
+        "Numéro de carte",
+        "Code de vérification",
+        "Code de sécurité",
+        "Passwort",
+        "Kennwort",
+        "Benutzername",
+        "Kartennummer",
+        "Sicherheitscode",
+        "Bestätigungscode",
+        "Nome utente",
+        "Numero di carta",
+        "Codice di verifica",
+        "Codice di sicurezza",
+    ] {
+        assert!(
+            describe::is_sensitive_field(name),
+            "{name} should ask first"
+        );
+    }
+    for name in ["Search", "Message", "Subject", "Email", "Notas", "Title"] {
+        assert!(!describe::is_sensitive_field(name), "{name} should not ask");
+    }
+}
+
+#[test]
+fn adding_to_cart_is_not_destructive_but_paying_is() {
+    for name in ["Add to cart", "Add to basket", "Adicionar ao carrinho"] {
+        assert!(!is_destructive(name), "{name} should not be refused");
+    }
+    for name in [
+        "Pay", "Buy now", "Sign in", "Checkout", "Delete", "Pagar", "Comprar",
+    ] {
+        assert!(is_destructive(name), "{name} should ask first");
+    }
+}
+
+#[test]
+fn enter_in_a_message_box_asks_but_search_does_not() {
+    assert!(describe::is_send_field("Type a message"));
+    assert!(describe::is_send_field("Mensagem"));
+    assert!(describe::is_send_field("New message"));
+    assert!(!describe::is_send_field("Search"));
+    assert!(!describe::is_send_field("Pesquisar"));
+    assert!(!describe::is_send_field("Subject"));
+    assert!(describe::is_chat_window("WhatsApp - Google Chrome"));
+    assert!(describe::is_chat_window("Telegram Desktop"));
+    assert!(describe::is_chat_window("Gmail - Mozilla Firefox"));
+    assert!(!describe::is_chat_window("Notepad"));
+    assert!(!describe::is_chat_window("ChatGPT"));
+    assert!(!describe::is_chat_window("Relatório mensal - Word"));
 }
 
 #[test]
@@ -361,9 +464,6 @@ fn browser_page_documents_are_not_text_fields() {
 
 #[test]
 fn clearing_typing_and_navigation_are_told_apart() {
-    assert!(delete_requested("apaga isso tudo"));
-    assert!(!write_requested("apaga isso tudo"));
-    assert!(write_requested("apaga e escreve olá"));
     assert!(navigate_requested("pesquisa chatgpt"));
     assert!(!navigate_requested("escreve uma carta"));
     let mut bar = control("Barra de pesquisa e endereço", "field");
@@ -448,7 +548,7 @@ fn a_missing_window_is_refused_before_any_screen_call() {
 
 #[test]
 fn a_destructive_control_is_refused_before_the_window_is_checked() {
-    assert!(click(0, "Send").unwrap_err().contains("will not press"));
+    assert!(click(0, "Send").unwrap_err().contains("will not click"));
 }
 
 #[test]
@@ -467,6 +567,39 @@ fn a_readback_confirmation_names_the_text_that_landed() {
     assert!(typed(Some("Hello")).contains("\"Hello\""));
     assert!(typed(Some("")).contains("could not read"));
     assert!(typed(None).contains("could not read"));
+}
+
+#[test]
+fn a_screen_prefetch_skips_the_same_window_until_input_or_ttl_changes() {
+    use super::{prefetch_due, PREFETCH_TTL};
+    use std::time::{Duration, Instant};
+    let now = Instant::now();
+    assert!(prefetch_due(None, 10, 7, now));
+    let last = (now, 10usize, 7u64);
+    assert!(!prefetch_due(
+        Some(&last),
+        10,
+        7,
+        now + Duration::from_millis(100)
+    ));
+    assert!(prefetch_due(
+        Some(&last),
+        11,
+        7,
+        now + Duration::from_millis(100)
+    ));
+    assert!(prefetch_due(
+        Some(&last),
+        10,
+        8,
+        now + Duration::from_millis(100)
+    ));
+    assert!(prefetch_due(
+        Some(&last),
+        10,
+        7,
+        now + PREFETCH_TTL + Duration::from_millis(1)
+    ));
 }
 
 #[test]
@@ -495,6 +628,15 @@ fn keys_and_combinations_are_read_in_generic_form() {
         ("f5", "F5"),
         ("ctrl+0", "Ctrl+0"),
         ("ctrl+v", "Ctrl+V"),
+        ("ctrl+plus", "Ctrl+Plus"),
+        ("ctrl+minus", "Ctrl+Minus"),
+        ("ctrl+comma", "Ctrl+Comma"),
+        ("volumeup", "Volume Up"),
+        ("volumedown", "Volume Down"),
+        ("mute", "Mute"),
+        ("playpause", "Play/Pause"),
+        ("nexttrack", "Next Track"),
+        ("prevtrack", "Previous Track"),
     ] {
         assert_eq!(key_of(asked).unwrap().label, label, "{asked}");
     }
@@ -603,6 +745,7 @@ fn semantic_titles_name_the_browser_page_and_site() {
         enabled: true,
         offscreen: false,
         focused: true,
+        password: false,
         value: "https://www.example.com/path?q=1".to_string(),
     });
     assert_eq!(
@@ -719,4 +862,85 @@ fn background_words_switch_to_the_silent_pattern_mode() {
     assert!(background_request("click it silently"));
     assert!(background_request("without moving the pointer"));
     assert!(!background_request("abre o menu"));
+}
+
+#[test]
+fn covered_control_is_rejected_with_blocker_title() {
+    let button = Rect {
+        x: 120,
+        y: 240,
+        width: 90,
+        height: 30,
+    };
+    let dialog = Rect {
+        x: 60,
+        y: 100,
+        width: 400,
+        height: 300,
+    };
+    let partial = Rect {
+        x: 0,
+        y: 0,
+        width: 150,
+        height: 250,
+    };
+    assert_eq!(
+        click_blocked(button, &[(false, dialog, "Export")]),
+        Some("Export".to_string())
+    );
+    assert_eq!(click_blocked(button, &[(false, partial, "Side")]), None);
+    assert_eq!(click_blocked(button, &[(true, dialog, "Overlay")]), None);
+    assert_eq!(
+        click_blocked(button, &[(false, dialog, "  ")]),
+        Some("another window".to_string())
+    );
+    assert_eq!(covering_blocker(button, &[]), None);
+}
+
+#[test]
+fn elevated_target_is_rejected_with_clear_message() {
+    assert_eq!(elevation_message(true, false), Some(ELEVATION_MESSAGE));
+    assert!(ELEVATION_MESSAGE.contains("run Murmur as Administrator or click it manually"));
+    assert_eq!(elevation_message(true, true), None);
+    assert_eq!(elevation_message(false, false), None);
+}
+
+#[test]
+fn fallen_web_input_focus_restores_last_editable_control() {
+    let field = control("Email", "field");
+    assert_eq!(focus_choice(true, Some(&field)), FocusChoice::Keep);
+    assert_eq!(
+        focus_choice(false, Some(&field)),
+        FocusChoice::Restore(field.clone())
+    );
+    assert_eq!(focus_choice(false, None), FocusChoice::None);
+}
+
+#[test]
+fn password_manager_windows_are_private() {
+    for process in [
+        "KeePassXC",
+        "1Password",
+        "bitwarden",
+        "C:\\Apps\\KeePass.exe",
+        "consent",
+        "LogonUI",
+        "CredentialUIBroker",
+    ] {
+        assert!(private_process(process), "{process}");
+    }
+    for process in ["notepad", "chrome", "code"] {
+        assert!(!private_process(process), "{process}");
+    }
+}
+
+#[test]
+fn password_fields_mask_their_value() {
+    assert_eq!(mask_value(true, "hunter2"), "[password]");
+    assert_eq!(mask_value(false, "hello"), "hello");
+    let mut field = control("Password", "field");
+    field.password = true;
+    field.value = mask_value(true, "hunter2");
+    assert_eq!(field.value, "[password]");
+    assert!(!field.value.contains("hunter2"));
 }

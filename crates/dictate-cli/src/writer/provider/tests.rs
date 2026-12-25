@@ -1,8 +1,9 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::http::event_content;
 use super::{
-    active_provider, anthropic_endpoint, budget_for, capabilities_for, check, cli_label, endpoint,
-    gemini_endpoint, json_envelope, parse_command, preset_args, run_anthropic, run_cli, run_gemini,
-    Budget, Config, PROVIDERS,
+    active_provider, anthropic_endpoint, budget_for, capabilities_for, check, cli_label,
+    codex_args, endpoint, gemini_endpoint, json_envelope, parse_command, preset_args,
+    run_anthropic, run_cli, run_gemini, Budget, Config, PROVIDERS,
 };
 use super::{check_cmd_text, retry_pause, transient_error};
 use std::io::Write;
@@ -273,13 +274,34 @@ fn preset_args_pass_the_chosen_cli_model() {
         vec!["run", "--model", "opencode/big-pickle"]
     );
     assert_eq!(
-        preset_args("codex", "gpt-5.2"),
-        vec!["exec", "--skip-git-repo-check", "--model", "gpt-5.2", "-"]
-    );
-    assert_eq!(
         preset_args("claude", ""),
         vec!["-p", "--output-format", "text"]
     );
+    assert_eq!(
+        codex_args(
+            "gpt-5.2",
+            &["shell_tool".to_string(), "browser_use".to_string()]
+        )
+        .unwrap(),
+        vec![
+            "exec",
+            "--skip-git-repo-check",
+            "--sandbox",
+            "read-only",
+            "--ephemeral",
+            "--ignore-user-config",
+            "-c",
+            "web_search=\"disabled\"",
+            "--disable",
+            "shell_tool",
+            "--disable",
+            "browser_use",
+            "--model",
+            "gpt-5.2",
+            "-"
+        ]
+    );
+    assert!(codex_args("gpt-5.2", &["browser_use".to_string()]).is_err());
     assert_eq!(
         preset_args("gemini", "gemini-2.5-pro"),
         vec!["--model", "gemini-2.5-pro"]
@@ -689,4 +711,46 @@ fn an_api_provider_without_a_key_is_not_ready() {
         ..Config::default()
     };
     assert!(super::config_missing(&local_server).is_none());
+}
+
+#[test]
+fn remote_providers_get_a_warm_url_and_local_does_not() {
+    let mut config = Config::default();
+    for (provider, prefix) in [
+        ("openai", "https://api.openai.com/v1/chat/completions"),
+        ("anthropic", "https://api.anthropic.com/v1/messages"),
+        ("groq", "https://api.groq.com/openai/v1/chat/completions"),
+        (
+            "openrouter",
+            "https://openrouter.ai/api/v1/chat/completions",
+        ),
+    ] {
+        config.writer_provider = provider.to_string();
+        assert_eq!(
+            super::remote_warm_url(&config).as_deref(),
+            Some(prefix),
+            "provider {provider}"
+        );
+    }
+    config.writer_provider = "gemini".to_string();
+    assert!(super::remote_warm_url(&config)
+        .is_some_and(|url| url.starts_with("https://generativelanguage.googleapis.com/")));
+    for provider in ["local", "ollama", "lmstudio", "cli", "custom"] {
+        config.writer_provider = provider.to_string();
+        assert_eq!(super::remote_warm_url(&config), None, "provider {provider}");
+    }
+}
+
+#[test]
+fn warm_origin_strips_api_paths() {
+    use super::http::origin;
+    assert_eq!(
+        origin("https://api.openai.com/v1/chat/completions"),
+        "https://api.openai.com"
+    );
+    assert_eq!(
+        origin("http://127.0.0.1:11434/v1/chat/completions"),
+        "http://127.0.0.1:11434"
+    );
+    assert_eq!(origin("not a url"), "");
 }

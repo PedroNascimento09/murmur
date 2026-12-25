@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Light detector that runs on live speech captions before endpointing.
-//! It only prepares things: local caches, the writer's KV prefix, a cached
-//! screen read and one OCR pass. It never clicks, types or sends anything.
+//! It prepares local caches, the writer's KV prefix, a cached screen read
+//! and one OCR pass, and it runs live barge-in for pause, stop, clear and
+//! resume. It never clicks, types or sends anything.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -41,11 +42,136 @@ pub enum Intent {
     LookAtScreen,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpeechKind {
+    InstantCommand,
+    VoiceOrder,
+    Dictation,
+}
+
+impl SpeechKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            SpeechKind::InstantCommand => "instant_command",
+            SpeechKind::VoiceOrder => "voice_order",
+            SpeechKind::Dictation => "dictation",
+        }
+    }
+}
+
+/// Classifies one finished utterance without calling a model. This is the
+/// local decision step: only instant commands and clear voice orders are
+/// acted on, everything else is dictation and never touches the screen.
+pub fn classify_speech(text: &str) -> SpeechKind {
+    let category = classify(text);
+    if category.is_some() {
+        return SpeechKind::VoiceOrder;
+    }
+    if crate::reflex::classify(text).is_some() {
+        return SpeechKind::InstantCommand;
+    }
+    SpeechKind::Dictation
+}
+
 static LAST: Mutex<Option<(Instant, Intent, String)>> = Mutex::new(None);
 static LAST_REFLEX: Mutex<Option<(Instant, crate::reflex::Reflex)>> = Mutex::new(None);
 static LAST_WARM: Mutex<Option<Instant>> = Mutex::new(None);
 static LAST_VISION_WARM: Mutex<Option<Instant>> = Mutex::new(None);
 static WARMING: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Staged {
+    pub window: usize,
+    pub app: String,
+    pub partials: u8,
+}
+
+static STAGED: Mutex<Option<Staged>> = Mutex::new(None);
+static PARTIAL: Mutex<Option<(String, u8, Instant)>> = Mutex::new(None);
+
+const NEGATIONS: &[&str] = &["nao", "not", "cancel", "para", "stop", "esquece"];
+
+pub fn negates(text: &str) -> bool {
+    let clean = crate::skills::normalize(text);
+    clean
+        .split_whitespace()
+        .any(|word| NEGATIONS.contains(&word))
+}
+
+fn should_stage(partials: u8, elapsed: Duration) -> bool {
+    partials >= 2 || elapsed >= Duration::from_millis(450)
+}
+
+pub fn take_staged() -> Option<Staged> {
+    STAGED.lock().ok().and_then(|mut slot| slot.take())
+}
+
+pub fn clear_staged() {
+    if let Ok(mut slot) = STAGED.lock() {
+        *slot = None;
+    }
+    if let Ok(mut slot) = PARTIAL.lock() {
+        *slot = None;
+    }
+}
+
+fn app_word(text: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    let words: Vec<String> = lower
+        .split(|c: char| !c.is_alphanumeric() && c != ' ')
+        .flat_map(str::split_whitespace)
+        .map(str::to_string)
+        .collect();
+    words
+        .iter()
+        .find(|word| word.len() >= 3 && is_known_app(word))
+        .cloned()
+}
+
+fn stage_focus(text: &str, partials: u8) {
+    let Some(app) = app_word(text) else { return };
+    let Ok(list) = crate::desktop::list() else {
+        return;
+    };
+    let Ok(found) = crate::desktop::pick_window(&list, &app) else {
+        return;
+    };
+    if found.handle == 0 {
+        return;
+    }
+    if let Ok(mut slot) = STAGED.lock() {
+        *slot = Some(Staged {
+            window: found.handle,
+            app: found.app.clone(),
+            partials,
+        });
+    }
+    if !crate::config::load().early_focus {
+        return;
+    }
+    let _ = crate::insert::focus_window(found.handle);
+}
+
+fn track_partial(key: String, now: Instant) -> (u8, Duration) {
+    let Ok(mut slot) = PARTIAL.lock() else {
+        return (1, Duration::ZERO);
+    };
+    match slot.as_ref() {
+        Some((last, count, first)) if *last == key => {
+            let next = count.saturating_add(1);
+            let elapsed = now.saturating_duration_since(*first);
+            *slot = Some((key, next, *first));
+            (next, elapsed)
+        }
+        _ => {
+            *slot = Some((key, 1, now));
+            if let Ok(mut staged) = STAGED.lock() {
+                *staged = None;
+            }
+            (1, Duration::ZERO)
+        }
+    }
+}
 
 pub fn classify(text: &str) -> Option<Intent> {
     let clean: String = text.chars().take(MAX_CHARS).collect();
@@ -102,13 +228,15 @@ fn fire(intent: Intent) {
         Intent::PrepareApp => {
             let config = crate::config::load();
             let local = crate::writer::provider::normalize(&config.writer_provider) == "local";
-            if !local {
-                return;
-            }
             let _ = crate::desktop::list();
-            let _ = crate::generate::warm_prefix(&crate::writer::warm_prompt());
+            if local {
+                let _ = crate::generate::warm_prefix(&crate::writer::warm_prompt());
+            } else {
+                crate::writer::provider::prewarm(&config);
+            }
         }
         Intent::LookAtScreen => {
+            crate::writer::provider::prewarm(&crate::config::load());
             let Ok((window, _)) = crate::insert::foreground() else {
                 return;
             };
@@ -182,7 +310,10 @@ fn warm_writer() {
 /// speaking, so the first screen question does not wait for the load.
 fn warm_frontier_vision() {
     let config = crate::config::load();
-    if !config.skydive_mode || !config.writer_actions {
+    if !config.skydive_mode
+        || !config.writer_actions
+        || !crate::writer::provider::screen_vision_allowed()
+    {
         return;
     }
     let now = Instant::now();
@@ -199,49 +330,136 @@ fn warm_frontier_vision() {
     crate::generate::vision::warm();
 }
 
-/// Full-duplex barge-in: a live partial that is exactly a stop/pause word
-/// stops the running task at once, instead of waiting for endpointing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BargeIn {
+    Pause,
+    Stop,
+    Clear,
+    Resume,
+}
+
+fn barge_action(reflex: &crate::reflex::Reflex) -> Option<BargeIn> {
+    use crate::reflex::Reflex;
+    match reflex {
+        Reflex::Pause => Some(BargeIn::Pause),
+        Reflex::Stop => Some(BargeIn::Stop),
+        Reflex::Clear => Some(BargeIn::Clear),
+        Reflex::Resume => Some(BargeIn::Resume),
+        _ => None,
+    }
+}
+
+/// Full-duplex barge-in: a live partial that is exactly a steering word
+/// pauses, stops, clears or resumes at once, before endpointing.
 fn barge_in(text: &str) {
     let Some(reflex) = crate::reflex::classify(text) else {
         return;
     };
-    if !matches!(
-        reflex,
-        crate::reflex::Reflex::Pause | crate::reflex::Reflex::Stop
-    ) {
+    let Some(action) = barge_action(&reflex) else {
         return;
-    }
-    let active = crate::task::current().is_some_and(|state| state.is_active());
-    if !active {
+    };
+    let current = crate::task::current();
+    let active = current.as_ref().is_some_and(|state| state.is_active());
+    let paused = current
+        .as_ref()
+        .is_some_and(|state| state.status == crate::task::Status::Paused);
+    let wanted = match action {
+        BargeIn::Clear => true,
+        BargeIn::Resume => paused,
+        BargeIn::Pause | BargeIn::Stop => active,
+    };
+    if !wanted {
         return;
     }
     let now = Instant::now();
     let Ok(mut slot) = LAST_REFLEX.lock() else {
         return;
     };
-    if slot.is_some_and(|(at, last)| last == reflex && now.saturating_duration_since(at) < GAP) {
+    if slot
+        .as_ref()
+        .is_some_and(|(at, last)| last == &reflex && now.saturating_duration_since(*at) < GAP)
+    {
         return;
     }
     *slot = Some((now, reflex));
     drop(slot);
-    crate::voice::stop();
-    match reflex {
-        crate::reflex::Reflex::Pause => crate::coordinator::pause(),
-        _ => crate::coordinator::stop(),
+    match action {
+        BargeIn::Pause => crate::coordinator::pause(),
+        BargeIn::Stop => crate::coordinator::stop(),
+        BargeIn::Clear => crate::coordinator::clear_annotations(),
+        BargeIn::Resume => {
+            let _ = crate::coordinator::resume();
+        }
     }
+}
+
+fn warm_foreground() {
+    if let Some(window) = crate::screen::foreground() {
+        crate::screen::prefetch(window);
+    }
+}
+
+const CALL_APPS: &[&str] = &[
+    "zoom",
+    "teams",
+    "ms-teams",
+    "skype",
+    "discord",
+    "slack",
+    "webex",
+    "goto",
+    "meet",
+    "bluejeans",
+    "whereby",
+    "signal",
+    "telegram",
+    "whatsapp",
+];
+
+/// True when a call or meeting app is the window in front, so another voice
+/// could reach the microphone through the call.
+pub fn in_call() -> bool {
+    let Ok((window, _)) = crate::insert::foreground() else {
+        return false;
+    };
+    let Some(app) = crate::insert::app_of_window(window) else {
+        return false;
+    };
+    let name = app.to_ascii_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    CALL_APPS
+        .iter()
+        .any(|call| name == *call || name.contains(call))
+}
+
+/// True when a voice order must not run now: call mute is on and a call app
+/// is in front. Stop, pause, clear and rules always pass.
+pub fn call_blocked() -> bool {
+    crate::config::load().call_mute && in_call()
 }
 
 /// Called for every live caption piece. Cheap when there is no intent.
 pub fn observe(text: &str) {
+    if negates(text) {
+        clear_staged();
+        return;
+    }
     if !text.trim().is_empty() {
         warm_writer();
+        warm_foreground();
         warm_frontier_vision();
         barge_in(text);
     }
     let Some(intent) = classify(text) else {
         return;
     };
-    if !admit(Instant::now(), intent, text) {
+    let now = Instant::now();
+    let key = format!("{intent:?}:{}", crate::skills::normalize(text));
+    let (partials, elapsed) = track_partial(key, now);
+    if intent == Intent::PrepareApp && should_stage(partials, elapsed) {
+        stage_focus(text, partials);
+    }
+    if !admit(now, intent, text) {
         return;
     }
     let _ = std::thread::Builder::new()
@@ -251,7 +469,7 @@ pub fn observe(text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{admit, classify, Intent, GAP};
+    use super::{admit, classify, classify_speech, Intent, SpeechKind, GAP};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -275,6 +493,85 @@ mod tests {
         );
         assert_eq!(classify("circula o botão OK"), Some(Intent::LookAtScreen));
         assert_eq!(classify("write a poem about the sea"), None);
+    }
+
+    #[test]
+    fn staging_waits_for_two_partials_or_450ms_and_drops_on_negation() {
+        use super::{clear_staged, negates, should_stage, take_staged, track_partial};
+        clear_staged();
+        let start = Instant::now();
+        let (one, at_one) = track_partial("app:notepad".to_string(), start);
+        assert_eq!(one, 1);
+        assert!(!should_stage(one, at_one));
+        let (two, at_two) =
+            track_partial("app:notepad".to_string(), start + Duration::from_millis(80));
+        assert_eq!(two, 2);
+        assert!(should_stage(two, at_two));
+        let (three, at_three) = track_partial(
+            "app:notepad".to_string(),
+            start + Duration::from_millis(460),
+        );
+        assert_eq!(three, 3);
+        assert!(should_stage(three, at_three));
+        let (one_again, _) =
+            track_partial("app:chrome".to_string(), start + Duration::from_millis(500));
+        assert_eq!(one_again, 1);
+        assert!(negates("nao abre o notepad"));
+        assert!(negates("do not open chrome"));
+        assert!(negates("cancel that"));
+        assert!(negates("para"));
+        assert!(!negates("abre o bloco de notas"));
+        super::clear_staged();
+        assert!(take_staged().is_none());
+        clear_staged();
+    }
+
+    #[test]
+    fn speech_is_dictation_unless_it_is_a_command_or_an_order() {
+        assert_eq!(
+            classify_speech("abre o bloco de notas"),
+            SpeechKind::VoiceOrder
+        );
+        assert_eq!(
+            classify_speech("where is the save button"),
+            SpeechKind::VoiceOrder
+        );
+        assert_eq!(classify_speech("next tab"), SpeechKind::InstantCommand);
+        assert_eq!(classify_speech("pause"), SpeechKind::InstantCommand);
+        assert_eq!(
+            classify_speech("write a poem about the sea"),
+            SpeechKind::Dictation
+        );
+        assert_eq!(classify_speech("bom dia obrigado"), SpeechKind::Dictation);
+    }
+
+    #[test]
+    fn live_partials_barge_in_for_pause_stop_clear_and_resume() {
+        use super::{barge_action, BargeIn};
+        use crate::reflex::{Key, Reflex};
+        assert_eq!(barge_action(&Reflex::Pause), Some(BargeIn::Pause));
+        assert_eq!(barge_action(&Reflex::Stop), Some(BargeIn::Stop));
+        assert_eq!(barge_action(&Reflex::Clear), Some(BargeIn::Clear));
+        assert_eq!(barge_action(&Reflex::Resume), Some(BargeIn::Resume));
+        assert_eq!(barge_action(&Reflex::Key(Key::Left)), None);
+        assert_eq!(barge_action(&Reflex::Type("hello".to_string())), None);
+    }
+
+    #[test]
+    fn a_staged_action_is_taken_once() {
+        use super::{clear_staged, take_staged, Staged};
+        clear_staged();
+        if let Ok(mut slot) = super::STAGED.lock() {
+            *slot = Some(Staged {
+                window: 42,
+                app: "Notepad".to_string(),
+                partials: 2,
+            });
+        }
+        let taken = take_staged().expect("staged");
+        assert_eq!(taken.window, 42);
+        assert!(take_staged().is_none());
+        clear_staged();
     }
 
     #[test]

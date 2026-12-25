@@ -61,6 +61,7 @@ fn status_value() -> serde_json::Value {
             });
             if is_writer {
                 row["size"] = serde_json::json!(crate::generate::size(model.id));
+                row["recommended"] = serde_json::json!(model.id == crate::generate::recommended());
                 row["progress"] = serde_json::json!(crate::generate::progress(model.id));
                 row["download"] = serde_json::json!(crate::generate::downloading(model.id));
                 if let Some(entry) = crate::generate::model(model.id) {
@@ -220,6 +221,7 @@ fn use_model(stream: &mut dyn Stream, id: &str, session: &Session) -> Result<Flo
     if let Err(error) = session.set_stt(id) {
         return respond_json(stream, "409 Conflict", &error_json(&error)).map(|()| Flow::Serve);
     }
+    crate::perf::reset("stt_ms");
     respond_json(
         stream,
         "200 OK",

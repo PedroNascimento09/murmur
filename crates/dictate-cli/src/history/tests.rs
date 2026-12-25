@@ -133,6 +133,18 @@ fn an_entry_after_a_missing_newline_stays_separate() {
 }
 
 #[test]
+#[cfg(windows)]
+fn history_lines_are_sealed_for_this_windows_account() {
+    let path = scratch("sealed");
+    kept(&path, "palavra privada");
+    let raw = fs::read_to_string(&path).unwrap();
+    assert!(!raw.contains("palavra privada"));
+    assert!(raw.starts_with("dpapi:"));
+    assert_eq!(entries_at(&path)[0].text, "palavra privada");
+    tidy(&path);
+}
+
+#[test]
 fn a_damaged_line_never_hides_the_rest() {
     let path = scratch("damaged");
     kept(&path, "primeira");
@@ -326,7 +338,7 @@ fn an_export_names_the_day_the_program_and_the_sentence() {
     entry.at = 1_700_000_000;
     append_to(&path, &entry).unwrap();
     let text = markdown(&entries_at(&path));
-    assert!(text.starts_with("# Dictate dictations\n\n- **2023-11-14 22:13** · Slack"));
+    assert!(text.starts_with("# Murmur dictations\n\n- **2023-11-14 22:13** · Slack"));
     assert!(text.contains("pt → en"));
     assert!(text.contains("\n  olá\n"));
     tidy(&path);

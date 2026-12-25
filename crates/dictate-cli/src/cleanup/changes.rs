@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 #[cfg(test)]
 use super::clean_more;
 

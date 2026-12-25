@@ -126,3 +126,17 @@ fn the_pointer_glide_eases_out_to_the_target() {
         "most of the distance is done early"
     );
 }
+
+#[test]
+fn a_point_covered_by_another_app_window_is_rejected() {
+    assert!(occlusion_verdict(10, 100, 10, 100, "Notepad", false).is_ok());
+    assert!(occlusion_verdict(10, 100, 30, 100, "Notepad popup", false).is_ok());
+    assert!(occlusion_verdict(10, 100, 30, 200, "Murmur overlay", true).is_ok());
+    assert!(occlusion_verdict(10, 100, 0, 0, "", false).is_ok());
+    let blocked =
+        occlusion_verdict(10, 100, 30, 200, "Update available", false).expect_err("covered");
+    assert!(blocked.contains("Update available"));
+    assert!(blocked.contains("covered"));
+    let unnamed = occlusion_verdict(10, 100, 30, 200, "", false).expect_err("covered");
+    assert!(unnamed.contains("another window"));
+}

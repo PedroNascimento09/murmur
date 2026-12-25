@@ -60,6 +60,7 @@ jobs:
           python-version: "3.12"
       - run: python scripts/validate_catalog.py
       - run: python scripts/test_osworld_harness.py
+      - run: python scripts/sbom.py Cargo.lock engines/cascade/requirements.txt sbom.cdx.json
 
   audit:
     runs-on: ubuntu-latest

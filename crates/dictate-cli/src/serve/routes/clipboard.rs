@@ -57,7 +57,7 @@ pub(crate) fn route(
             respond_json(
                 stream,
                 "400 Bad Request",
-                &error_json("The clipboard has nothing for Dictate. Copy a sentence first."),
+                &error_json("The clipboard has nothing for Murmur. Copy a sentence first."),
             )
             .map(|()| Flow::Serve),
         );
@@ -68,7 +68,7 @@ pub(crate) fn route(
                 stream,
                 "400 Bad Request",
                 &error_json(
-                    "The clipboard holds more text than Dictate reads at once. Copy a shorter piece.",
+                    "The clipboard holds more text than Murmur reads at once. Copy a shorter piece.",
                 ),
             )
             .map(|()| Flow::Serve),

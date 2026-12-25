@@ -7,7 +7,7 @@ use super::shot::RawFrame;
 pub(super) const MIN_INTERVAL: Duration = Duration::from_millis(200);
 
 #[cfg(windows)]
-pub(super) fn monitor_rect(window: usize) -> Option<(i32, i32, i32, i32)> {
+pub(crate) fn monitor_rect(window: usize) -> Option<(i32, i32, i32, i32)> {
     use std::mem::size_of;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Gdi::{
@@ -37,7 +37,7 @@ pub(super) fn monitor_rect(window: usize) -> Option<(i32, i32, i32, i32)> {
 }
 
 #[cfg(not(windows))]
-pub(super) fn monitor_rect(_window: usize) -> Option<(i32, i32, i32, i32)> {
+pub(crate) fn monitor_rect(_window: usize) -> Option<(i32, i32, i32, i32)> {
     None
 }
 

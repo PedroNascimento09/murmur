@@ -80,6 +80,14 @@ const DESTRUCTIVE_COMMANDS: &[&str] = &[
     "logoff",
     "taskkill",
     "stop-process",
+    "start-process",
+    "saps",
+    "spps",
+    "stop-service",
+    "suspend-service",
+    "set-service",
+    "set-mppreference",
+    "add-mppreference",
     "kill",
     "tskill",
     "uninstall",
@@ -119,6 +127,28 @@ const DESTRUCTIVE_COMMANDS: &[&str] = &[
     "cp",
     "xcopy",
     "robocopy",
+    "curl",
+    "wget",
+    "invoke-webrequest",
+    "iwr",
+    "invoke-restmethod",
+    "irm",
+    "start-bitstransfer",
+    "certutil",
+    "bitsadmin",
+    "msiexec",
+    "setx",
+    "set-itemproperty",
+    "new-itemproperty",
+    "downloadstring",
+    "downloadfile",
+    "frombase64string",
+    "rundll32",
+    "regsvr32",
+    "forfiles",
+    "fsutil",
+    "ftp",
+    "tftp",
 ];
 
 #[derive(Clone, Debug)]
@@ -348,10 +378,62 @@ fn destructive_command(command: &str) -> bool {
     if lower.contains('>') {
         return true;
     }
-    lower
-        .split(|character: char| character.is_whitespace() || ";|&\"'`(){},".contains(character))
+    let expanded = lower
+        .replace("$env:comspec", " cmd ")
+        .replace("${env:comspec}", " cmd ")
+        .replace("%comspec%", " cmd ");
+    let chars: Vec<char> = expanded.chars().collect();
+    let mut cleaned = String::with_capacity(expanded.len());
+    let mut index = 0;
+    while index < chars.len() {
+        let character = chars[index];
+        if matches!(character, '`' | '^' | '"' | '\'' | '+') {
+            index += 1;
+            continue;
+        }
+        if matches!(character, '%' | '!') {
+            if let Some(close) = chars[index + 1..]
+                .iter()
+                .position(|item| *item == character)
+            {
+                index += close + 2;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if character == '$' && chars.get(index + 1) == Some(&'{') {
+            if let Some(close) = chars[index + 2..].iter().position(|item| *item == '}') {
+                index += close + 3;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if chars[index..].starts_with(&['$', 'e', 'n', 'v', ':']) {
+            index += 5;
+            while chars
+                .get(index)
+                .is_some_and(|item| item.is_ascii_alphanumeric() || *item == '_')
+            {
+                index += 1;
+            }
+            continue;
+        }
+        cleaned.push(character);
+        index += 1;
+    }
+    cleaned
+        .split(|character: char| character.is_whitespace() || ";|&(){},=".contains(character))
         .filter(|word| !word.is_empty())
-        .any(|word| DESTRUCTIVE_COMMANDS.contains(&word))
+        .any(|word| {
+            let name = word.rsplit(['/', '\\']).next().unwrap_or(word);
+            let stem = [".exe", ".com", ".cmd", ".bat", ".ps1"]
+                .iter()
+                .find_map(|extension| name.strip_suffix(extension))
+                .unwrap_or(name);
+            DESTRUCTIVE_COMMANDS.contains(&name) || DESTRUCTIVE_COMMANDS.contains(&stem)
+        })
 }
 
 pub fn approved(prepared: &Prepared, request: &str) -> bool {
@@ -418,6 +500,13 @@ pub fn decline_pending() -> Option<String> {
         })
 }
 
+pub fn confirm_remaining() -> Option<u64> {
+    let slot = PENDING.lock().ok()?;
+    let (_, at) = slot.as_ref()?;
+    let left = PENDING_FOR.checked_sub(at.elapsed())?;
+    Some(left.as_secs_f64().ceil() as u64)
+}
+
 pub fn confirm_pending(keep_going: &dyn Fn() -> bool) -> Result<String, String> {
     let (prepared, at) = PENDING
         .lock()
@@ -425,7 +514,10 @@ pub fn confirm_pending(keep_going: &dyn Fn() -> bool) -> Result<String, String> 
         .and_then(|mut slot| slot.take())
         .ok_or_else(|| "There is nothing waiting for a confirmation.".to_string())?;
     if at.elapsed() > PENDING_FOR {
-        return Err("The confirmation expired. Ask again.".to_string());
+        return Err(format!(
+            "The confirmation expired after {} s, so nothing was done. Ask again to try it.",
+            PENDING_FOR.as_secs()
+        ));
     }
     if !crate::screen::allowed() {
         return Err(crate::screen::OFF.to_string());
@@ -865,6 +957,29 @@ mod tests {
             "Stop-Process -Name notepad",
             "move old.txt new.txt",
             "powershell -Command dir",
+            "d^e^l notes.txt",
+            "r`e`m`o`v`e-item notes.txt",
+            "cmd.exe /c rd /s /q C:\\temp",
+            "& $env:comspec /c echo done",
+            "& ${env:COMSPEC} /c dir",
+            "curl https://example.com/file.exe -o file.exe",
+            "Invoke-WebRequest https://example.com",
+            "certutil -urlcache -split -f https://example.com/file.exe file.exe",
+            "setx PATH C:\\temp",
+            "rundll32 user32.dll,LockWorkStation",
+            "rem\"+\"ove-item notes.txt",
+            "d%x%el notes.txt",
+            "d!x!el notes.txt",
+            "C:\\Windows\\System32\\cmd.exe /c dir",
+            "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -enc SQBFAFgA",
+            "powershell -enc SQBFAFgA",
+            "& ('Remove'+'-Item') notes.txt",
+            "START-PROCESS notepad",
+            "Set-MpPreference -DisableRealtimeMonitoring $true",
+            "Add-MpPreference -ExclusionPath C:\\temp",
+            "Stop-Service wuauserv",
+            "Suspend-Service wuauserv",
+            "Set-Service wuauserv -StartupType Disabled",
         ] {
             let prepared = prepare_command(command, 15).unwrap();
             assert!(

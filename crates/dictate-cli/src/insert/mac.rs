@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use std::ffi::OsStr;
 use std::process::Command;
 
@@ -9,7 +10,7 @@ pub fn run(script: &str) -> Result<String, String> {
     if !output.status.success() {
         let reason = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if reason.is_empty() {
-            "macOS refused the keystroke; allow Dictate under Accessibility".to_string()
+            "macOS refused the keystroke; allow Murmur under Accessibility".to_string()
         } else {
             format!("macOS refused the keystroke: {reason}")
         });

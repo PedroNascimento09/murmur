@@ -17,23 +17,29 @@ mod computer_audio;
 mod config;
 mod config_cmd;
 mod coordinator;
+mod demo;
 mod desktop;
 mod devices;
 mod dictate;
+mod doctor;
 mod early_intent;
 mod eyes;
 mod finish;
 mod generate;
 mod history;
+mod hygiene;
 mod inference;
 mod inline;
 mod insert;
 mod install;
 mod intelligence;
 mod language;
+mod mcp;
+mod memory;
 mod models;
 mod notes;
 mod pc;
+mod perf;
 mod pointer;
 mod quiet;
 mod refine;
@@ -48,10 +54,11 @@ mod snippets;
 mod style;
 mod task;
 mod task_undo;
+mod transfer;
+mod ui_sounds;
 mod update;
 mod vad;
 mod vision;
-mod voice;
 mod writer;
 
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -62,6 +69,9 @@ fn main() -> ExitCode {
     dictate_core::sessions::install_hook(sessions.clone());
     let session = sessions.begin();
     let args: Vec<String> = env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("serve") {
+        hygiene::start();
+    }
     let outcome = match args.first().map(String::as_str) {
         Some("app") => cli_extra::app_command(&args[1..]),
         Some("serve") => cli_extra::serve_command(&args[1..]),
@@ -69,10 +79,13 @@ fn main() -> ExitCode {
         Some("autostart") => autostart_cmd::command(&args[1..]),
         Some("update") => cli_extra::update_command(&args[1..]),
         Some("config") => config_cmd::command(&args[1..]),
+        Some("doctor") => doctor::command(),
+        Some("mcp") => mcp::command(),
+        Some("demo") => demo::command(),
         Some("snippet") => snippets::command(&args[1..]),
         Some("models") => models_command(&args[1..]),
         Some("--version" | "-V") => {
-            println!("dictate {VERSION}");
+            println!("murmur {VERSION}");
             Ok(())
         }
         Some("--help" | "-h") | None => {
@@ -93,22 +106,27 @@ fn main() -> ExitCode {
 }
 
 fn print_help() {
-    println!("dictate {VERSION} - local dictation with post-processing and Murmur");
+    println!("murmur {VERSION} - local dictation with post-processing and Murmur");
     println!();
-    println!("usage: dictate <command>");
+    println!("usage: murmur <command>");
     println!();
     println!("commands:");
-    println!("  app                          open the Dictate window");
+    println!("  app                          open the Murmur window");
     println!("  serve [--port N] [--token T] local authenticated api on 127.0.0.1");
     println!("  undo                         take back what the last dictation wrote");
-    println!("  autostart [on|off]           start Dictate when you sign in");
+    println!("  autostart [on|off]           start Murmur when you sign in");
     println!(
-        "  snippet add|list|remove [cue] [text]  say a cue and Dictate types the phrase you saved"
+        "  snippet add|list|remove [cue] [text]  say a cue and Murmur types the phrase you saved"
     );
     println!(
         "  config [--stt ID] [--from X] [--port N]  show or write the defaults in the config file"
     );
     println!("  models [list|use ID|remove ID]  list, pick or delete a local model");
+    println!("  doctor                         check engine, models, microphone and writer, and name each fix");
+    println!("  demo                           try Murmur with no model and no key: instant commands plus Notepad");
+    println!(
+        "  mcp                            let other agents on this computer use Murmur over stdio"
+    );
     println!("  update [--check|--rollback]  check, install or restore the previous release");
     println!();
     println!("audio never leaves this machine.");
@@ -183,7 +201,7 @@ fn undo_command() -> Result<(), String> {
     use std::net::TcpStream;
     use std::time::Duration;
     let text = std::fs::read_to_string(serve::address_path()).map_err(|_| {
-        "Dictate is not running, so there is no dictation to undo. Start Dictate and dictate first."
+        "Murmur is not running, so there is no dictation to undo. Start Murmur and dictate first."
             .to_string()
     })?;
     let address: serde_json::Value =
@@ -199,7 +217,7 @@ fn undo_command() -> Result<(), String> {
         .filter(|token| !token.is_empty())
         .ok_or_else(|| "the running address carries no token".to_string())?;
     let mut stream = TcpStream::connect(("127.0.0.1", port))
-        .map_err(|_| "Dictate is not answering, so there is no dictation to undo.".to_string())?;
+        .map_err(|_| "Murmur is not answering, so there is no dictation to undo.".to_string())?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let request = format!("POST /undo HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     stream

@@ -158,42 +158,6 @@ impl Pipeline {
         self.engine.clean_text(text, clean, language)
     }
 
-    pub fn translate_text(
-        &mut self,
-        probe: &crate::engine::TextProbe,
-    ) -> Result<String, EngineError> {
-        self.engine.translate_text(probe)
-    }
-
-    pub fn set_languages(&mut self, from: &str, to: &str) -> Result<(), EngineError> {
-        self.engine.set_languages(from, to)
-    }
-
-    pub fn speak(&mut self, text: &str) -> Result<(Vec<u8>, u32), EngineError> {
-        self.speak_in(text, None)
-    }
-
-    pub fn speak_in(
-        &mut self,
-        text: &str,
-        language: Option<&str>,
-    ) -> Result<(Vec<u8>, u32), EngineError> {
-        let _ = language;
-        self.engine.speak(text)
-    }
-
-    pub fn embed(&mut self, pcm16: &[u8]) -> Result<Vec<f32>, EngineError> {
-        self.engine.embed(pcm16)
-    }
-
-    pub fn diarize(
-        &mut self,
-        pcm16: &[u8],
-        speakers: Option<usize>,
-    ) -> Result<Vec<crate::engine::DiarisedTurn>, EngineError> {
-        self.engine.diarize(pcm16, speakers)
-    }
-
     pub fn stream(
         &mut self,
         samples: &[f32],
@@ -232,51 +196,6 @@ impl Pipeline {
         }
         let latency_ms = self.budget.total_ms();
         let result = self.engine.finish();
-        outputs.push(match result {
-            Ok(output) => PipelineOutput {
-                voice: true,
-                frame: output.audio,
-                transcript: output.transcript,
-                latency_ms,
-                error: None,
-            },
-            Err(error) => PipelineOutput {
-                voice: true,
-                frame: None,
-                transcript: None,
-                latency_ms,
-                error: Some(error.to_string()),
-            },
-        });
-        outputs
-    }
-
-    pub fn translate_file(&mut self, samples: &[f32]) -> Vec<PipelineOutput> {
-        let mut outputs = Vec::new();
-        let mut held = Vec::with_capacity(samples.len());
-        let mut index = 0;
-        while index < samples.len() {
-            let end = (index + self.frame_samples).min(samples.len());
-            let mut frame = samples[index..end].to_vec();
-            index = end;
-            frame.resize(self.frame_samples, 0.0);
-            let voice = self.gate.process(&frame);
-            if voice {
-                held.extend_from_slice(&self.shape(&mut frame));
-            }
-            outputs.push(PipelineOutput {
-                voice,
-                frame: None,
-                transcript: None,
-                latency_ms: self.budget.total_ms(),
-                error: None,
-            });
-        }
-
-        let latency_ms = self.budget.total_ms();
-        let result = self
-            .engine
-            .translate_file(&Frame::new(self.config.output, held));
         outputs.push(match result {
             Ok(output) => PipelineOutput {
                 voice: true,

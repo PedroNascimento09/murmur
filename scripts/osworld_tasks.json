@@ -3,5 +3,20 @@
     "id": "write-note",
     "text": "Save the text 'murmur harness check' to the file C:\\Users\\pedro\\murmur-harness.txt",
     "check": {"kind": "file_contains", "path": "C:\\Users\\pedro\\murmur-harness.txt", "text": "murmur harness check"}
+  },
+  {
+    "id": "create-folder",
+    "text": "Create the folder C:\\Users\\pedro\\murmur-harness-folder",
+    "check": {"kind": "file_exists", "path": "C:\\Users\\pedro\\murmur-harness-folder"}
+  },
+  {
+    "id": "write-todo",
+    "text": "Write the text 'buy milk and call the plumber' into the new file C:\\Users\\pedro\\murmur-harness-todo.txt",
+    "check": {"kind": "file_contains", "path": "C:\\Users\\pedro\\murmur-harness-todo.txt", "text": "buy milk and call the plumber"}
+  },
+  {
+    "id": "answer-in-words",
+    "text": "Reply with one short sentence that contains the word ready. Do not use any tools.",
+    "check": {"kind": "reply_contains", "text": "ready"}
   }
 ]

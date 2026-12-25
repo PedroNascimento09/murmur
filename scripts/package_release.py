@@ -38,12 +38,23 @@ def workspace_version() -> str:
     return match.group(1)
 
 
+def citation_version() -> str:
+    text = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
+    match = re.search(r'^version:\s*"?([^"\s]+)"?', text, re.MULTILINE)
+    if not match:
+        fail("CITATION.cff has no version")
+    return match.group(1)
+
+
 def check_version(tag: str) -> None:
     version = workspace_version()
     wanted = tag[1:] if tag.startswith("v") else tag
     if wanted != version:
         fail(f"tag {tag} does not match the workspace version v{version}")
-    print(f"tag {tag} matches the workspace version")
+    citation = citation_version()
+    if citation != version:
+        fail(f"CITATION.cff version {citation} does not match the workspace version v{version}")
+    print(f"tag {tag} matches the workspace and citation versions")
 
 
 def require_runtime() -> None:

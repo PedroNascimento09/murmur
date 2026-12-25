@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 
 pub(super) fn serve_command(args: &[String]) -> Result<(), String> {
@@ -74,13 +75,13 @@ pub(super) fn update_command(args: &[String]) -> Result<(), String> {
     let latest = update::latest()?;
     if !update::is_newer(VERSION, &latest.version) {
         println!(
-            "dictate {VERSION} is up to date, the latest release is {}",
+            "murmur {VERSION} is up to date, the latest release is {}",
             latest.version
         );
         return Ok(());
     }
 
-    println!("dictate {VERSION} can update to {}", latest.version);
+    println!("murmur {VERSION} can update to {}", latest.version);
     if !latest.notes_url.is_empty() {
         println!("  notes      {}", latest.notes_url);
     }
@@ -111,7 +112,7 @@ pub(super) fn app_command(args: &[String]) -> Result<(), String> {
                 from = args.get(index).cloned().ok_or("--from needs a value")?;
             }
             "--port" => return Err(
-                "the Dictate window picks its own port; use dictate serve --port for the local api"
+                "the Murmur window picks its own port; use murmur serve --port for the local api"
                     .to_string(),
             ),
             "--engine" => {

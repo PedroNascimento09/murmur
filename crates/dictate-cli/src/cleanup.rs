@@ -109,6 +109,17 @@ mod tests {
     }
 
     #[test]
+    fn scratch_that_drops_the_retracted_part() {
+        let cleaned = clean("send it on friday scratch that monday", "en");
+        assert_eq!(cleaned.text, "Monday.");
+        assert!(cleaned
+            .changes
+            .iter()
+            .any(|change| change.rule == "backtrack"));
+        assert_eq!(clean("esquece isso manda ja", "pt").text, "Manda ja.");
+    }
+
+    #[test]
     fn shouting_becomes_a_sentence() {
         assert_eq!(clean("HELLO WORLD", "en").text, "Hello world.");
         assert_eq!(clean("OI TUDO BEM", "pt").text, "Oi tudo bem.");

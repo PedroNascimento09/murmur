@@ -15,10 +15,12 @@ pub(crate) fn route(
     if !matches!(
         (method, path),
         ("GET", "/agent/state")
+            | ("GET", "/agent/history")
             | ("GET", "/agent/cursor")
             | ("POST", "/agent/pause")
             | ("POST", "/agent/resume")
             | ("POST", "/agent/stop")
+            | ("POST", "/agent/panic")
             | ("POST", "/agent/rules")
             | ("POST", "/agent/clicked")
     ) {
@@ -48,9 +50,18 @@ fn handle(
     let asked: serde_json::Value = serde_json::from_slice(body).unwrap_or(serde_json::Value::Null);
     match path {
         "/agent/state" => json(stream, "200 OK", &super::write::agent_state()),
+        "/agent/history" => json(
+            stream,
+            "200 OK",
+            &serde_json::json!({ "tasks": crate::task::history() }),
+        ),
         "/agent/cursor" => json(stream, "200 OK", &crate::pointer::snapshot()),
-        "/agent/pause" => json(stream, "200 OK", &super::write::pause()),
+        "/agent/pause" => {
+            crate::ui_sounds::play_if_enabled(crate::ui_sounds::Tone::Pause);
+            json(stream, "200 OK", &super::write::pause())
+        }
         "/agent/stop" => json(stream, "200 OK", &super::write::stop()),
+        "/agent/panic" => json(stream, "200 OK", &super::write::panic_stop()),
         "/agent/resume" => {
             if !super::write::wait_idle(Duration::from_millis(1200)) {
                 return json(
@@ -227,6 +238,28 @@ mod tests {
         let (_, stopped) = call("POST", "/agent/stop", "secret", "").expect("stop");
         assert_eq!(stopped["stopped"].as_bool(), Some(true));
         assert_eq!(stopped["status"], "stopped");
+        let (status, panic) = call("POST", "/agent/panic", "secret", "").expect("panic");
+        assert!(status.contains("200"));
+        assert_eq!(panic["status"], "stopped");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finished_tasks_show_up_in_the_history() {
+        let _guard = crate::task::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let dir = isolate("history");
+        crate::task::replace(crate::task::TaskState::new("open notepad and type hello"));
+        let (_, stopped) = call("POST", "/agent/stop", "secret", "").expect("stop");
+        assert_eq!(stopped["status"], "stopped");
+        let (status, body) = call("GET", "/agent/history", "secret", "").expect("history");
+        assert!(status.contains("200"));
+        let tasks = body["tasks"].as_array().expect("tasks");
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0]["goal"], "open notepad and type hello");
+        assert_eq!(tasks[0]["status"], "stopped");
+        assert!(tasks[0]["finished_at"].as_u64().is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

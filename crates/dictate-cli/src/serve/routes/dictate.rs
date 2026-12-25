@@ -77,6 +77,7 @@ fn handle(
     }
     match path {
         "/dictate/begin" => {
+            crate::ui_sounds::play_if_enabled(crate::ui_sounds::Tone::Start);
             session.reset_live();
             match session.capture_target() {
                 Ok(target) => respond_json(
@@ -137,6 +138,7 @@ fn insert(stream: &mut dyn Stream, body: &[u8], session: &Session) -> Result<Flo
     };
     match outcome {
         Ok(()) => {
+            crate::ui_sounds::play_if_enabled(crate::ui_sounds::Tone::Done);
             let mut polished = String::new();
             let mut polish_ms = 0u64;
             if request.polish && !request.live {
@@ -428,6 +430,7 @@ fn dictate(
     if let Err(message) = crate::history::append(&entry) {
         println!("could not store the dictation: {message}");
     }
+    crate::perf::record("stt_ms", entry.latency_ms);
     println!("dictated {seconds:.1} s in {} ms", entry.latency_ms);
     let detected_json = match &detected {
         Some(guess) => serde_json::to_string(guess).unwrap_or_else(|_| "null".to_string()),

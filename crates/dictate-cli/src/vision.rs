@@ -183,6 +183,62 @@ impl Clone for Capture {
     }
 }
 
+fn area_in_frame(
+    rect: (i32, i32, i32, i32),
+    origin: (i32, i32),
+    size: (u32, u32),
+) -> Option<(u32, u32, u32, u32)> {
+    let (x, y, width, height) = rect;
+    let (origin_x, origin_y) = origin;
+    let (frame_width, frame_height) = size;
+    let left = (i64::from(x) - i64::from(origin_x)).clamp(0, i64::from(frame_width));
+    let top = (i64::from(y) - i64::from(origin_y)).clamp(0, i64::from(frame_height));
+    let right =
+        (i64::from(x) + i64::from(width) - i64::from(origin_x)).clamp(0, i64::from(frame_width));
+    let bottom =
+        (i64::from(y) + i64::from(height) - i64::from(origin_y)).clamp(0, i64::from(frame_height));
+    (right > left && bottom > top).then_some((left as u32, top as u32, right as u32, bottom as u32))
+}
+
+/// Local image rectangles of password fields for a frame captured at
+/// `origin_x`, `origin_y` with the given pixel size.
+pub(crate) fn cover_areas(
+    window: usize,
+    origin_x: i32,
+    origin_y: i32,
+    frame_width: u32,
+    frame_height: u32,
+) -> Vec<(u32, u32, u32, u32)> {
+    crate::screen::password_rects(window)
+        .into_iter()
+        .filter_map(|field| {
+            area_in_frame(
+                (field.x, field.y, field.width, field.height),
+                (origin_x, origin_y),
+                (frame_width, frame_height),
+            )
+        })
+        .collect()
+}
+
+/// Blacks out password fields in a frame before OCR or a vision model sees
+/// it.
+pub(crate) fn blackout_rgb(
+    image: &mut image::RgbImage,
+    window: usize,
+    origin_x: i32,
+    origin_y: i32,
+) {
+    let (width, height) = image.dimensions();
+    for (left, top, right, bottom) in cover_areas(window, origin_x, origin_y, width, height) {
+        for y in top..bottom {
+            for x in left..right {
+                image.put_pixel(x, y, image::Rgb([0, 0, 0]));
+            }
+        }
+    }
+}
+
 pub(crate) fn marks_text(marks: &[Mark]) -> String {
     if marks.is_empty() {
         return String::new();
@@ -298,6 +354,9 @@ impl Capture {
 
 #[cfg(windows)]
 pub fn capture(window: usize) -> Result<Capture, String> {
+    if crate::screen::private_window(window) || crate::screen::private_window_near(window) {
+        return Err(crate::screen::PRIVATE_APP.to_string());
+    }
     imp::capture(window)
 }
 
@@ -308,7 +367,9 @@ pub fn capture(_window: usize) -> Result<Capture, String> {
 
 #[cfg(windows)]
 pub fn ocr(capture: &Capture) -> Result<Vec<OcrLine>, String> {
+    let started = std::time::Instant::now();
     let raw = imp::ocr(&capture.jpeg)?;
+    crate::perf::record("ocr_ms", started.elapsed().as_millis() as u64);
     let lines: Vec<OcrLine> = raw
         .into_iter()
         .take(MAX_OCR_LINES)
@@ -524,8 +585,17 @@ mod imp {
                 pixel.swap(0, 2);
                 pixel[3] = 255;
             }
-            let image = RgbaImage::from_raw(width as u32, height as u32, pixels)
+            let mut image = RgbaImage::from_raw(width as u32, height as u32, pixels)
                 .ok_or_else(|| "The screenshot could not be read.".to_string())?;
+            for (left, top, right, bottom) in
+                super::cover_areas(window, rect.left, rect.top, image.width(), image.height())
+            {
+                for y in top..bottom {
+                    for x in left..right {
+                        image.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
+                    }
+                }
+            }
             encode(image, rect.left, rect.top)
         }
     }
@@ -622,7 +692,29 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
-    use super::{capture_from_jpeg, describe_ocr, vision_prompt, Capture, OcrLine, VISION_SYSTEM};
+    use super::{
+        area_in_frame, capture_from_jpeg, cover_areas, describe_ocr, vision_prompt, Capture,
+        OcrLine, VISION_SYSTEM,
+    };
+
+    #[test]
+    fn password_areas_are_clipped_to_the_frame() {
+        assert_eq!(
+            area_in_frame((50, 60, 100, 20), (40, 50), (200, 100)),
+            Some((10, 10, 110, 30))
+        );
+        assert_eq!(area_in_frame((0, 0, 10, 10), (200, 200), (100, 100)), None);
+        assert_eq!(
+            area_in_frame((-20, -20, 50, 50), (0, 0), (100, 100)),
+            Some((0, 0, 30, 30))
+        );
+        assert_eq!(
+            area_in_frame((100, 100, 500, 500), (0, 0), (100, 100)),
+            None
+        );
+        assert_eq!(area_in_frame((0, 0, 0, 10), (0, 0), (100, 100)), None);
+        assert_eq!(cover_areas(0, 0, 0, 100, 100), Vec::new());
+    }
 
     fn capture() -> Capture {
         Capture {

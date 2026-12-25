@@ -35,7 +35,7 @@ pub struct VisionProfile {
     pub projector: VisionFile,
 }
 
-pub static PROFILES: [VisionProfile; 3] = [
+pub static PROFILES: [VisionProfile; 7] = [
     VisionProfile {
         id: "qwen25vl3b",
         name: "Qwen2.5-VL 3B",
@@ -96,6 +96,86 @@ pub static PROFILES: [VisionProfile; 3] = [
             file: "vision-moondream2-projector.gguf",
         },
     },
+    VisionProfile {
+        id: "smolvlm2-500m",
+        name: "SmolVLM2 500M",
+        tag: "Vision · tiny",
+        ram_gb: 4,
+        note: "The smallest vision model. Fits computers with 4 GB of memory and starts fast.",
+        licence: "Apache-2.0",
+        model: VisionFile {
+            url: "https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/SmolVLM2-500M-Video-Instruct-Q8_0.gguf",
+            bytes: 436_808_704,
+            sha256: "6f67b8036b2469fcd71728702720c6b51aebd759b78137a8120733b4d66438bc",
+            file: "vision-smolvlm2-500m.gguf",
+        },
+        projector: VisionFile {
+            url: "https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf",
+            bytes: 108_785_184,
+            sha256: "921dc7e259f308e5b027111fa185efcbf33db13f6e35749ddf7f5cdb60ef520b",
+            file: "vision-smolvlm2-500m-projector.gguf",
+        },
+    },
+    VisionProfile {
+        id: "qwen2vl2b",
+        name: "Qwen2-VL 2B",
+        tag: "Vision · light",
+        ram_gb: 8,
+        note: "A light vision model that also fits 8 GB of memory. Good for simple screen questions.",
+        licence: "Apache-2.0",
+        model: VisionFile {
+            url: "https://huggingface.co/ggml-org/Qwen2-VL-2B-Instruct-GGUF/resolve/main/Qwen2-VL-2B-Instruct-Q4_K_M.gguf",
+            bytes: 986_046_944,
+            sha256: "5745685d2e607a82a0696c1118e56a2a1ae0901da450fd9cd4f161c6b62867d7",
+            file: "vision-qwen2vl2b.gguf",
+        },
+        projector: VisionFile {
+            url: "https://huggingface.co/ggml-org/Qwen2-VL-2B-Instruct-GGUF/resolve/main/mmproj-Qwen2-VL-2B-Instruct-Q8_0.gguf",
+            bytes: 709_883_360,
+            sha256: "a0ad91f00a7a80dcf84d719a61b00ee2e07b71794f4ee2dfa81a254621a8c418",
+            file: "vision-qwen2vl2b-projector.gguf",
+        },
+    },
+    VisionProfile {
+        id: "gemma3-4b",
+        name: "Gemma 3 4B",
+        tag: "Vision · Google",
+        ram_gb: 16,
+        note: "A general vision model from Google. Reads screenshots and images well. Needs 16 GB of memory or more.",
+        licence: "Gemma Terms of Use",
+        model: VisionFile {
+            url: "https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/resolve/main/gemma-3-4b-it-Q4_K_M.gguf",
+            bytes: 2_489_757_856,
+            sha256: "882e8d2db44dc554fb0ea5077cb7e4bc49e7342a1f0da57901c0802ea21a0863",
+            file: "vision-gemma3-4b.gguf",
+        },
+        projector: VisionFile {
+            url: "https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/resolve/main/mmproj-model-f16.gguf",
+            bytes: 851_251_104,
+            sha256: "8c0fb064b019a6972856aaae2c7e4792858af3ca4561be2dbf649123ba6c40cb",
+            file: "vision-gemma3-4b-projector.gguf",
+        },
+    },
+    VisionProfile {
+        id: "qwen25vl7b",
+        name: "Qwen2.5-VL 7B",
+        tag: "Vision · highest precision",
+        ram_gb: 24,
+        note: "The largest local vision model here. Slower to load, best on detailed screenshots. Needs 24 GB of memory or more.",
+        licence: "Apache-2.0",
+        model: VisionFile {
+            url: "https://huggingface.co/ggml-org/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+            bytes: 4_683_072_032,
+            sha256: "9258bf05b12686d097ff3b6b18d968ab393649780aa2b3cd67fec43d50554392",
+            file: "vision-qwen25vl7b.gguf",
+        },
+        projector: VisionFile {
+            url: "https://huggingface.co/ggml-org/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/mmproj-Qwen2.5-VL-7B-Instruct-Q8_0.gguf",
+            bytes: 853_119_712,
+            sha256: "2ddb555391bae966e412deab9e07b58afa18bcc06930ba0f1c78a3695ab9e506",
+            file: "vision-qwen25vl7b-projector.gguf",
+        },
+    },
 ];
 
 pub fn profile(id: &str) -> Option<&'static VisionProfile> {
@@ -150,14 +230,25 @@ pub fn memory_bytes() -> u64 {
     }
 }
 
-pub fn recommended_for(bytes: u64) -> Option<&'static str> {
+fn compatible_for(bytes: u64, available: &dyn Fn(&str) -> bool) -> Option<&'static str> {
+    for entry in &PROFILES {
+        let needed = u64::from(entry.ram_gb).saturating_mul(1_000_000_000);
+        if needed <= bytes.saturating_add(1_000_000_000) && available(entry.id) {
+            return Some(entry.id);
+        }
+    }
     if bytes < LOW_MEMORY_BYTES {
-        None
-    } else if bytes < HIGH_MEMORY_BYTES {
+        return None;
+    }
+    if bytes < HIGH_MEMORY_BYTES {
         Some("smolvlm2")
     } else {
         Some("qwen25vl3b")
     }
+}
+
+pub fn recommended_for(bytes: u64) -> Option<&'static str> {
+    compatible_for(bytes, &|id| installed(id).0)
 }
 
 pub fn recommended() -> Option<&'static str> {
@@ -165,6 +256,14 @@ pub fn recommended() -> Option<&'static str> {
 }
 
 pub fn selected() -> Option<&'static VisionProfile> {
+    let chosen = crate::config::load().vision_model;
+    if !chosen.is_empty() {
+        if let Some(entry) = profile(&chosen) {
+            if installed(entry.id).0 {
+                return Some(entry);
+            }
+        }
+    }
     if let Some(id) = recommended() {
         if let Some(entry) = profile(id) {
             if installed(entry.id).0 {
@@ -313,12 +412,12 @@ fn spawn(target: &'static VisionProfile) -> Result<(), String> {
     if !model.is_file() || !projector.is_file() {
         return Err("the screen vision model files are missing; install it again".to_string());
     }
+    stop();
     if TcpStream::connect((HOST, VISION_PORT)).is_ok() {
         return Err(format!(
             "port {VISION_PORT} is already in use by another program; close that program and try again"
         ));
     }
-    stop();
     let device = crate::config::load().writer_device.trim().to_string();
     let mut command = crate::quiet::command(&binary);
     if !device.is_empty() {
@@ -461,6 +560,7 @@ pub fn state() -> serde_json::Value {
     let total = memory_bytes();
     let want = recommended_for(total);
     let active = selected().map(|entry| entry.id);
+    let chosen = crate::config::load().vision_model;
     let rows: Vec<serde_json::Value> = PROFILES
         .iter()
         .map(|entry| {
@@ -487,6 +587,8 @@ pub fn state() -> serde_json::Value {
     });
     serde_json::json!({
         "available": active.is_some(),
+        "selected": active,
+        "chosen": chosen,
         "recommended": want,
         "ram_bytes": total,
         "profiles": rows,
@@ -506,7 +608,7 @@ mod tests {
 
     #[test]
     fn the_vision_table_pins_official_files_and_hashes() {
-        assert_eq!(PROFILES.len(), 3);
+        assert_eq!(PROFILES.len(), 7);
         let mut ids = BTreeSet::new();
         let mut files = BTreeSet::new();
         for entry in &PROFILES {
@@ -550,12 +652,23 @@ mod tests {
 
     #[test]
     fn the_recommendation_follows_installed_memory() {
-        assert_eq!(recommended_for(0), None);
-        assert_eq!(recommended_for(7_999_999_999), None);
-        assert_eq!(recommended_for(8_000_000_000), Some("smolvlm2"));
-        assert_eq!(recommended_for(15_999_999_999), Some("smolvlm2"));
-        assert_eq!(recommended_for(16_000_000_000), Some("qwen25vl3b"));
-        assert_eq!(recommended_for(64_000_000_000), Some("qwen25vl3b"));
+        let none = |_id: &str| false;
+        assert_eq!(compatible_for(0, &none), None);
+        assert_eq!(compatible_for(7_999_999_999, &none), None);
+        assert_eq!(compatible_for(8_000_000_000, &none), Some("smolvlm2"));
+        assert_eq!(compatible_for(15_999_999_999, &none), Some("smolvlm2"));
+        assert_eq!(compatible_for(16_000_000_000, &none), Some("qwen25vl3b"));
+        assert_eq!(compatible_for(64_000_000_000, &none), Some("qwen25vl3b"));
+    }
+
+    #[test]
+    fn an_installed_compatible_model_beats_a_download_suggestion() {
+        let qwen = |id: &str| id == "qwen25vl3b";
+        assert_eq!(compatible_for(15_999_999_999, &qwen), Some("qwen25vl3b"));
+        assert_eq!(compatible_for(8_000_000_000, &qwen), Some("smolvlm2"));
+        assert_eq!(compatible_for(4_000_000_000, &qwen), None);
+        let small = |id: &str| id == "smolvlm2-500m";
+        assert_eq!(compatible_for(4_000_000_000, &small), Some("smolvlm2-500m"));
     }
 
     #[cfg(windows)]

@@ -61,7 +61,14 @@ pub fn install(latest: &Latest) -> Result<PathBuf, String> {
         .checksum_url
         .as_deref()
         .ok_or_else(|| format!("release {} has no published checksums", latest.version))?;
-    if !url.starts_with("https://") || !checksum_url.starts_with("https://") {
+    let signature_url = latest
+        .signature_url
+        .as_deref()
+        .ok_or_else(|| format!("release {} has no checksum signature", latest.version))?;
+    if !url.starts_with("https://")
+        || !checksum_url.starts_with("https://")
+        || !signature_url.starts_with("https://")
+    {
         return Err("the release downloads must use HTTPS".to_string());
     }
     if latest.version.is_empty()
@@ -72,6 +79,8 @@ pub fn install(latest: &Latest) -> Result<PathBuf, String> {
         return Err("the release version is invalid".to_string());
     }
     let sums = fetch(checksum_url)?;
+    let signature = fetch(signature_url)?;
+    verify_signature(&sums, &signature)?;
     let expected = checksum_for(&sums, archive_name())?;
     report(true, "downloading", 0, &latest.version);
     let directory = std::env::temp_dir().join(format!("dictate-{}", latest.version));
@@ -160,6 +169,17 @@ fn unpack_tar(archive: &Path, directory: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub(crate) fn verify_signature(sums: &str, encoded: &str) -> Result<(), String> {
+    use aws_lc_rs::signature::{UnparsedPublicKey, ED25519};
+    use base64::Engine;
+    let signature = base64::engine::general_purpose::STANDARD
+        .decode(encoded.trim())
+        .map_err(|_| "the release checksum signature is not valid base64".to_string())?;
+    UnparsedPublicKey::new(&ED25519, &super::UPDATE_PUBLIC_KEY)
+        .verify(sums.as_bytes(), &signature)
+        .map_err(|_| "the release checksum signature does not match".to_string())
 }
 
 pub(crate) fn checksum_for(sums: &str, name: &str) -> Result<String, String> {
