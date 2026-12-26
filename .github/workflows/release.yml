@@ -94,12 +94,6 @@ jobs:
           test -n "$installer"
           signtool sign /fd SHA256 /f "$pfx" /p "$WINDOWS_PFX_PASSWORD" /tr http://timestamp.digicert.com /td SHA256 "$installer"
 
-      - name: Build software bill of materials
-        shell: bash
-        run: |
-          mkdir -p release
-          python scripts/sbom.py Cargo.lock engines/cascade/requirements.txt release/sbom.cdx.json
-
       - name: Package release assets
         shell: bash
         run: |
@@ -112,6 +106,13 @@ jobs:
           test -s release/SHA256SUMS.txt
           cd release
           sha256sum -c SHA256SUMS.txt
+
+      # Runs after the bundle step: that step clears the release folder.
+      - name: Build software bill of materials
+        shell: bash
+        run: |
+          python scripts/sbom.py Cargo.lock engines/cascade/requirements.txt release/sbom.cdx.json
+          test -s release/sbom.cdx.json
 
       - name: Sign checksums with the Murmur update key
         shell: bash
