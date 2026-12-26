@@ -139,7 +139,10 @@ jobs:
           set -euo pipefail
           cosign sign-blob --yes --output-signature release/SHA256SUMS.txt.sig --output-certificate release/SHA256SUMS.txt.pem release/SHA256SUMS.txt
 
+      # GitHub stores attestations only for public repositories. A private
+      # repository cannot publish them, so skip the step instead of failing.
       - name: Attest release assets
+        if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
